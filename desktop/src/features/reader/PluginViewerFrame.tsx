@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, LoadingStatus } from "../../components";
@@ -84,6 +84,7 @@ export interface PluginViewerFrameProps {
         text: string,
         conversation: ViewerConversation,
         context?: ViewerAskContext,
+        snapshotTarget?: string,
       ) => Promise<{ discussion: string; conversation: "continued" | "started" }>)
     | undefined;
   /**
@@ -164,6 +165,12 @@ export function PluginViewerFrame({
   const [readySignals, setReadySignals] = useState(0);
   // Grows when the person retries a viewer that never said ready; it remounts the frame.
   const [attempt, setAttempt] = useState(0);
+  // Parent-owned identity changes with the document/revision; the sandbox cannot choose a
+  // crop or substitute bytes. Native capture checks this identity around the frozen surface.
+  const snapshotTarget = useMemo(
+    () => crypto.randomUUID(),
+    [specificationId, viewer.plugin_id, document.path, document.revision, attempt],
+  );
   const [silent, setSilent] = useState(false);
   // The extension's saved preferences as far as this frame knows: the core's text and its value.
   const preferences = useRef<{ text: string | null; value: ViewerPreferences | null }>({
@@ -381,8 +388,13 @@ export function PluginViewerFrame({
             );
             return;
           }
+          const capture = target.viewer.request_snapshots
+            ? frameRef.current?.dataset.viewerCapture
+            : undefined;
           settle(selection.id, () =>
-            ask(selection.selection, selection.text, selection.conversation, selection.context),
+            capture === undefined
+              ? ask(selection.selection, selection.text, selection.conversation, selection.context)
+              : ask(selection.selection, selection.text, selection.conversation, selection.context, capture),
           );
           return;
         }
@@ -559,6 +571,7 @@ export function PluginViewerFrame({
       <iframe
         key={attempt}
         ref={frameRef}
+        data-viewer-capture={viewer.request_snapshots ? snapshotTarget : undefined}
         className="plugin-viewer-frame"
         style={{ colorScheme: appearance }}
         aria-label={title}

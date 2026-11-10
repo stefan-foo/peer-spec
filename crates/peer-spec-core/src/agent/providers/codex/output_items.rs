@@ -114,7 +114,7 @@ impl OutputStream {
             .iter()
             .filter_map(|id| self.items.get(id))
             .filter(|item| item.phase.as_deref() == Some("final_answer"))
-            .map(|item| preview::without_trailer(&item.text))
+            .map(|item| preview::text(&item.text))
             .find(|text| !text.is_empty())
         {
             return answer.to_owned();
@@ -130,19 +130,19 @@ impl OutputStream {
             .join("\n\n")
     }
     /// What a turn that ended without an answer keeps as its partial answer: the final answer
-    /// it began, else its last unfinished commentary, without a trailer. Completed commentary is
+    /// it began, else its last unfinished commentary, with trailing whitespace trimmed. Completed commentary is
     /// in the turn's work steps (SPEC-034 D5), so it is not repeated here; empty when nothing is
     /// left.
     pub fn partial(&self) -> String {
         let items = || self.order.iter().filter_map(|id| self.items.get(id));
         items()
             .filter(|item| item.phase.as_deref() == Some("final_answer"))
-            .map(|item| preview::without_trailer(&item.text))
+            .map(|item| preview::text(&item.text))
             .find(|text| !text.is_empty())
             .or_else(|| {
                 items()
                     .filter(|item| item.phase.as_deref() == Some("commentary") && !item.completed)
-                    .map(|item| preview::without_trailer(&item.text))
+                    .map(|item| preview::text(&item.text))
                     .rfind(|text| !text.is_empty())
             })
             .unwrap_or_default()

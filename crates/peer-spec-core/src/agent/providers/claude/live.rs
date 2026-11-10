@@ -30,13 +30,13 @@
 use super::invocation::{Grant, Invocation, PermissionMode, Session};
 use super::turn_folder::TurnFolder;
 use crate::WorkbenchError;
-use crate::agent::providers::process::ProviderProcess;
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
     AgentConfiguration, capture::SessionPlace, continuity, extensions::McpServer,
     persistence::ProviderSettings, policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
 };
 use crate::execution::recover_lock;
+use crate::json_process::JsonProcess;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -132,7 +132,7 @@ impl<'a> SessionLaunch<'a> {
 
 /// A started Claude Code process with what the turns that reuse it must know.
 pub(in crate::agent) struct LiveProcess {
-    pub process: ProviderProcess<Value>,
+    pub process: JsonProcess<Value>,
     pub launch: LaunchIdentity,
     /// The session the process runs; every turn's `system/init` must report it.
     pub session_id: String,
@@ -266,7 +266,7 @@ impl Lease<'_> {
         let live = match &mut self.live {
             Some(live) => live,
             None => {
-                let mut process = ProviderProcess::<Value>::spawn(
+                let mut process = JsonProcess::<Value>::spawn(
                     invocation.command(),
                     &identity.working_directory,
                     invocation.scratch,
@@ -583,7 +583,7 @@ mod tests {
         let mut command = std::process::Command::new(&program);
         command.args(["--session-id", "session"]);
         LiveProcess {
-            process: ProviderProcess::spawn(command, folder, folder, "Claude Code").unwrap(),
+            process: JsonProcess::spawn(command, folder, folder, "Claude Code").unwrap(),
             launch: LaunchIdentity {
                 program: processes.program(&program).unwrap(),
                 working_directory: folder.to_owned(),

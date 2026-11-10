@@ -4,7 +4,7 @@
 //!
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
 //! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
-//!   preview: the streamed Markdown without its trailer (SPEC-026 D1, D15). Each text block is
+//!   preview: the ordinary streamed answer. Each text block is
 //!   one agent message; a block before the turn's last one is a commentary step (SPEC-034 D5).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
 //! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
@@ -472,7 +472,7 @@ impl Stream {
                     return Ok((false, Vec::new()));
                 }
                 let commentary = self.text.append(key, chunk, steps)?;
-                let next: String = preview::without_trailer(self.text.answer())
+                let next: String = preview::text(self.text.answer())
                     .chars()
                     .take(PREVIEW_LIMIT)
                     .collect();
@@ -574,6 +574,11 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         ToolKind::Other if name == crate::agent::tools::CLAUDE_LOOK_TOOL => (
             Kind::ViewedImage,
             input["screen"].as_str().unwrap_or(name),
+            None,
+        ),
+        ToolKind::Other if name == "mcp__peerspec__look_at_view" => (
+            Kind::ViewedImage,
+            input["snapshot_id"].as_str().unwrap_or("Requested view"),
             None,
         ),
         ToolKind::Other => return None,
@@ -1007,10 +1012,10 @@ mod tests {
         );
     }
 
-    /// SPEC-026 D1, REQ-155.1: the preview is the streamed Markdown without its trailer; it
+    /// The preview preserves streamed answer content; it
     /// ignores sub-agent events and tolerates unknown lines; the result's text is the output.
     #[test]
-    fn the_preview_follows_the_streamed_markdown_without_its_trailer() {
+    fn the_preview_preserves_the_streamed_answer() {
         let mut stream = Stream::default();
         let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,
             "content_block":{"type":"text","text":""}}});
@@ -1023,11 +1028,17 @@ mod tests {
                 Line::Preview(Vec::new())
             );
         }
-        assert_eq!(stream.preview(), "## Blue heron");
+        assert_eq!(stream.preview(), "## Blue heron\n<!-- peer");
         let trailer = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,
             "delta":{"type":"text_delta","text":"-spec\nreply: Yes\n-->"}}});
-        assert_eq!(stream.line(&trailer, &expected(), 0).unwrap(), Line::Other);
-        assert_eq!(stream.preview(), "## Blue heron");
+        assert_eq!(
+            stream.line(&trailer, &expected(), 0).unwrap(),
+            Line::Preview(Vec::new())
+        );
+        assert_eq!(
+            stream.preview(),
+            "## Blue heron\n<!-- peer-spec\nreply: Yes\n-->"
+        );
         let nested = json!({"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_delta","index":1,
             "delta":{"type":"text_delta","text":"x"}}});
         assert_eq!(stream.line(&nested, &expected(), 0).unwrap(), Line::Other);

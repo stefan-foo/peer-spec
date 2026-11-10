@@ -69,7 +69,8 @@ impl Fixture {
             .unwrap()
             .id
             .clone();
-        let manifest = manifest_text(PLUGIN, "Hello viewer", "1.0.0", ".hello.json");
+        let manifest = manifest_text(PLUGIN, "Hello viewer", "1.0.0", ".hello.json")
+            + "request_snapshots = true\n";
         let package = root.join("hello.zip");
         std::fs::write(
             &package,
@@ -351,6 +352,147 @@ fn a_viewer_ask_starts_an_applied_discussion_that_later_asks_continue() {
         listed,
         [separate.conversation_id.clone(), first.conversation_id]
     );
+}
+
+#[test]
+fn request_snapshots_are_private_immutable_and_delivered_only_by_the_authorized_look_tool() {
+    use crate::agent::tools::view as snapshots;
+    use crate::plugins::snapshots::ViewerSnapshot;
+    let fixture = Fixture::new();
+    let mut image = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    image.extend(320u32.to_be_bytes());
+    image.extend(200u32.to_be_bytes());
+    image.extend([8, 6, 0, 0, 0, 0x12, 0x34, 0x56, 0x78]);
+    let request = fixture.request("Make this calmer", ViewerConversation::New);
+    let receipt = fixture
+        .app
+        .ask_from_viewer_with_snapshot(
+            request.clone(),
+            Some(crate::CaptureResult::Captured(image.clone())),
+            &Cancellation::new(),
+        )
+        .unwrap();
+    let replay = fixture
+        .app
+        .ask_from_viewer_with_snapshot(
+            request,
+            Some(crate::CaptureResult::Failed("a later view".into())),
+            &Cancellation::new(),
+        )
+        .unwrap();
+    assert_eq!(receipt, replay, "replay keeps the first request and image");
+    let posted = submitted(&receipt);
+    let run_id = match &posted.action {
+        SubmitAction::TurnStarted { run_id } => run_id.clone(),
+        other => panic!("unexpected {other:?}"),
+    };
+    await_run(&fixture.app, &run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    let context = ask_context::list(
+        &fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&posted.message_id),
+    )
+    .unwrap()
+    .remove(0);
+    let Some(ViewerSnapshot::Captured {
+        snapshot_id,
+        digest,
+        ..
+    }) = context.snapshot
+    else {
+        panic!("missing snapshot")
+    };
+    assert!(
+        fixture
+            .app
+            .referenced_attachment(&digest)
+            .unwrap()
+            .path
+            .is_file()
+    );
+    let attached = crate::attachments::list(
+        &fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&posted.message_id),
+    )
+    .unwrap();
+    assert!(
+        attached.is_empty(),
+        "the model does not receive a normal image attachment"
+    );
+    let turn = crate::agent::tools::LiveTurn {
+        run_id: run_id.clone(),
+        specification_id: Some(fixture.specification_id.clone()),
+        folder: fixture.root.join("project/specs/model"),
+        viewport: None,
+        plugin_sessions: Vec::new(),
+        cancellation: Cancellation::new(),
+    };
+    assert!(
+        snapshots::look(
+            &fixture.app.core,
+            &turn,
+            &json!({"snapshot_id":"not-in-this-run"})
+        )
+        .is_err()
+    );
+    let seen = snapshots::look(
+        &fixture.app.core,
+        &turn,
+        &json!({"snapshot_id":snapshot_id}),
+    )
+    .unwrap();
+    assert_eq!(seen["content"][1]["type"], "image");
+    assert_eq!(
+        seen["content"][1]["data"],
+        crate::base64::encode(&image, crate::base64::STANDARD, true)
+    );
+    assert_eq!(fixture.posted_body(&receipt), "Make this calmer");
+    let other = crate::agent::tools::LiveTurn {
+        run_id: "another-run".into(),
+        ..turn.clone()
+    };
+    assert!(
+        snapshots::look(
+            &fixture.app.core,
+            &other,
+            &json!({"snapshot_id":snapshot_id})
+        )
+        .is_err()
+    );
+    turn.cancellation.cancel();
+    assert!(
+        snapshots::look(
+            &fixture.app.core,
+            &turn,
+            &json!({"snapshot_id":snapshot_id})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_failed_request_snapshot_preserves_the_words_and_explicit_absence() {
+    let fixture = Fixture::new();
+    let receipt = fixture
+        .app
+        .ask_from_viewer_with_snapshot(
+            fixture.request("Try warmer colours", ViewerConversation::New),
+            Some(crate::CaptureResult::Failed(
+                "The view changed during capture.".into(),
+            )),
+            &Cancellation::new(),
+        )
+        .unwrap();
+    let contexts = ask_context::list(
+        &fixture.app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&submitted(&receipt).message_id),
+    )
+    .unwrap();
+    assert!(
+        matches!(&contexts[0].snapshot, Some(super::super::snapshots::ViewerSnapshot::Unavailable { reason }) if reason == "The view changed during capture.")
+    );
+    assert_eq!(fixture.posted_body(&receipt), "Try warmer colours");
 }
 
 #[test]

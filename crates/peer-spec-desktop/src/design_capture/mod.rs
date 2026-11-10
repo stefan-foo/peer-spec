@@ -85,6 +85,90 @@ pub(crate) struct DesignCapture {
 }
 
 impl DesignCapture {
+    /// Captures an opted-in viewer identified by the trusted parent. Identity, visible bounds
+    /// and occlusion are checked around one frozen surface. No OS or unrelated window capture.
+    pub(crate) fn capture_viewer_request(
+        &self,
+        webview: &tauri::Webview,
+        device_scale: f64,
+        target: &str,
+        relative: &str,
+    ) -> CaptureResult {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let result = (|| {
+            simulated_failure()?;
+            if target.len() > 128 || target.is_empty() {
+                return Err(CaptureFailure::Unreadable);
+            }
+            let engine = cef::Engine::observe(webview, &self.replies, &self.observed)?;
+            let key = serde_json::to_string(target).map_err(|_| CaptureFailure::Unreadable)?;
+            let expression = format!(
+                r#"(() => {{
+                const f = [...document.querySelectorAll('iframe[data-viewer-capture]')].find(f => f.dataset.viewerCapture === {key});
+                if (!f || document.visibilityState !== 'visible') return null;
+                const r=f.getBoundingClientRect(), x=Math.max(0,r.left), y=Math.max(0,r.top);
+                const width=Math.min(innerWidth,r.right)-x, height=Math.min(innerHeight,r.bottom)-y;
+                if (width < 2 || height < 2) return null;
+                // Refuse every overlapping parent element, even pointer-events:none overlays.
+                // A few hit tests cannot establish that all cropped pixels belong to the frame.
+                const overlaps = b => b.right>x && b.left<x+width && b.bottom>y && b.top<y+height;
+                for (const e of document.querySelectorAll('*')) {{
+                    if (e === f || e.contains(f)) continue;
+                    const s=getComputedStyle(e);
+                    if (s.display === 'none' || s.visibility !== 'visible' || Number(s.opacity) === 0) continue;
+                    if ([...e.getClientRects()].some(overlaps)) return null;
+                }}
+                for (let e=f.parentElement; e; e=e.parentElement) {{
+                    for (const pseudo of ['::before','::after']) {{
+                        const s=getComputedStyle(e,pseudo);
+                        if (s.content !== 'none' && s.content !== 'normal' && s.display !== 'none' && s.visibility === 'visible' && Number(s.opacity) !== 0) return null;
+                    }}
+                }}
+                for (const [px,py] of [[x+1,y+1],[x+width-1,y+1],[x+1,y+height-1],[x+width-1,y+height-1],[x+width/2,y+height/2]])
+                    if (document.elementFromPoint(px,py) !== f) return null;
+                return {{x,y,width,height,key:f.dataset.viewerCapture,scale:devicePixelRatio}};
+            }})()"#
+            );
+            let before = engine.evaluate(&expression, false, CAPTURE_TIMEOUT)?;
+            if before.is_null() {
+                return Err(CaptureFailure::Refused(
+                    "The viewer is hidden, covered or no longer current.".into(),
+                ));
+            }
+            let number = |key: &str| before[key].as_f64().ok_or(CaptureFailure::Unreadable);
+            let clip = DesignPictureClip {
+                screen_path: relative.to_owned(),
+                x: number("x")?,
+                y: number("y")?,
+                width: number("width")?,
+                height: number("height")?,
+                frame_scale: 1.0,
+                place: None,
+            };
+            let plan = CapturePlan::new(&clip, device_scale)?;
+            let surface = engine.surface()?;
+            if engine.evaluate(&expression, false, CAPTURE_TIMEOUT)? != before {
+                return Err(CaptureFailure::Refused(
+                    "The viewer changed during capture.".into(),
+                ));
+            }
+            capture_screen_with_limit(
+                &plan,
+                |request| surface.screenshot(request),
+                peer_spec_core::MAXIMUM_VIEWER_SNAPSHOT_BYTES as u64,
+            )
+        })();
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let result: Result<Vec<u8>, CaptureFailure> = {
+            let _ = (webview, device_scale, target, relative);
+            Err(CaptureFailure::Unsupported)
+        };
+        match result {
+            Ok(bytes) => CaptureResult::Captured(bytes),
+            Err(error) => CaptureResult::Failed(error.to_string()),
+        }
+    }
+
     /// Forgets the observers of `window`'s webviews (its own label, which a single-webview
     /// window's webview shares, and any webview it still lists), once the window is destroyed.
     pub(crate) fn forget_window(&self, window: &tauri::Window) {
@@ -213,7 +297,7 @@ pub(crate) enum CaptureFailure {
     /// The engine's answer was not an image.
     Unreadable,
     /// The image is larger than the attachment limit even as JPEG.
-    TooLarge,
+    TooLarge { maximum_bytes: u64 },
     /// The image is wider or taller than [`MAXIMUM_PICTURE_EDGE`] pixels.
     TooWide { width: u32, height: u32 },
     /// This capture path is unavailable on the current platform.
@@ -235,9 +319,11 @@ impl fmt::Display for CaptureFailure {
                 write!(formatter, "the web engine refused the capture ({detail})")
             }
             Self::Unreadable => formatter.write_str("the web engine's picture could not be read"),
-            Self::TooLarge => {
-                formatter.write_str("the picture is larger than 3.75 MiB, even as JPEG")
-            }
+            Self::TooLarge { maximum_bytes } => write!(
+                formatter,
+                "the picture is larger than {:.2} MiB, even as JPEG",
+                *maximum_bytes as f64 / (1024.0 * 1024.0)
+            ),
             Self::TooWide { width, height } => write!(
                 formatter,
                 "the picture is {width} × {height} pixels, more than {MAXIMUM_PICTURE_EDGE} on its longest side"
@@ -337,15 +423,24 @@ impl CapturePlan {
 /// image limit it is taken again as JPEG, and refused when that is still too large.
 pub(crate) fn capture_screen(
     plan: &CapturePlan,
+    take: impl FnMut(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>,
+) -> Result<Vec<u8>, CaptureFailure> {
+    capture_screen_with_limit(plan, take, peer_spec_core::attachments::MAX_IMAGE_BYTES)
+}
+
+/// Request-time viewer images have a smaller native-tool budget than ordinary attachments.
+fn capture_screen_with_limit(
+    plan: &CapturePlan,
     mut take: impl FnMut(&ScreenshotRequest) -> Result<Vec<u8>, CaptureFailure>,
+    maximum_bytes: u64,
 ) -> Result<Vec<u8>, CaptureFailure> {
     let (mut bytes, mut request) = capture_png_screen(plan, &mut take)?;
-    if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
+    if bytes.len() as u64 > maximum_bytes {
         request.format = ImageFormat::Jpeg;
         bytes = take(&request)?;
         pixel_size(&bytes)?;
-        if bytes.len() as u64 > peer_spec_core::attachments::MAX_IMAGE_BYTES {
-            return Err(CaptureFailure::TooLarge);
+        if bytes.len() as u64 > maximum_bytes {
+            return Err(CaptureFailure::TooLarge { maximum_bytes });
         }
     }
     Ok(bytes)

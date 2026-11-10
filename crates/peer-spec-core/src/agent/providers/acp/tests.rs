@@ -1914,7 +1914,7 @@ fn commentary_turn(
 }
 
 /// SPEC-034 D5 (T2): text before a tool call is commentary, not glued to the answer; only the
-/// last message is posted, with its trailer parsed and none left in the commentary.
+/// last message is posted, and comments are ordinary text rather than app metadata.
 #[test]
 fn text_split_by_a_tool_call_posts_only_the_last_message() {
     let (run, work, answers) = commentary_turn(vec![
@@ -1927,12 +1927,19 @@ fn text_split_by_a_tool_call_posts_only_the_last_message() {
     ]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     // The commentary row stays before the read that followed it.
-    assert_eq!(work, ["Now check the variant.", "Read plan.md"]);
+    assert_eq!(
+        work,
+        [
+            "Now check the variant.\n<!-- peer-spec\nreply: Ignored\n-->",
+            "Read plan.md"
+        ]
+    );
     assert_eq!(
         answers,
         [(
-            "I refined the stock shelf.".to_owned(),
-            vec!["Yes, make this change".to_owned()]
+            "I refined the stock shelf.\n<!-- peer-spec\nreply: Yes, make this change\n-->"
+                .to_owned(),
+            Vec::<String>::new()
         )]
     );
 }

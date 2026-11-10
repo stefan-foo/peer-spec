@@ -858,7 +858,7 @@ shows the full invocation and retained metadata. When the turn settles, duration
 line’s metadata (**Sonnet 5.5 · Low · Worked for 1m 12s**) above the timeline and answer. Only provider-reported activity is shown; it updates with run notices.
 
 Only the agent's **last** message of a turn becomes the posted answer (SPEC-034 D5). Earlier messages
-are commentary steps (`RunWorkStepKind::Commentary`, without a reply trailer, up to 16 KiB each),
+are commentary steps (`RunWorkStepKind::Commentary`, up to 16 KiB each),
 shown in order between other steps, with rendered Markdown and no italics, verb or status.
 During the turn, recorded commentary stays in the timeline and only the current message streams
 below it. A stopped or failed turn keeps its activity groups and visible status/reason; a stopped turn keeps its partial message muted
@@ -869,7 +869,7 @@ Message boundaries follow the provider: OpenCode over ACP ends a message when ot
 (thinking, a tool call or its update, a plan) follows it or a chunk names another `messageId`;
 OpenCode 2.x keys each text part; Claude Code starts a message with each text block (the answer is
 still its `result`); Codex reports `commentary` and `final_answer` messages, and each completed
-commentary message is a row. The reply trailer is read from the last message only.
+commentary message is a row. Optional titles and suggested replies arrive through `set_reply_metadata`, separate from answer text. They are bounded, scoped to the live run and frozen before publication. No structured Markdown or metadata comment is required.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core segments`, then the filters `acp::tests`,
 `opencode::server::tests`, `claude::stream`, `codex::work_steps` and `codex::output_items`; from
