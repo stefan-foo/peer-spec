@@ -44,16 +44,13 @@
 //!    admitted answer returns as the hook's `allow` with the answers keyed by question text. The
 //!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
 //!    open denies it, then interrupts.
-//! 8. Approvals: in the ask and full access approval modes the turn runs in `default` mode, so a
-//!    tool call no rule allows reaches the turn as a `can_use_tool` control request. Under full
-//!    access (read when the request arrives) it returns at once as `allow` with the tool input
-//!    unchanged, except an edit outside the grant's writable folders, which full access's added
-//!    file system roots would otherwise let through: it is denied, so agent edits still reach the
-//!    source only through reviewed acceptance. Otherwise it becomes the run's approval request
-//!    (`agent::approvals`) and returns as `allow` or `deny`. The deny rules are unchanged, so a denied tool never asks. Under auto
-//!    review the turn runs in `auto` mode and Claude Code's classifier decides; a request that
-//!    still arrives is handled the same way. Stop denies an open approval. Every other control
-//!    request Claude Code sends is denied.
+//! 8. Approvals: an Ask turn runs in `default` mode, where a tool call that needs permission
+//!    (including an unsandboxed command retry) reaches Peer Spec as a `can_use_tool` request.
+//!    In Auto review, Claude Code's classifier decides first. Full access uses native
+//!    `bypassPermissions` without Peer Spec's command sandbox or scoped file rules.
+//!    A callback answered automatically or through the approval card returns `allow` with the
+//!    tool input unchanged, or `deny`. Stop denies an open approval. Other unsupported control
+//!    requests are denied.
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
@@ -62,7 +59,7 @@ use super::executable;
 use super::invocation::{
     ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
 };
-use super::live::{LiveProcess, SessionLaunch};
+use super::live::{LiveProcess, SessionLaunch, SessionPurpose};
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
 use crate::agent::policy::{
@@ -106,8 +103,9 @@ const ASK_HOOK: &str = "ask_hook";
 const PROJECT_WRITE_HOOK: &str = "project_write_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
 const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
-/// Why full access refuses an edit outside the writable folders.
-const OUTSIDE_WRITABLE: &str = "Peer Spec refused this: agent edits stay in the agent's own copy, where they become a proposal to review.";
+/// The response to a malformed or protected file edit request.
+const EDIT_REFUSED: &str =
+    "Peer Spec refused this file change because the path is invalid or protected.";
 /// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
 const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
@@ -215,11 +213,12 @@ pub(in crate::agent) fn turn(
         &policy,
         &settings,
         &mcp_servers,
+        SessionPurpose::Turn,
     )?;
     let grant = launch.invocation.grant;
-    // Where no edit lands outside the grant's folders, at any access level: the canonical
-    // repository of a specification turn, Peer Spec's data folder (the context folder among it)
-    // and a side chat's parent workspace.
+    let project_write_hook = launch.invocation.uses_project_write_hook();
+    // Restricted file tools may not edit the canonical repository of a specification turn,
+    // Peer Spec's data folder or a side chat's parent workspace outside the granted folders.
     let protected: Vec<PathBuf> = capture
         .project_directory
         .is_none()
@@ -279,14 +278,18 @@ pub(in crate::agent) fn turn(
         requested,
         policy: &policy,
         grant,
-        project_authority: capture.project_directory.as_ref().map(|project| {
-            FileAuthority::new(
-                vec![project.clone(), folder.scratch.clone()],
-                protected.clone(),
-                &policy,
-                capture.access,
-            )
-        }),
+        project_authority: capture
+            .project_directory
+            .as_ref()
+            .filter(|_| project_write_hook)
+            .map(|project| {
+                FileAuthority::new(
+                    vec![project.clone(), folder.scratch.clone()],
+                    protected.clone(),
+                    &policy,
+                    capture.access,
+                )
+            }),
         writable: FileAuthority::new(
             grant
                 .writable()
@@ -432,12 +435,10 @@ fn image_block(media_type: &str, bytes: &[u8]) -> Value {
 }
 
 /// The enforcement matrix of a Claude Code run under `policy` with `grant` (REQ-066.2, SPEC-016
-/// DD-08). Its file tools are confined by Claude Code itself (working directories, the `Edit`
-/// allow rule for the workspace and `Read` deny rules) on every OS, and integrations are verified
-/// off at session start. With commands, Bash gets its own rows: confined by the OS sandbox where
-/// one exists (unverified until the macOS proof, SCN-322, runs) and not sandboxed at all where
-/// none exists (Windows), so the matrix never claims that unconfined commands are contained. None
-/// of these rows is probed.
+/// DD-08). File tools are provider-enforced except under native Full access. Command rows report
+/// the weakest available path: Bash can run outside its sandbox after approval on macOS, and
+/// always runs outside it on platforms without a sandbox or under Full access. Integrations
+/// are verified at session start. None of these rows is probed.
 pub(in crate::agent) fn matrix(
     policy: &ContainmentPolicy,
     grant: Grant<'_>,
@@ -449,16 +450,19 @@ pub(in crate::agent) fn matrix(
         residual_risk: None,
         probed: false,
     };
+    let file_enforcement = if matches!(grant, Grant::Unrestricted) {
+        Enforcement::NotSandboxed
+    } else {
+        Enforcement::ProviderEnforced
+    };
     let mut rows = Vec::new();
     for property in policy.properties() {
         match property {
             ContainmentProperty::DeniedReads
             | ContainmentProperty::WorkspaceOnlyWrites
-            | ContainmentProperty::ScratchOnlyWrites => rows.push(record(
-                ToolClass::FileTools,
-                property,
-                Enforcement::ProviderEnforced,
-            )),
+            | ContainmentProperty::ScratchOnlyWrites => {
+                rows.push(record(ToolClass::FileTools, property, file_enforcement))
+            }
             ContainmentProperty::DisabledIntegrations => rows.push(record(
                 ToolClass::Integrations,
                 property,
@@ -467,14 +471,14 @@ pub(in crate::agent) fn matrix(
             // File tools open no connection; only commands can reach the network.
             ContainmentProperty::NoNetwork => {}
         }
-        if let Grant::Commands { sandbox, .. } = grant
+        if matches!(grant, Grant::Commands { .. } | Grant::Unrestricted)
             && property != ContainmentProperty::DisabledIntegrations
         {
-            let enforcement = match sandbox {
-                Some(_) => Enforcement::Unverified,
-                None => Enforcement::NotSandboxed,
-            };
-            rows.push(record(ToolClass::ShellCommands, property, enforcement));
+            rows.push(record(
+                ToolClass::ShellCommands,
+                property,
+                Enforcement::NotSandboxed,
+            ));
         }
     }
     rows
@@ -690,8 +694,9 @@ fn approval_response(
 }
 
 /// The approval request of a `can_use_tool` permission request: what the tool would do, from its
-/// name and input, with the path Claude Code names as blocked and its stated reason.
-fn approval_request(request: &Value) -> AgentApprovalRequest {
+/// name and input, with the path Claude Code names as blocked and its stated reason. Commands
+/// that run outside the sandbox identify that consequence even if Claude Code omitted a reason.
+fn approval_request(request: &Value, outside_sandbox: bool) -> AgentApprovalRequest {
     let tool = request["tool_name"].as_str().unwrap_or_default();
     let input = &request["input"];
     let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -718,15 +723,23 @@ fn approval_request(request: &Value) -> AgentApprovalRequest {
         ),
         _ => (AgentApprovalKind::ProviderTool, None, None),
     };
+    let mut reason = text(&request["decision_reason"]).or_else(|| text(&request["description"]));
+    if outside_sandbox {
+        let warning = "This command runs outside the sandbox and can access files and the network with your account's permissions.";
+        reason = Some(match reason {
+            Some(reason) => format!("{warning} {reason}"),
+            None => warning.into(),
+        });
+    }
     AgentApprovalRequest {
         kind,
         command,
         tool: Some(tool.to_owned()).filter(|tool| !tool.is_empty()),
         input: (!input.is_null()).then(|| input.to_string()),
-        cwd: None,
+        cwd: text(&request["cwd"]),
         paths,
         network_host: host,
-        reason: text(&request["decision_reason"]).or_else(|| text(&request["description"])),
+        reason,
     }
 }
 
@@ -1078,15 +1091,18 @@ impl Live<'_> {
         let approves = request["subtype"] == CAN_USE_TOOL
             && request["tool_name"] != ASK_USER_QUESTION
             && request["tool_name"].is_string();
-        // Claude Code runs Bash unconfined where it has no command sandbox: such a command may
-        // be allowed for the whole discussion.
-        let unconfined_command = request["tool_name"] == "Bash"
-            && matches!(self.grant, Grant::Commands { sandbox: None, .. });
+        // An explicitly requested retry is approved once. Where there is no command sandbox,
+        // ordinary Bash requests can use the discussion's standing allowance.
+        let bash = request["tool_name"] == "Bash";
+        let sandbox_retry = bash && request["input"]["dangerouslyDisableSandbox"] == true;
+        let unconfined_command =
+            bash && matches!(self.grant, Grant::Commands { sandbox: None, .. });
+        let for_discussion = unconfined_command && !sandbox_retry;
         if approves && self.initialized && self.interrupt.is_none() {
             let automatic = if is_edit(&request["tool_name"]) {
                 match edit_decision(&self.writable, &request["input"]["file_path"]) {
                     FileDecision::Deny => {
-                        return self.deny(request_id, Some(CAN_USE_TOOL), OUTSIDE_WRITABLE);
+                        return self.deny(request_id, Some(CAN_USE_TOOL), EDIT_REFUSED);
                     }
                     FileDecision::Allow => Some(approvals::ApprovalDecision::Allow),
                     FileDecision::Ask => None,
@@ -1097,7 +1113,7 @@ impl Live<'_> {
                     &run.conversation_id,
                     self.access,
                     self.another_persons_request,
-                    unconfined_command,
+                    for_discussion,
                 )?
             };
             if let Some(decision) = automatic {
@@ -1109,9 +1125,9 @@ impl Live<'_> {
         if approves && holds {
             let approval = approvals::question_request(
                 request_id.to_owned(),
-                approval_request(&request),
+                approval_request(&request, unconfined_command || sandbox_retry),
                 self.another_persons_request,
-                unconfined_command,
+                for_discussion,
             );
             let open = OpenQuestion {
                 request_id: request_id.to_owned(),
@@ -1373,7 +1389,7 @@ impl Live<'_> {
                 self.policy,
                 matrix(self.policy, self.grant),
                 integrations(self.web),
-                self.web,
+                self.web || self.access.is_full(),
             ),
         )?;
         let listed = steering::record_session(
