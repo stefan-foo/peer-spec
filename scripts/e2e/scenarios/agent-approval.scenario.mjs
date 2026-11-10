@@ -1,7 +1,8 @@
 // An action outside the turn's rules asks the person in the discussion: the fake Codex asks to run
 // a command that needs the network, the discussion shows the approval card (command and host) and
 // holds the turn. Allow lets the turn finish with the answer it gives when allowed; in a second
-// discussion Deny finishes it with the answer it gives when refused. The card is gone after each.
+// discussion Deny finishes it with the answer it gives when refused. A native command request
+// also shows the sandbox exception warning and the provider's reason.
 
 import { ask, installFakeProvider } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
@@ -54,4 +55,28 @@ export async function run(app) {
   await transcriptShows(window, "Not read: the network was refused.");
   await window.waitUntil("the approval card to go", async () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) === null`), { timeout: 30_000 });
   await window.screenshot("03-after-deny");
+
+  const signingCommand = 'git commit -S -m "Fixture"';
+  await installFakeProvider(app, "unused", {
+    fileName: "signing-provider",
+    approval: {
+      command: signingCommand,
+      reason: "Signing needs the configured Git key.",
+      allowedText: "The signed fixture commit was allowed.",
+      deniedText: "The signed fixture commit was declined.",
+    },
+  });
+  await app.restart();
+  const signingWindow = app.window;
+  await openFixtureDocument(signingWindow, "requirements.md", "E2E-001 Reading fixture");
+  await ask(signingWindow, specification.id, "Create a signed fixture commit");
+  await openDiscussionRow(signingWindow, "Create a signed fixture commit");
+  await signingWindow.waitForSelector(`${CARD} button:enabled`, { timeout: 60_000 });
+  for (const text of ["Allow this command?", signingCommand, "outside the sandbox", "Signing needs the configured Git key."]) {
+    await signingWindow.waitForText(text);
+  }
+  await signingWindow.screenshot("04-sandbox-exception");
+  await signingWindow.clickByName("Allow", { role: "button" });
+  await transcriptShows(signingWindow, "The signed fixture commit was allowed.");
+
 }

@@ -40,6 +40,8 @@ pub(super) struct TurnPeople {
 pub(super) struct TurnFacts<'a> {
     pub people: TurnPeople,
     pub intent: AgentActionIntent,
+    /// Whether the provider runs with the local user's native filesystem and network access.
+    pub full_access: bool,
     /// The captured auto-accept of a Request edit turn in a specification; `None` otherwise.
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
@@ -100,10 +102,12 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
             lines.push(format!("Copy: {}", copy.display()));
         }
         if let Some(specification) = facts.specification {
-            lines.push(format!(
-                "Specification (read-only): {}",
-                specification.display()
-            ));
+            let label = if facts.full_access {
+                "Specification"
+            } else {
+                "Specification (read-only)"
+            };
+            lines.push(format!("{label}: {}", specification.display()));
         }
         if let Some(specification) = facts.in_place {
             lines.push(format!(
@@ -113,23 +117,32 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         }
         if let Some(project) = facts.project_directory {
             lines.push(format!("Project (direct writes): {}", project.display()));
-            lines.push(format!(
-                "Repository (read-only outside the project): {}",
-                facts.repository.display()
-            ));
+            let label = if facts.full_access {
+                "Repository"
+            } else {
+                "Repository (read-only outside the project)"
+            };
+            lines.push(format!("{label}: {}", facts.repository.display()));
         } else {
-            lines.push(format!(
-                "Repository (read-only): {}",
-                facts.repository.display()
-            ));
+            let label = if facts.full_access {
+                "Repository"
+            } else {
+                "Repository (read-only)"
+            };
+            lines.push(format!("{label}: {}", facts.repository.display()));
         }
     }
     lines.push(format!("Scratch: {}", facts.scratch.display()));
     lines.push(format!("Turn context: {}", facts.turn_context.display()));
     match facts.web {
         Some(true) => lines.push("Web: on — web search and fetch tools and network access.".into()),
-        Some(false) => lines.push("Web: off — no web tools and no network access.".into()),
+        Some(false) => lines.push("Web: off — no web search or fetch tools.".into()),
         None => {}
+    }
+    if facts.full_access {
+        lines.push("Full access: commands run with your user's normal file and network access. Use it for the requested work. Keep specification edits in the designated copy or direct-write folder.".into());
+    } else if facts.means == EditingMeans::ConfinedCommands {
+        lines.push("The paths above describe the sandbox defaults. When needed for the requested work (for example Git signing or credential helpers), use the provider's native approval mechanism to retry a blocked command outside the sandbox. Do not read or print credentials to diagnose it.".into());
     }
     match facts.intent {
         AgentActionIntent::Answer if facts.copy.is_some() => {
@@ -142,7 +155,7 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
         AgentActionIntent::PrepareWorkerRequest => lines.push(WORKER_REQUEST.into()),
         AgentActionIntent::RequestEdit => {}
     }
-    if facts.copy.is_some() {
+    if !facts.full_access && facts.copy.is_some() {
         match facts.means {
             EditingMeans::EditTools if facts.intent != AgentActionIntent::Answer => lines.push(
                 "You have edit tools but no commands, so you cannot delete or rename files: write the new file and name the files to delete in your answer.".into(),
@@ -153,7 +166,7 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
             EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
         }
     }
-    if facts.in_place.is_some() {
+    if !facts.full_access && facts.in_place.is_some() {
         match facts.means {
             EditingMeans::EditTools if facts.intent != AgentActionIntent::Answer => lines.push(
                 "You have edit tools but no commands, so you cannot delete or rename files: write the new file and name the files to delete in your answer.".into(),
@@ -164,7 +177,7 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
             EditingMeans::EditTools | EditingMeans::ConfinedCommands => {}
         }
     }
-    if facts.project_directory.is_some() {
+    if !facts.full_access && facts.project_directory.is_some() {
         match facts.means {
             EditingMeans::EditTools if facts.intent != AgentActionIntent::Answer => lines.push(
                 "You have edit tools but no commands, so you cannot delete or rename folders. Ask the person to enable commands for this provider when those operations are required.".into(),

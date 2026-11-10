@@ -158,7 +158,7 @@ export function enforcementMeaning(enforcement: Enforcement): string {
     case "Unverified":
       return "Not verified on this operating system yet.";
     case "NotSandboxed":
-      return "An enabled integration that runs outside the command sandbox.";
+      return "This protection is not guaranteed. The tool or integration can run outside the sandbox.";
   }
 }
 
