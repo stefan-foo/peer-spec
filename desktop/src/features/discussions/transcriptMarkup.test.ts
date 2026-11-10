@@ -1199,4 +1199,34 @@ describe("attachment markup", () => {
     );
     expect(html).toContain("No picture of designs/ride &lt;2&gt;.html: the capture failed (simulated)");
   });
+
+  it("shows the screen picture and names the missing close-up of a place on that screen", () => {
+    const screen = "designs/ride <2>.html";
+    const html = transcriptMarkup([
+      message({
+        attachments: [picture(1)],
+        design_pictures: [
+          {
+            screen_path: screen,
+            variant: null,
+            place: null,
+            role: "Request",
+            content: { Attached: { attachment_id: "a1" } },
+          },
+          {
+            screen_path: screen,
+            variant: null,
+            place: 1,
+            role: "Request",
+            content: { Missing: { reason: "the screen was not visible in the window" } },
+          },
+        ],
+      }),
+    ]);
+    expect(html).toContain('title="Picture of designs/ride &lt;2&gt;.html"');
+    expect(html).toContain(
+      "No close-up of place 1 on designs/ride &lt;2&gt;.html: there was no visible area to capture",
+    );
+    expect(html).not.toContain("No picture of designs/ride &lt;2&gt;.html");
+  });
 });
