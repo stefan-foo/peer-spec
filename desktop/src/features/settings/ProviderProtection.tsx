@@ -28,10 +28,10 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   if (protection === "Unsupported") {
     return (
       <div className="settings-protection-line">
-        <span>{`${name} is not supported on ${platformLabel(currentPlatform)}`}</span>
+        <span>{`Sandbox unavailable on ${platformLabel(currentPlatform)}`}</span>
         <InfoButton
-          title={`Why ${name} is not supported`}
-          details={`Peer Spec refuses ${name} turns on ${platformLabel(currentPlatform)} because its sandbox is not verified here.`}
+          title={`Why ${name}’s sandbox is unavailable`}
+          details={`Ask and Auto review require a verified sandbox. Full access runs without it.`}
         />
       </div>
     );
@@ -46,7 +46,7 @@ export function ProviderProtection({ status }: { status: ProviderStatus }): Reac
   }
   return (
     <div className="settings-protection-line">
-      <span>{`Commands run in ${name}'s sandbox`}</span>
+      <span>{`Commands run in ${name}'s sandbox by default`}</span>
     </div>
   );
 }

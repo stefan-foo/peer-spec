@@ -548,7 +548,7 @@ pub struct RunContainment {
     pub provider: ProviderKind,
     pub operating_system: OperatingSystem,
     pub policy_version: i64,
-    /// The [`peer_spec_probe::PROBE_VERSION`] whose checks passed.
+    /// The probe format version. Each row states whether that property was probed.
     pub probe_version: u32,
     /// The enforcement matrix: one row per tool class and property.
     pub properties: Vec<PropertyRecord>,

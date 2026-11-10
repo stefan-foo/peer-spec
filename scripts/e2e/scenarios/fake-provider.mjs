@@ -78,8 +78,8 @@ const finishSteps = (finalText, thread = "${/params/threadId}") => [
 /** The approval policy and reviewer a discussion turn requests unless its access is Full access. */
 const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 
-/** What a discussion turn at Full access requests: nothing asks the person, and no reviewer is set (SPEC-035 D1). */
-export const FULL_ACCESS_APPROVALS = { policy: "never" };
+/** Full access has no approval requests and reports native unrestricted execution. */
+export const FULL_ACCESS_APPROVALS = { policy: "never", sandbox: { type: "dangerFullAccess" } };
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [], fork = null }) {
@@ -91,7 +91,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
   // each thread one: the core keeps one provider thread per agent context. A resumed thread is the one asked for.
   const boundary = (threadId) => ({
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
-    approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer, activePermissionProfile: { id: "${/params/permissions}", extends: null },
+    approvalPolicy: approvals.policy, approvalsReviewer: approvals.reviewer, sandbox: approvals.sandbox, activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
     thread: { id: threadId, ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",

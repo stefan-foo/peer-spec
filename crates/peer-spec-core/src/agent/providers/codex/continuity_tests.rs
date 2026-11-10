@@ -1019,6 +1019,52 @@ fn extension_tool_changes_preserve_other_codex_security_checks() {
 }
 
 #[test]
+fn native_full_access_replaces_old_full_context_without_resuming_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let policy = context_policy(&app, &run);
+    let mut place = capture.place();
+    let config = configuration();
+    let scoped = boundary::requested(
+        &config,
+        &place,
+        &[("default_permissions".into(), r#""peer-ask""#.into())],
+        &policy,
+    )
+    .unwrap();
+    let mut legacy_full = scoped.clone();
+    legacy_full["full_access"] = json!(true);
+    place.access = Access::FULL;
+    let full = boundary::requested(
+        &config,
+        &place,
+        &[(
+            "default_permissions".into(),
+            r#"":danger-full-access""#.into(),
+        )],
+        &policy,
+    )
+    .unwrap();
+    assert_eq!(full["native_execution"], true);
+    let record = |requested: &Value| {
+        serde_json::from_value::<Boundary>(json!({
+            "requested": requested, "effective": {}, "instruction_sources": []
+        }))
+        .unwrap()
+    };
+    assert!(record(&legacy_full).needs_replacement(&full).unwrap());
+    assert!(record(&scoped).needs_replacement(&full).unwrap());
+    assert!(record(&full).needs_replacement(&scoped).unwrap());
+    assert!(!record(&full).needs_replacement(&full).unwrap());
+    let mut changed = full.clone();
+    changed["cwd"] = json!("/other");
+    assert!(record(&legacy_full).needs_replacement(&changed).is_err());
+}
+
+#[test]
 fn replacing_extension_tools_replays_the_discussion_and_clears_old_receipts() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();

@@ -10,6 +10,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
             present: vec!["Anna".into()],
         },
         intent,
+        full_access: false,
         auto_accept: None,
         copy: Some(Path::new("/copy")),
         project_directory: None,
@@ -79,6 +80,26 @@ fn a_turn_context_states_only_the_flags_of_its_turn() {
     assert!(worker.contains("self-contained instruction"), "{worker}");
 }
 
+#[test]
+fn turn_instructions_distinguish_native_access_from_sandbox_exceptions() {
+    let scoped = facts(
+        AgentActionIntent::RequestEdit,
+        EditingMeans::ConfinedCommands,
+    );
+    let sandboxed = turn_context(&scoped);
+    assert!(sandboxed.contains("Repository (read-only):"));
+    assert!(sandboxed.contains("retry a blocked command outside the sandbox"));
+    let native = turn_context(&TurnFacts {
+        full_access: true,
+        means: EditingMeans::UnconfinedCommands,
+        ..scoped
+    });
+    assert!(native.contains("Full access:"));
+    assert!(native.contains("Repository: /repository"));
+    assert!(!native.contains("(read-only)"));
+    assert!(!native.contains("no network access"));
+}
+
 /// SPEC-026 D6, D7: a turn context states whether the web is available when the context was not
 /// told the same before.
 #[test]
@@ -89,7 +110,7 @@ fn a_turn_context_states_whether_the_web_is_on() {
     ));
     assert!(
         off.lines()
-            .any(|line| line == "Web: off — no web tools and no network access."),
+            .any(|line| line == "Web: off — no web search or fetch tools."),
         "{off}"
     );
     let on = turn_context(&TurnFacts {
