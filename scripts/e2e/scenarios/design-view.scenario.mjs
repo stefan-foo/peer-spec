@@ -258,6 +258,7 @@ async function assertPanelBelowBars(window) {
 
 async function assertPanelMovesWithoutResizing(window) {
   await window.emulateViewport(1400, 800);
+  await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   const frameBounds = () => window.evaluate(`(() => {
     const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
     const { x, y, width, height } = frame.getBoundingClientRect();
@@ -288,8 +289,8 @@ async function assertPanelMovesWithoutResizing(window) {
   await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
   await window.press("Enter");
   await onSide("right");
-  await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_TOGGLE)}).focus()`);
   await window.emulateViewport(null);
+  await window.evaluate('document.querySelector(".design-surface").focus()');
 }
 
 export async function run(app) {
