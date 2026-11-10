@@ -45,12 +45,13 @@ import "./discussions.css";
 
 /** How the panel sits in the window, which its header controls change. */
 export interface PanelPlacement {
-  /** The panel floats over the document because the window is too narrow to put it beside it. */
+  /** The panel floats over the document. */
   floating: boolean;
   /** The discussion browser takes the document area, including its list. */
   expanded: boolean;
   onClose: () => void;
   onExpandedChange: (expanded: boolean) => void;
+  move?: PanelChrome["move"];
 }
 
 /**
@@ -109,14 +110,14 @@ export function DiscussionsPanel({
 
   const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
-  const { onExpandedChange, floating, expanded, onClose } = placement;
+  const { onExpandedChange, floating, expanded, onClose, move } = placement;
   // An expanded browser shows the list beside the open thread; otherwise the thread covers the list.
   const listBeside = showsThread && expanded;
   // Ctrl+Shift+Enter expands the open thread over the document, and restores it (§7.3).
   const toggleExpanded = useCallback(() => {
     onExpandedChange(!placement.expanded);
   }, [onExpandedChange, placement.expanded]);
-  useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null);
+  useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null && move === undefined);
   const [failure, setFailure] = useState<string | null>(null);
   const reportFailure = useCallback((message: string) => {
     setFailure(message);
@@ -149,6 +150,7 @@ export function DiscussionsPanel({
     floating,
     onExpandedChange,
     onClose,
+    move,
     list: listBeside ? { shown: listColumn.shown, onToggle: listColumn.toggle } : undefined,
   };
   const threadControls: ThreadPanelControls = { ...chrome, onBack: backToList };

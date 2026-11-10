@@ -117,6 +117,15 @@ describe("paused queue", () => {
     ).toBeNull();
   });
 
+  it("offers to resume a paused capacity queue in Separate sessions", () => {
+    const queued = job("waiting", { mode: "ParallelSessions", state: "Queued", queue_position: 1 });
+    expect(pauseSummary(activity([queued], {
+      paused: true,
+      pause_reason: "Restart",
+      effective_mode: "ParallelSessions",
+    }))).toMatchObject({ title: "Queue paused after restart", resumeSkips: false });
+  });
+
   it("repeats the indicator only in the discussions the pause affects", () => {
     expect(pauseAffects(pausedByFailure, "chat")).toBe(true);
     expect(pauseAffects(pausedByFailure, "later")).toBe(true);

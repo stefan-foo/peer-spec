@@ -275,7 +275,7 @@ export function useCanvasSelection({
           screenPath,
           frame?.getBoundingClientRect() ?? new DOMRect(),
           stageNode.getBoundingClientRect(),
-          0,
+          { left: 0, right: 0 },
           transformNow.current.scale,
         );
       });

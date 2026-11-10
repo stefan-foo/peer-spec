@@ -172,6 +172,62 @@ fn ask_starts_a_turn_whose_identity_is_the_submission() {
 }
 
 #[test]
+fn a_specification_ask_queues_at_ten_active_turns_and_starts_when_a_slot_opens() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    {
+        let state = app.writer().unwrap();
+        for index in 0..10 {
+            let run = format!("occupied-{index}");
+            state.store.connection.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,'{}')",
+                [&run, &fixture.conversation_id],
+            ).unwrap();
+            state.store.connection.execute(
+                "INSERT INTO agent_reservations(run_id,conversation_id,editing_worker,specification_id,owner_id)
+                 VALUES(?1,?2,1,?3,'self')",
+                [&run, &fixture.conversation_id, &fixture.specification_id],
+            ).unwrap();
+        }
+    }
+    let draft = chat_draft(&app, &fixture.specification_id, "Why is the layout like this?");
+    let id = uuid::Uuid::new_v4().to_string();
+    let request = request(&draft, &id, ComposerRecipient::OwnAgent, true);
+    let receipt = app.submit_and_act(request.clone()).unwrap();
+    assert_eq!(receipt.action, SubmitAction::Queued { job_id: id.clone(), position: 1 });
+    assert_eq!(app.agent_run(&id).unwrap().status, AgentRunStatus::Queued);
+    assert_eq!(app.submit_and_act(request).unwrap(), receipt);
+    assert_eq!(app.list_messages(&receipt.conversation_id, 0).unwrap().len(), 1);
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(
+        activity.jobs.iter().find(|job| job.job_id == id).unwrap().queue_position,
+        Some(1),
+    );
+
+    {
+        let state = app.writer().unwrap();
+        state.store.connection.execute("DELETE FROM agent_reservations WHERE run_id='occupied-0'", []).unwrap();
+        state.queue_wakeups().raise_all();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while app.agent_run(&id).unwrap().status == AgentRunStatus::Queued {
+        assert!(std::time::Instant::now() < deadline, "the queued Ask never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let completed = await_terminal(&app, &id);
+    assert_ne!(completed.capture, crate::agent::AgentCaptureState::Pending);
+    let action = app.agent_action(&id).unwrap();
+    assert_eq!(action.trigger_message_id, receipt.message_id);
+    assert_eq!(action.intent, AgentActionIntent::Answer);
+    app.writer().unwrap().store.connection.execute(
+        "DELETE FROM agent_reservations WHERE run_id LIKE 'occupied-%'", [],
+    ).unwrap();
+    app.scheduling.stop_and_join().unwrap();
+    assert!(app.wait_for_agents_to_stop(Duration::from_secs(10)).unwrap());
+}
+
+#[test]
 fn sequential_submissions_are_queued_and_a_later_one_replaces_the_waiting_job() {
     let fixture = ProposalFixture::new();
     configure(&fixture);

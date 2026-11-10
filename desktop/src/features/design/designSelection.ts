@@ -305,7 +305,7 @@ export function drawnBox(bounds: DesignBounds | null): DrawnBox | null {
 /** Where the selection is in the stage, and how much room the stage has, in CSS pixels. */
 export interface DialogPlacement {
   anchor: { left: number; top: number; right: number; bottom: number };
-  stage: { width: number; height: number };
+  stage: { width: number; height: number; left?: number };
   /** Room kept free at the stage's bottom edge (the tray). */
   reservedBottom: number;
 }
@@ -331,7 +331,8 @@ export function dialogPosition(
   side: DialogSide | null = null,
 ): { left: number; top: number; side: DialogSide } {
   const { anchor, stage, reservedBottom } = placement;
-  const left = Math.max(dialogMargin, Math.min(anchor.left, stage.width - size.width - dialogMargin));
+  const start = stage.left ?? 0;
+  const left = Math.max(start + dialogMargin, Math.min(anchor.left, start + stage.width - size.width - dialogMargin));
   const room = stage.height - reservedBottom;
   const below = anchor.bottom + dialogGap;
   const above = anchor.top - dialogGap - size.height;

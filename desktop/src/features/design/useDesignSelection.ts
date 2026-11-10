@@ -425,6 +425,14 @@ export function useDesignSelection(context: DesignSelectionContext) {
     [settleInScope, cancel],
   );
 
+  /** A viewport change invalidates an area, including a selection still waiting for its draft. */
+  const clearArea = useCallback(() => {
+    settleInScope(() => {
+      if (selectionNow.current?.place.kind === "area") cancel();
+      return Promise.resolve();
+    });
+  }, [settleInScope, cancel]);
+
   /** Another place (the selection menu): the open selection becomes a kept place and the dialog closes. */
   const anotherPlace = useCallback(() => {
     settleInScope(async (stale) => {
@@ -457,6 +465,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
     selectArea,
     selectScreen,
     clear,
+    clearArea,
     cancel,
     anotherPlace,
     keepCompanions,

@@ -66,6 +66,16 @@ describe("width priority", () => {
     expect(closedNavigator.panel).toEqual({ pinned: true, width: 900 - documentMinimum });
   });
 
+  it("gives the design the same room whether its floating panel is open or closed", () => {
+    for (const width of [760, 900, 1100, 1400]) {
+      const open = effectiveLayout(width, navigator, panel, true);
+      const closed = effectiveLayout(width, navigator, { ...panel, open: false }, true);
+      expect(open).toEqual(closed);
+      expect(open.panel).toEqual({ pinned: false, width: 360 });
+      expect(open.navigator).toEqual(effectiveLayout(width, navigator, { ...panel, open: false }).navigator);
+    }
+  });
+
   it("limits a divider drag so that the document keeps its minimum", () => {
     expect(draggableMaximum(1200, 248, panelWidth)).toBe(392);
     expect(draggableMaximum(2400, 248, panelWidth)).toBe(520);

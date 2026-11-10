@@ -538,7 +538,7 @@ export function DesignSurface({
   const frameBox = useRef<HTMLDivElement>(null);
   // A request's picture is of this screen as the window shows it when the request is sent (REQ-183),
   // with a close-up of each of its places on this screen (SPEC-034 D8): a pointed element's shows its component.
-  const shown = useRef({ scale, occupied: 0, viewport });
+  const shown = useRef({ scale, occupied: { left: 0, right: 0 }, viewport });
   const readDraft = draftControls.read;
   const pictures = useCallback<PictureSending>(
     (current, send) => {
@@ -648,14 +648,21 @@ export function DesignSurface({
           width: selectedBox.width * layout.scale,
           height: selectedBox.height * layout.scale,
         };
-  // The properties panel and Version history share the side slot, left of the floating Discussions panel.
+  // The properties panel and Version history share the stage's right side.
   const propertiesShown = propertiesOpen && !viewing;
+  const coveredLeft = placement?.covered.left ?? 0;
+  const coveredRight = placement?.covered.right ?? 0;
   const side =
-    placement !== null && (historyOpen || propertiesShown) ? sidePanelLayout(placement.stage.width, placement.covered) : null;
-  // A panel that overlays the design (too narrow to dock) leaves the design and its dialog their width.
-  const occupied = side?.docked === true ? side.occupied : (placement?.covered ?? 0);
+    placement !== null && (historyOpen || propertiesShown)
+      ? sidePanelLayout(placement.stage.width - coveredLeft, coveredRight)
+      : null;
+  // Reserve room for the properties/history column independently of the Discussions overlay.
+  const reservedSide = designMode && side !== null && placement !== null
+    ? sidePanelLayout(placement.stage.width, 0)
+    : side;
+  const occupiedRight = reservedSide?.docked === true && side !== null ? side.occupied : coveredRight;
   useLayoutEffect(() => {
-    shown.current = { scale, occupied, viewport };
+    shown.current = { scale, occupied: { left: coveredLeft, right: occupiedRight }, viewport };
   });
 
   return (
@@ -761,13 +768,19 @@ export function DesignSurface({
         ref={stage}
         className="design-stage"
         data-fit={size.kind === "fit" || undefined}
-        data-side-panel={side === null ? undefined : side.docked ? "docked" : "overlay"}
+        data-side-panel={side === null ? undefined : reservedSide?.docked === true && coveredRight === 0 ? "docked" : "overlay"}
+        data-side-panel-reserved={reservedSide?.docked || undefined}
         style={
           {
-            "--design-covered": `${String(occupied)}px`,
+            "--design-covered-left": `${String(coveredLeft)}px`,
+            "--design-covered-right": `${String(occupiedRight)}px`,
             ...(side === null
               ? {}
-              : { "--side-panel-width": `${String(side.width)}px`, "--side-panel-end": `${String(side.end)}px` }),
+              : {
+                  "--side-panel-width": `${String(side.width)}px`,
+                  "--side-panel-end": `${String(side.end)}px`,
+                  "--side-panel-reserved": `${String(reservedSide?.occupied ?? side.occupied)}px`,
+                }),
           } as CSSProperties
         }
       >
@@ -818,6 +831,7 @@ export function DesignSurface({
             titleOf={titleOf}
             onChanges={openDiscussion}
             onDecided={designResults.refresh}
+            onHide={designResults.hide}
             variant={variant}
             onVariant={showVariant}
           />
@@ -838,7 +852,11 @@ export function DesignSurface({
                 right: selectedArea.left + selectedArea.width,
                 bottom: selectedArea.top + selectedArea.height,
               },
-              stage: { width: placement.stage.width - occupied, height: placement.stage.height },
+              stage: {
+                left: coveredLeft,
+                width: placement.stage.width - coveredLeft - occupiedRight,
+                height: placement.stage.height,
+              },
               reservedBottom: trayShown ? trayReserve : 0,
             }}
             edits={editing.elementEdits}
