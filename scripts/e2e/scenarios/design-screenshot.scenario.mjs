@@ -27,6 +27,7 @@ const SIDE_COLOUR = [232, 238, 252];
 const COLOUR_TOLERANCE = 6;
 const FAILURE_VARIABLE = "PEER_SPEC_DEBUG_DESIGN_CAPTURE_FAILURE";
 const FAILURE_LINE = `No picture of ${SELECT}: the capture failed (simulated)`;
+const CLOSE_UP_FAILURE_LINE = `No close-up of place 1 on ${SELECT}: the capture failed (simulated)`;
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -237,5 +238,6 @@ export async function run(app) {
   check(JSON.stringify(turnStarts(requests)[1]).includes(FAILURE_LINE), `The agent context does not say "${FAILURE_LINE}".`);
   await restarted.waitForSelector(`${PANEL} .discussions-panel-thread`, { timeout: 20_000 }).catch(() => undefined);
   await transcriptShows(restarted, FAILURE_LINE);
+  await transcriptShows(restarted, CLOSE_UP_FAILURE_LINE);
   await restarted.screenshot("03-no-picture");
 }
