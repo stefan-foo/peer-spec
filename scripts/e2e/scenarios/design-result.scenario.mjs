@@ -352,6 +352,11 @@ export async function run(app) {
   await waitForRow(window, "Make the total bold", "the rejected row to read Discarded", (row) => row.place?.endsWith("· Discarded") ?? false);
 
   // The next provider also changes requirements.md (SCN-553); it runs from the restart on.
+  await chooseBarMenuEntry(window, "Hide preview");
+  await window.waitUntil("the saved design without the result bar", async () =>
+    (await shownBar(window)) === null && !(await payIsBlue(window).catch(() => true)));
+  check(read() === ORIGINAL, "Hiding the preview changed the saved file.");
+
   const requirements = readFileSync(requirementsFile, "utf8");
   const requirementsAfter = `${requirements.trimEnd()}\n\nThe pay button is blue.\n`;
   await installFakeProvider(app, "Made the pay button blue and noted it.", {

@@ -240,7 +240,7 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
         // Mode changes involving One session retain waiting identities and frozen authority.
         // Only their execution policy changes; dispatch selects the current context and generation.
         store.connection.execute(
-            "UPDATE editing_jobs SET mode=(SELECT selected_mode FROM editing_specs WHERE specification_id=?1),version=version+1 WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1 AND (selected_mode='SingleWorker' OR effective_mode='SingleWorker'))",
+            &format!("UPDATE editing_jobs AS j SET mode=(SELECT selected_mode FROM editing_specs WHERE specification_id=?1),version=version+1 WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND NOT ({}) AND EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1 AND (selected_mode='SingleWorker' OR effective_mode='SingleWorker'))", presentation::PERSONAL_CAPACITY_ASK),
             [id],
         )?;
         store.connection.execute(
@@ -314,10 +314,10 @@ pub(crate) fn require_dispatch(
     state: &WriterSection<'_>,
     run_id: &str,
 ) -> Result<(), WorkbenchError> {
-    let (id, status, mode): (String, String, String) = state.store.connection.query_row(
-        "SELECT specification_id,state,mode FROM editing_jobs WHERE id=?1",
+    let (id, status, mode, personal_ask): (String, String, String, bool) = state.store.connection.query_row(
+        &format!("SELECT specification_id,state,mode,COALESCE(({0}),0) FROM editing_jobs j WHERE id=?1", presentation::PERSONAL_CAPACITY_ASK),
         [run_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     generation(state, &id)?;
     let (effective, selected, paused): (String, String, bool) = state.store.connection.query_row(
@@ -325,8 +325,11 @@ pub(crate) fn require_dispatch(
         [&id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let explicit_parallel =
-        mode == "ParallelSessions" && effective == "SequentialSessions" && selected == effective;
+    let explicit_parallel = if personal_ask {
+        !paused
+    } else {
+        mode == "ParallelSessions" && effective == "SequentialSessions" && selected == effective
+    };
     if status != "Running" || (!explicit_parallel && (paused || mode != effective)) {
         return Err(WorkbenchError::Conflict(
             "This editing job no longer owns an eligible dispatch.".into(),

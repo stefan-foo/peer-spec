@@ -92,6 +92,7 @@ export function ResultBar({
   barRef,
   onChanges,
   onDecided,
+  onHide,
   sides = null,
 }: {
   result: DesignResult;
@@ -111,6 +112,8 @@ export function ResultBar({
   onChanges: (conversationId: string) => void;
   /** A decision was made here: the results are read again. */
   onDecided: () => void;
+  /** Closes this preview while leaving its change card available in the discussion. */
+  onHide: (proposalId: string) => void;
   /** The Before | After toggle of a result on a canvas (REQ-238, D63); `null` on a design. */
   sides?: { side: "before" | "after"; onSide: (side: "before" | "after") => void } | null;
 }) {
@@ -192,6 +195,13 @@ export function ResultBar({
               label: "Changes",
               onSelect: () => {
                 onChanges(result.summary.conversation_id);
+              },
+            },
+            {
+              label: "Hide preview",
+              disabled: decisions.busy,
+              onSelect: () => {
+                onHide(result.summary.proposal_id);
               },
             },
             ...(older.length === 0

@@ -91,6 +91,15 @@
   align-items: center;
 }
 
+.panel-controls [data-panel-move] {
+  cursor: grab;
+  touch-action: none;
+}
+
+.panel-controls [data-panel-move]:active {
+  cursor: grabbing;
+}
+
 .panel-controls > .ps-separator {
   align-self: center;
   height: 16px;

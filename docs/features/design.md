@@ -8,7 +8,7 @@ Focused checks: `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2
 
 A design opens rendered and view only: you can read and scroll it, and its scripts run when the project is trusted (see below), but you cannot select or edit anything. In the document bar, where Markdown shows the pointer control, a design shows a split button. **Design** enters design mode and the button then reads **Done**; **Esc** does the same when nothing is selected and no popover is open. Its menu holds **Open in browser**, **Export** (**PNG…**, **PDF…** and **Print…**) and **Version history…**; revealing the file is in the document **…** menu and the source is **Source** in the document **…** menu.
 
-Design mode adds the design bar under the document bar: the tools **Interact** and **Point** (V; A and R choose it too) as one group at its start (the tool that is on is raised; each names itself and its key in its tooltip), a separator, then Tweaks, Undo and Redo, the **Applied** chip after them while your agent's automatically applied change can be reverted, then the size control, full screen and, only while something was blocked, the blocked-requests control. There is no Export on the bar; it is in the Design menu, and in full screen, which hides the document bar, in the **…** menu of the floating bar. Design mode keeps the panels as you left them: a pinned Discussions panel stays pinned. Only a window too narrow for it floats the panel, as anywhere else; in design mode it then starts below both bars so Done and the size control stay reachable.
+Design mode adds the design bar under the document bar: the tools **Interact** and **Point** (V; A and R choose it too) as one group at its start (the tool that is on is raised; each names itself and its key in its tooltip), a separator, then Tweaks, Undo and Redo, the **Applied** chip after them while your agent's automatically applied change can be reverted, then the size control, full screen and, only while something was blocked, the blocked-requests control. Export is in the Design menu and in full screen in the floating bar's **…** menu. Discussions floats under both bars in Design mode. Opening the list or a thread keeps the preview at its current size. Drag the move button to either side, or activate it to swap sides. The side stays selected while the window is open. **Done** restores the normal layout.
 
 Focused check: `node scripts/e2e/run.mjs design-view`.
 
@@ -84,7 +84,9 @@ Focused checks: `node scripts/e2e/run.mjs design-area design-select`; core rules
 
 ## Pictures
 
-When you send a design request, Peer Spec takes a picture of each screen the request's places are on and attaches it to the message, after your own attachments. The dialog, the tray and the text field are hidden during the capture, and the floating Discussions panel is left out. The transcript shows each picture as a tile titled "Picture of ‹screen›".
+When you send a design request, Peer Spec takes a picture of each screen the request's places are on and attaches it to the message, after your own attachments. The dialog, the tray and the text field are hidden during the capture, and the floating Discussions panel is left out. The transcript shows each picture as a tile titled "Picture of ‹screen›". The agent gets a reference and requests the picture with `look_at_request_picture` if it needs to see it. A live screenshot of the app requires a separate agent request and approval.
+
+Scrolling the HTML document closes an open area selection and keeps its draft. A posted area remains in the request and its saved picture.
 
 On Windows and Linux, screen pictures and close-ups come from one snapshot of the current window.
 Sending keeps the window, navigator, design size and loaded page in place while the pictures are cropped.
@@ -111,6 +113,10 @@ Focused checks: `node scripts/e2e/run.mjs design-look`; `pwsh scripts/test-core.
 ## Results in place
 
 While your agent works on a design request, its Discussions row reads **Cooking**; no cooking label covers the design. When its change is ready, the design shows the agent's version with the changed elements outlined and a bar at the first place: **Keep** accepts the whole change and **Discard** rejects it; its **…** menu holds **Try again**, which discards the result and lets the agent act on the same request again (no new message), **Changes**, which opens the discussion's change card, and the older pending results of the screen (“‹n› more results”). Keep and Try again are off while the agent still cooks the request. The row then reads Ready, and Kept or Discarded once decided.
+
+**Hide preview** in the bar's **…** menu removes that result from the current design or canvas view. You can still decide it from its discussion. Reopening the document can show the pending preview again. If results fail to load, the saved design and the read error are shown.
+
+Focused checks for preview dismissal and missing retained live revisions are `node scripts/e2e/run.mjs design-result` and `pwsh scripts/test-core.ps1 -p peer-spec-core cooking_places_use_current_source`.
 
 - When the change also touches other files, Keep reads **Keep…** and opens the review page first ("Keep the design and ‹n› more files"); when the file changed since, it opens the refreshed change ("Keep the refreshed change"). Accept there keeps it.
 - One result shows per screen, the newest; the bar's menu lists the others and opens their change cards. A result decided anywhere (its card, another window) leaves the screen at once; a pending result shows again after a restart.
