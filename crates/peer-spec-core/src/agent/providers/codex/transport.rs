@@ -380,6 +380,15 @@ impl Transport {
 /// Describes an explicit provider rejection using safe protocol metadata, never arbitrary payload text.
 /// Unlike a timeout/disconnect, this response establishes that the RPC was rejected.
 pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
+    if method == "command/exec"
+        && error["message"].as_str().is_some_and(|message| {
+            message.contains("registered Core launch requires an installed app")
+        })
+    {
+        return unavailable(
+            "Codex's Windows sandbox received a desktop-only registration for an independent agent process. Update or restart Peer Spec, then retry. No agent turn was started.",
+        );
+    }
     let code = error["code"].as_i64();
     let category = super::diagnostics::rpc_error_category(code);
     let guidance = error_guidance(error)
@@ -529,6 +538,76 @@ mod tests {
             std::env::var_os("CODEX_WINDOWS_REGISTERED_CORE"),
             parent_marker
         );
+    }
+
+    #[test]
+    fn a_registered_core_preflight_refusal_names_the_startup_problem_without_raw_payload() {
+        let error = json!({
+            "code": -32603,
+            "message": "exec failed: windows sandbox: registered Core launch requires an installed app",
+            "data": {"detail": "SECRET"}
+        });
+        let message = rpc_rejection("command/exec", &error).to_string();
+        assert!(message.contains("desktop-only registration"));
+        assert!(message.contains("No agent turn was started"));
+        assert!(!message.contains("SECRET"));
+        assert!(
+            !rpc_rejection("thread/start", &error)
+                .to_string()
+                .contains("No agent turn was started")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_spawned_app_server_has_no_inherited_desktop_registration() {
+        const ROLE: &str = "PEER_SPEC_CODEX_ENV_FIXTURE";
+        if std::env::var_os(ROLE).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "agent::providers::codex::transport::tests::the_spawned_app_server_has_no_inherited_desktop_registration",
+                    "--nocapture",
+                ])
+                .env(ROLE, "parent")
+                .env("CODEX_WINDOWS_REGISTERED_CORE", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+        assert!(std::env::var_os("CODEX_WINDOWS_REGISTERED_CORE").is_some());
+        let directory = std::env::temp_dir().join(format!("codex-env-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let executable = fake_provider::install(
+            &directory,
+            "provider",
+            &json!({"rules": [
+                {"method":"initialize", "steps":[{"respond":{}}]},
+                {"method":"fixture/environment", "steps":[{"respond_env_presence":[
+                    "CODEX_WINDOWS_REGISTERED_CORE", ROLE
+                ]}]}
+            ]}),
+        );
+        let mut transport = Transport::spawn(
+            &executable,
+            &directory,
+            &directory,
+            &[],
+            &StopCheckpoint::from(&Cancellation::new()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            transport.request("fixture/environment", json!({})).unwrap(),
+            json!({"CODEX_WINDOWS_REGISTERED_CORE": false, (ROLE): true})
+        );
+        drop(transport);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
