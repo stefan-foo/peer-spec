@@ -55,6 +55,7 @@
 //! `{"stall": true}` (sleep forever; in `start`, before any `read`, the fake never reads stdin).
 //! Once the fake reads stdin, `sleep_ms`, `wait_file` and `stall` exit when stdin closes. On Unix,
 //! `{"respond_signal_mask": true}` answers with whether SIGCHLD and SIGUSR1 are blocked.
+//! `{"respond_env_presence": ["NAME", ...]}` answers only whether each named variable exists.
 //!
 //! Templates: in `respond`, `error`, `emit`, `write`, `delete`, `rename` and `touch`, a string that is exactly
 //! `${<pointer>}` becomes the JSON value at that pointer of the frame being handled (`${/id}` is its
@@ -402,6 +403,23 @@ impl Server {
                     "user_signal_blocked": user_signal_blocked,
                 }});
                 self.emit(&response);
+            }
+            "respond_env_presence" => {
+                let presence: serde_json::Map<String, Value> = argument
+                    .as_array()
+                    .unwrap_or_else(|| fail("respond_env_presence needs variable names"))
+                    .iter()
+                    .map(|name| {
+                        let name = name
+                            .as_str()
+                            .unwrap_or_else(|| fail("invalid variable name"));
+                        (
+                            name.to_owned(),
+                            Value::Bool(std::env::var_os(name).is_some()),
+                        )
+                    })
+                    .collect();
+                self.emit(&json!({"id": frame["id"], "result": presence}));
             }
             "mcp_call" => {
                 let argument = expand(argument, frame);
