@@ -945,7 +945,13 @@ Failed-request cancellation regressions: `./scripts/test-core.sh -p peer-spec-co
 
 The response shows commentary, reasoning summaries, commands and other activity in reported order
 while the agent works. Consecutive internal activities form collapsed groups; commentary separates
-them and stays visible. Group headers show a count and expand/collapse with a click, Enter or Space.
+them and stays visible. Commentary is an update addressed to you, not a reasoning summary: it uses
+the answer's text size, line spacing, color and left alignment, without an activity rail. Reasoning
+summaries and tools retain their compact expandable groups. This distinction follows provider
+message types and phases, not guesses about the wording. Focused real-window validation:
+`node scripts/e2e/run.mjs streaming-answer` checks live and posted commentary in light/dark appearances
+at normal and minimum window sizes, alongside separately folded reasoning and Markdown answers.
+Group headers show a count and expand/collapse with a click, Enter or Space.
 Cooking remains a turn status, without a global disclosure. The current message streams below the timeline without
 repeating commentary already recorded there. Commands appear as compact **Running a command** / **Ran a command** rows. Enter, Space or a click
 opens each command’s full invocation and retained metadata, such as the reported exit status.
