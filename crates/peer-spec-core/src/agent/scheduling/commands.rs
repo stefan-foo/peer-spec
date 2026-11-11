@@ -132,6 +132,7 @@ impl Workbench {
                     trigger_id,
                     refinement,
                     requires,
+                    capacity_wait: false,
                 },
                 preparation,
             )?;
@@ -167,6 +168,7 @@ impl Workbench {
             trigger_id,
             refinement,
             requires,
+            capacity_wait,
         } = request;
         let TurnPreparation {
             context: admission,
@@ -209,33 +211,37 @@ impl Workbench {
         crate::projects::require_trusted_specification(tx, id)?;
         settle_mode_transition(&state.store, id)?;
         let activated_generation = generation(state, id)?;
-        let mode: EditingMode = decoded(tx.query_row(
+        let effective: EditingMode = decoded(tx.query_row(
             "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
             [id],
             |r| r.get(0),
         )?)?;
-        if mode == EditingMode::ParallelSessions {
+        if effective == EditingMode::ParallelSessions && !capacity_wait {
             return Err(WorkbenchError::InvalidInput(
                 "Parallel sessions submit directly to the originating agent.".into(),
             ));
         }
-        let waiting = tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' ORDER BY ordinal")?
-                .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
-                .collect::<Result<Vec<_>,_>>()?;
-        // One session delivers every submitted request, including successive requests in one chat.
-        let waiting = if mode == EditingMode::SingleWorker {
+        // An Ask deferred only by global capacity still uses its personal session and does
+        // not wait for this specification's ordered edits to settle.
+        let personal_ask = capacity_wait && intent == AgentActionIntent::Answer;
+        let mode = if personal_ask { EditingMode::ParallelSessions } else { effective };
+        // Capacity waits and One session deliver each submitted request.
+        let waiting = if capacity_wait || mode == EditingMode::SingleWorker {
             Vec::new()
         } else {
-            waiting
+            tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' AND json_extract(input,'$.manifest.action.intent')='RequestEdit' ORDER BY ordinal")?
+                .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
+                .collect::<Result<Vec<_>,_>>()?
         };
-        if waiting.is_empty() {
+        if waiting.is_empty() && !personal_ask {
             require_editing_admission(&state.store, id)?;
         }
         // A follow-up in the discussion whose job waits for review revises that job (SPEC-016
         // REQ-102.8, DD-04): it takes the job's place at the head of the queue, and an update of
         // a waiting revision stays one.
-        let revises: Option<(String, i64)> = match waiting.first() {
-            Some((old, _, _)) => tx
+        let revises: Option<(String, i64)> = match (capacity_wait, waiting.first()) {
+            (true, _) => None,
+            (false, Some((old, _, _))) => tx
                 .query_row(
                     "SELECT w.id,w.ordinal FROM editing_jobs j JOIN editing_jobs w ON w.id=j.supersedes_job_id
                      WHERE j.id=?1 AND w.state='WaitingForReview'",
@@ -243,7 +249,7 @@ impl Workbench {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?,
-            None => tx
+            (false, None) => tx
                 .query_row(
                     &format!(
                         "SELECT j.id,j.ordinal FROM editing_jobs j WHERE j.conversation_id=?1
@@ -909,6 +915,8 @@ pub(in crate::agent) struct QueuedRequest<'a> {
     pub trigger_id: &'a str,
     pub refinement: Option<&'a str>,
     pub requires: Option<&'a str>,
+    /// The turn would start immediately if a provider slot were available.
+    pub capacity_wait: bool,
 }
 
 /// One supersession of a job by [`Workbench::resubmit`].

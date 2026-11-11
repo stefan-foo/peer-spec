@@ -2028,9 +2028,9 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("README.md"), "# Capacity holder\n").unwrap();
     let other = app.open_specification(other.to_str().unwrap()).unwrap().id;
-    // Personal turns of the other specification hold all four provider reservations.
+    // Personal turns of the other specification occupy every provider slot.
     let mut holders = Vec::new();
-    for index in 0..4 {
+    for index in 0..crate::agent::AGENT_CAPACITY {
         let conversation = new_conversation(&app, &other, &format!("Personal ask {index}"));
         let mut holder = job.clone();
         holder.run_id = uuid::Uuid::new_v4().to_string();

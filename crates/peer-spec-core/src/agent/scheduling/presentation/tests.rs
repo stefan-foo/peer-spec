@@ -86,7 +86,7 @@ fn find<'a>(jobs: &'a [EditingJob], id: &str) -> &'a EditingJob {
 }
 
 #[test]
-fn positions_follow_queue_order_over_waiting_ordered_jobs_only() {
+fn positions_keep_ordered_edits_in_order_and_include_parallel_waits() {
     let jobs = vec![
         job(
             "done",
@@ -96,7 +96,7 @@ fn positions_follow_queue_order_over_waiting_ordered_jobs_only() {
         ),
         queued("a", None),
         job(
-            "bypassed",
+            "capacity-wait",
             EditingMode::ParallelSessions,
             EditingJobState::Queued,
             None,
@@ -120,7 +120,7 @@ fn positions_follow_queue_order_over_waiting_ordered_jobs_only() {
     let positions: Vec<_> = jobs.iter().map(|job| job.queue_position).collect();
     assert_eq!(
         positions,
-        [None, Some(1), None, None, Some(2), None, Some(3)]
+        [None, Some(1), Some(4), None, Some(2), None, Some(3)]
     );
 }
 

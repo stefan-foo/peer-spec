@@ -17,7 +17,7 @@
 //!   ([`SubmitAction::Queued`], or [`SubmitAction::ReplacedQueued`] when it replaces the chat's
 //!   waiting job at the same position, SCN-245). While a mode change is pending, a submission that
 //!   needs new editing admission fails with [`WorkbenchError::ModeChangePending`] and the draft is
-//!   kept (SCN-249). `Ask` is never queued.
+//!   kept (SCN-249). A specification's personal Ask or edit also waits when provider capacity is full.
 //!
 //! The receipt, the posted message, the draft clearing and the run or job identity are
 //! written in one transaction; every refusal rolls all of them back. After
@@ -833,7 +833,8 @@ impl Workbench {
                 params![conversation_id, if intent == AgentActionIntent::RequestEdit { "RequestEdit" } else { "Answer" }],
                 |row| row.get(0),
             )?;
-            if queued {
+            let capacity_wait = !queued && !self.has_agent_capacity(transaction)?;
+            if queued || capacity_wait {
                 let enqueued = Self::enqueue_queued(
                     state,
                     transaction,
@@ -845,6 +846,7 @@ impl Workbench {
                         trigger_id: message_id,
                         refinement,
                         requires: None,
+                        capacity_wait,
                     },
                     turn,
                 )?;

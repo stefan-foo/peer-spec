@@ -13,7 +13,7 @@ import {
   useDiscussionScope,
   useReattachRequest,
 } from "../features/discussions/DiscussionsContext";
-import { DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
+import { type PanelPlacement, DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
 import { DiscussionTetherLayer } from "../features/discussions/DiscussionTether";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
@@ -40,7 +40,7 @@ import { SidebarTitleBar, TitleBar } from "./TitleBar";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
-import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
+import { type PanelSide, draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -76,14 +76,6 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
   const [selectedEntry, setSelectedEntry] = useState<SelectedEntry | null>(null);
 
   const shownEntry = selection === null ? null : selectedEntry;
-  const navigatorRegion = useRef<HTMLDivElement>(null);
-  const mainRegion = useRef<HTMLDivElement>(null);
-  const panelRegion = useRef<HTMLElement>(null);
-  const layout = useWorkspaceLayout(shownEntry?.kind === "specification", {
-    navigator: navigatorRegion,
-    main: mainRegion,
-    panel: panelRegion,
-  });
   // The document the reader shows, which the toolbar's presentation and zoom controls act on.
   const readerDocument = useMemo<ReaderDocument | null>(
     () =>
@@ -96,13 +88,51 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
         : null,
     [shownEntry],
   );
+  return (
+    <ReaderControlsProvider document={readerDocument}>
+      <DesignModeProvider>
+        <Workspace
+          appearance={appearance}
+          selection={selection}
+          shownEntry={shownEntry}
+          setSelection={setSelection}
+          setSelectedEntry={setSelectedEntry}
+        />
+      </DesignModeProvider>
+    </ReaderControlsProvider>
+  );
+}
+
+/** Layout follows the reader's mode and lets discussions open their panel from any entry point. */
+function Workspace({
+  appearance,
+  selection,
+  shownEntry,
+  setSelection,
+  setSelectedEntry,
+}: {
+  appearance: AppearanceModel;
+  selection: CatalogSelection | null;
+  shownEntry: SelectedEntry | null;
+  setSelection: (selection: CatalogSelection | null) => void;
+  setSelectedEntry: (entry: SelectedEntry | null) => void;
+}) {
+  const { designMode } = useDesignMode();
+  const navigatorRegion = useRef<HTMLDivElement>(null);
+  const mainRegion = useRef<HTMLDivElement>(null);
+  const panelRegion = useRef<HTMLElement>(null);
+  const layout = useWorkspaceLayout(shownEntry?.kind === "specification", designMode, {
+    navigator: navigatorRegion,
+    main: mainRegion,
+    panel: panelRegion,
+  });
   // A link in the shown document selects the document it points to, like a click in the sidebar.
   const openDocument = useCallback((specificationId: string, path: string) => {
     setSelection({ kind: "document", specificationId, path });
-  }, []);
+  }, [setSelection]);
   const openSpecification = useCallback((specificationId: string) => {
     setSelection({ kind: "specification", id: specificationId });
-  }, []);
+  }, [setSelection]);
   // A join this window started opens its specification once the host admitted it (SPEC-018 REQ-112.3).
   usePendingJoinFollower(openSpecification);
 
@@ -131,26 +161,22 @@ function WindowContent({ appearance }: { appearance: AppearanceModel }) {
       >
         <HomeProvider>
           <JoinRequestsProvider onOpenSpecification={openSpecification}>
-            <ReaderControlsProvider document={readerDocument}>
-              <DesignModeProvider>
-                <ViewerFullScreenProvider>
-                <ActivityPresenterProvider>
-                  <Workbench
-                    appearance={appearance}
-                    layout={layout}
-                    navigatorRegion={navigatorRegion}
-                    mainRegion={mainRegion}
-                    panelRegion={panelRegion}
-                    selection={selection}
-                    onSelectionChange={setSelection}
-                    onSelectedEntryChange={setSelectedEntry}
-                    shownEntry={shownEntry}
-                    onOpenDocument={openDocument}
-                  />
-                </ActivityPresenterProvider>
-                </ViewerFullScreenProvider>
-              </DesignModeProvider>
-            </ReaderControlsProvider>
+            <ViewerFullScreenProvider>
+              <ActivityPresenterProvider>
+                <Workbench
+                  appearance={appearance}
+                  layout={layout}
+                  navigatorRegion={navigatorRegion}
+                  mainRegion={mainRegion}
+                  panelRegion={panelRegion}
+                  selection={selection}
+                  onSelectionChange={setSelection}
+                  onSelectedEntryChange={setSelectedEntry}
+                  shownEntry={shownEntry}
+                  onOpenDocument={openDocument}
+                />
+              </ActivityPresenterProvider>
+            </ViewerFullScreenProvider>
           </JoinRequestsProvider>
         </HomeProvider>
       </DiscussionsProvider>
@@ -233,6 +259,7 @@ function Workbench({
   const navigatorPinned = effective?.navigator.pinned ?? true;
   // A design in full screen hides the navigator and the Discussions panel (SPEC-024 REQ-175.3).
   const { fullScreen: designFullScreen, designMode } = useDesignMode();
+  const [designPanelSide, setDesignPanelSide] = useState<PanelSide>("right");
   // A viewer in full screen hides them too, and the panel then floats over the viewer when open.
   const { fullScreen: viewerFullScreen } = useViewerFullScreen();
   const fullScreen = designFullScreen || viewerFullScreen;
@@ -250,7 +277,7 @@ function Workbench({
   useEffect(() => {
     setPanelAside(viewerFullScreen);
   }, [viewerFullScreen, setPanelAside]);
-  const threadExpanded = expanded && panelState !== "hidden";
+  const threadExpanded = expanded && !designMode && panelState !== "hidden";
 
   // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
   // the controls that registered them from the keyboard and the host menu.
@@ -533,6 +560,7 @@ function Workbench({
             className="shell-panel"
             aria-label="Discussions panel"
             data-state={panelState}
+            data-side={designMode ? designPanelSide : undefined}
             data-hidden-region={panelState === "hidden" || undefined}
             inert={panelState === "hidden"}
           >
@@ -541,7 +569,13 @@ function Workbench({
                 needsYou={needsYou}
                 shownPath={shownPath}
                 shown={panelState !== "hidden"}
-                layout={layout}
+                placement={{
+                  floating: panelState === "overlay",
+                  expanded: threadExpanded,
+                  onClose: layout.closePanel,
+                  onExpandedChange: setExpanded,
+                  move: designMode ? { side: designPanelSide, onMove: setDesignPanelSide } : undefined,
+                }}
                 onOpenDocument={onOpenDocument}
               />
             )}
@@ -585,32 +619,26 @@ function PanelContent({
   needsYou,
   shownPath,
   shown,
-  layout,
+  placement,
   onOpenDocument,
 }: {
   needsYou: DiscussionList;
   shownPath: string | null;
   shown: boolean;
-  layout: WorkspaceLayout;
+  placement: PanelPlacement;
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const { specificationId } = useDiscussionScope();
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const opened = shown ? specificationId : openedFor === specificationId ? openedFor : null;
   if (opened !== openedFor) setOpenedFor(opened);
-  const { effective, expanded, closePanel, setExpanded } = layout;
-  if (opened === null || effective === null) return null;
+  if (opened === null) return null;
   return (
     <DiscussionsPanel
       needsYou={needsYou}
       shownPath={shownPath}
       shown={shown}
-      placement={{
-        floating: !effective.panel.pinned,
-        expanded,
-        onClose: closePanel,
-        onExpandedChange: setExpanded,
-      }}
+      placement={placement}
       onOpenDocument={onOpenDocument}
     />
   );

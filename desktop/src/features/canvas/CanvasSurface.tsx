@@ -904,6 +904,7 @@ function CanvasView({
             barRef={resultBar}
             onChanges={openDiscussion}
             onDecided={result.refresh}
+            onHide={result.hide}
             sides={{ side: result.side, onSide: result.setSide }}
           />
         )}
