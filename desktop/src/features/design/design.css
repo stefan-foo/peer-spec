@@ -317,8 +317,8 @@
 
 /*
  * The places of the design, drawn by the application above its frame (PlaceOverlay): the element
- * under the pointer, the selection, kept places, the open discussion's numbers and the markers of
- * other discussions. Only a badge takes the pointer.
+ * under the pointer, the selection, kept places and the open discussion's numbers.
+ * Only a discussion badge takes the pointer.
  */
 .design-overlay {
   position: absolute;
@@ -442,16 +442,6 @@ button.design-badge {
   color: var(--color-accent);
   background: var(--color-content);
   border-color: var(--color-accent);
-}
-
-/* Another discussion of the design begins here: a quiet dot at the element's corner. */
-.design-badge[data-kind="marker"] {
-  top: -6px;
-  right: -6px;
-  left: auto;
-  min-width: 12px;
-  height: 12px;
-  padding: 0;
 }
 
 .design-badge:focus-visible {

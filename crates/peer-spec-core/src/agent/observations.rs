@@ -20,6 +20,41 @@ pub(crate) struct Observation {
 pub(crate) const PENDING: &str = "Peer Spec image requested";
 const RECEIPT: &str = "Peer Spec observation: ";
 
+/// A verified host visual tool reported by a provider.
+#[derive(Clone, Copy)]
+pub(crate) struct Tool(super::tools::VisualTool);
+
+impl Tool {
+    pub(crate) fn mcp(server: &str, name: &str) -> Option<Self> {
+        (server == super::tools::SERVER_NAME)
+            .then(|| super::tools::VisualTool::named(name))
+            .flatten()
+            .map(Self)
+    }
+
+    pub(crate) fn claude(name: &str) -> Option<Self> {
+        let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+        Self::mcp(server, tool)
+    }
+
+    pub(crate) fn acp(name: &str) -> Option<Self> {
+        let (server, tool) = name.split_once('_')?;
+        Self::mcp(server, tool)
+    }
+
+    pub(crate) fn acp_name(self) -> String {
+        format!("{}_{}", super::tools::SERVER_NAME, self.0.name())
+    }
+
+    pub(crate) fn label(self, arguments: &Value) -> &str {
+        self.0.label(arguments)
+    }
+
+    pub(crate) fn receipt(self, value: &Value) -> Option<String> {
+        receipt(value)
+    }
+}
+
 /// Receipt details are internal evidence, not transcript text.
 pub(crate) fn is_private_detail(detail: &str) -> bool {
     detail == PENDING || detail.starts_with(RECEIPT)

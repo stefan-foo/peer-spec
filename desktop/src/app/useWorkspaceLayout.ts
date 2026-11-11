@@ -14,10 +14,13 @@ import { type MoveDuration, type RegionPositions, first, play } from "./panelMot
 import { usePresentationPreferences } from "./usePresentationPreferences";
 import {
   type EffectiveLayout,
+  type RegionPlacement,
+  type RegionSide,
   type SideRegionChoice,
   clampWidth,
   effectiveLayout,
   navigatorWidth,
+  oppositeSide,
   panelWidth,
 } from "./windowLayout";
 
@@ -59,6 +62,9 @@ export interface LayoutRegions {
 export interface WorkspaceLayout {
   /** The side regions this window's width allows; `null` until the saved layout was read. */
   effective: EffectiveLayout | null;
+  /** The opposite edges occupied by the side regions in this window. */
+  navigatorPlacement: RegionPlacement;
+  panelPlacement: RegionPlacement;
   /** The navigator is shown: beside the document and open, or opened over the content. */
   navigatorVisible: boolean;
   /** The Discussions panel is open (saved) and not set aside for now ({@link setPanelAside}). */
@@ -97,8 +103,8 @@ export interface WorkspaceLayout {
 
 /**
  * Holds the window's layout (SPEC-015 DD-01, REQ-086): the saved choices of the presentation
- * preferences (widths, whether the panel is open), this window's own state (the navigator beside
- * the document shown or hidden, the navigator open over the content, the expanded thread), and what
+ * preferences (widths, whether the panel is open), this window's own state (side placement, the
+ * navigator shown or hidden, the navigator open over the content, the expanded thread), and what
  * the window's width allows of them: beside the document or, in a narrow window, over it (`effectiveLayout`, which never saves). Each choice
  * the person makes is shown at once and saved; widths are saved once a drag or a run of key
  * presses settles. A change the person asked for moves the regions with FLIP (`panelMotion`);
@@ -110,6 +116,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
   const [saved, setSaved] = useState<SavedLayout | null>(hasHost() ? null : defaultLayout);
   const [failure, setFailure] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(true);
+  const [panelSide, setPanelSide] = useState<RegionSide>("right");
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
   // The panel is hidden for now (`panelAside`), and closing it only hides it for now (`panelHeld`).
@@ -205,6 +212,15 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     }
   });
 
+  const movePanel = useCallback((side: RegionSide) => {
+    if (side === panelSide) return;
+    move();
+    setPanelSide(side);
+  }, [move, panelSide]);
+  const moveNavigator = useCallback((side: RegionSide) => {
+    movePanel(oppositeSide(side));
+  }, [movePanel]);
+
   const toggleNavigator = useCallback(() => {
     move();
     if (navigatorPinnedNow) setNavigatorShown((shown) => !shown);
@@ -297,6 +313,8 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
 
   return {
     effective,
+    navigatorPlacement: { side: oppositeSide(panelSide), onMove: moveNavigator },
+    panelPlacement: { side: panelSide, onMove: movePanel },
     navigatorVisible,
     panelOpen: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable && !panelAside,
     expanded,

@@ -388,30 +388,7 @@ fn base64url_encode(bytes: &[u8], out: &mut String) {
 /// Decodes unpadded base64url, refusing padding, other alphabets, a dangling character and
 /// non-zero unused bits, so each byte string has exactly one accepted text.
 fn base64url_decode(text: &str) -> Option<Vec<u8>> {
-    fn value(character: u8) -> Option<u32> {
-        BASE64URL
-            .iter()
-            .position(|known| *known == character)
-            .map(|position| position as u32)
-    }
-    let bytes = text.as_bytes();
-    if bytes.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
-    for chunk in bytes.chunks(4) {
-        let mut group = 0u32;
-        for (index, character) in chunk.iter().enumerate() {
-            group |= value(*character)? << (18 - 6 * index);
-        }
-        let produced = chunk.len() - 1;
-        let unused_bits = group & ((1 << (24 - 8 * produced)) - 1);
-        if unused_bits != 0 {
-            return None;
-        }
-        out.extend((0..produced).map(|index| (group >> (16 - 8 * index)) as u8));
-    }
-    Some(out)
+    crate::base64::decode(text, BASE64URL, false)
 }
 
 #[cfg(test)]

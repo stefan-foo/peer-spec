@@ -9,6 +9,7 @@ const ends: RibbonEnds = {
   columnRight: 600,
   quote: { left: 740, top: 160, right: 1060, bottom: 220 },
   panel: { left: 720, top: 60, right: 1080, bottom: 900 },
+  side: "right",
 };
 
 /** The numbers of an SVG path, in order. */
@@ -35,6 +36,23 @@ describe("discussion tether ribbon", () => {
   it("keeps the curves' reach at least 24 px over a short gap", () => {
     const ribbon = ribbonGeometry({ ...ends, pin: { left: 680, top: 300, right: 700, bottom: 320 } });
     expect(numbers(ribbon?.upperRim ?? "")).toEqual([697, 301, 721, 301, 714, 160, 738, 160]);
+  });
+
+  it("leaves the pin toward a panel on the left and meets the quote's right edge", () => {
+    const left: RibbonEnds = {
+      ...ends,
+      reader: { left: 360, top: 100, right: 1060, bottom: 900 },
+      pin: { left: 760, top: 300, right: 780, bottom: 320 },
+      columnRight: 960,
+      panel: { left: 0, top: 60, right: 360, bottom: 900 },
+      quote: { left: 20, top: 160, right: 340, bottom: 220 },
+      side: "left",
+    };
+    const ribbon = ribbonGeometry(left);
+    expect(numbers(ribbon?.upperRim ?? "")).toEqual([763, 301, 552.5, 301, 552.5, 160, 342, 160]);
+    expect(ribbon?.pinClearance).toEqual({ x: 770, y: 310, radius: 13.5 });
+    const above = ribbonGeometry({ ...left, pin: { ...left.pin, top: 40, bottom: 60 } });
+    expect(numbers(above?.upperRim ?? "").slice(0, 2)).toEqual([360, 100]);
   });
 
   it("leaves a pin scrolled above or below the reader as a sliver at that edge, from the column's right", () => {

@@ -37,6 +37,7 @@ const check = (condition, message) => {
 };
 
 const dialogOpen = (window) => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) !== null`);
+const discussionNumber = (window) => window.evaluate(`document.querySelector('.design-mark[data-kind="discussion"] .design-badge')?.textContent`);
 const turnStarts = (requests) =>
   existsSync(requests)
     ? readFileSync(requests, "utf8").split("\n").filter((line) => line.includes('"turn/start"')).map((line) => JSON.parse(line))
@@ -86,14 +87,16 @@ export async function run(app) {
   await window.press("Enter");
   await window.waitUntil("the dialog to close and the thread to open", async () => !(await dialogOpen(window)) && (await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`)), { timeout: 20_000 });
   await transcriptShows(window, "Make it primary");
+  await window.waitUntil("the open discussion's place number", async () => (await discussionNumber(window)) === "1");
   await window.screenshot("01-chat");
   check(turnStarts(requests).length === 0, "A message to Chat started a turn.");
-  check(await window.evaluate(`document.querySelector('.design-mark[data-kind="discussion"] .design-badge') !== null || document.querySelector('.design-badge[data-kind="marker"], .design-badge[data-kind="discussion"]') !== null`), "The design shows no marker or number for the new discussion.");
   // A thread and a design open together: the transcript channel does not reject the design frame's envelopes.
   check(!(await window.evaluate(`document.body.innerText.includes("did not come from the document view")`)), "The panel reports a message that did not come from the document view.");
 
   // SCN-547: an empty field sent to your agent polishes the selection and the turn carries the request.
   await showPanelList(window);
+  await window.waitUntil("the discussion in the list", async () => (await listRows(window)).some((row) => row.includes("Make it primary")));
+  check(await window.evaluate(`document.querySelector('.design-mark:is([data-kind="discussion"], [data-kind="marker"])') === null`), "The design marks a discussion that is only in the list.");
   await select(window, "#back", "Button “Back”");
   await setRecipient(window, DIALOG, "own_agent");
   // Enter on an empty field sends nothing until the core has answered for the new recipient and Send is enabled.

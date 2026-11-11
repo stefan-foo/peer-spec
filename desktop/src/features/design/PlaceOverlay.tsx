@@ -37,12 +37,12 @@ export interface PlaceMark {
   at: MarkPosition;
   /**
    * `selection` is the open dialog's element or area, `kept` a place waiting in the tray, `discussion` a
-   * place of the open discussion, and `marker` where another discussion of the design begins. In a
-   * rendered review (REQ-186.2), `added` outlines a changed or added element after the change and
+   * place of the open discussion. In a rendered review (REQ-186.2),
+   * `added` outlines a changed or added element after the change and
    * `removed` a changed or removed one before it; neither has a badge.
    */
-  kind: "selection" | "kept" | "discussion" | "marker" | "added" | "removed";
-  /** The number the badge shows; a marker has none. */
+  kind: "selection" | "kept" | "discussion" | "added" | "removed";
+  /** The number the badge shows. */
   number?: number;
   /** Names the badge for assistive technology. */
   label: string;
@@ -79,7 +79,7 @@ function boxOf(mark: PlaceMark, reports: PlaceReports): DrawnBox | null {
 /**
  * The places of a design, drawn by the application above its frame (SPEC-024 design §6): the
  * element under the pointer, the selection (an element or an area), the kept places with their numbers, the open
- * discussion's numbers and a marker for each other discussion. They are drawn here, from the
+ * discussion's numbers. They are drawn here, from the
  * boxes the frame measured and the frame's scale, so the design cannot draw a number of its own
  * into the application. A place the design does not draw at this size has no mark (REQ-179.3).
  * The overlay takes no pointer, except on a badge, which opens its discussion.

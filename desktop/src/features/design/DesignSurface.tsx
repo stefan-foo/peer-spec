@@ -224,6 +224,8 @@ export function DesignSurface({
   const [barTool, setBarTool] = useState<{ designMode: boolean; on: DesignBarTool | null }>({ designMode, on: "point" });
   if (barTool.designMode !== designMode) setBarTool({ designMode, on: "point" });
   const activeTool = barTool.on;
+  const editingDesign = designMode && !viewing;
+  const pointing = editingDesign && canComment && activeTool === "point";
   const focusApp = useCallback(() => {
     surface.current?.focus({ preventScroll: true });
   }, []);
@@ -238,8 +240,8 @@ export function DesignSurface({
   );
   const selection = useDesignSelection({
     specificationId,
-    // The variants of a result share a revision: the one shown is part of what is selected.
-    scope: `${path}\u0000${shownRevision}\u0000${String(variant ?? "")}`,
+    // A selection belongs to the shown variant and closes when Point turns off.
+    scope: `${path}\u0000${shownRevision}\u0000${String(variant ?? "")}\u0000${String(pointing)}`,
     screen: selectionScreen,
     controls: draftControls,
     onPicked: focusApp,
@@ -248,8 +250,7 @@ export function DesignSurface({
   // Point holds the frame's select tool (clicks pick, drags draw areas); a reattachment waiting for
   // its element takes the pointer the same way, in view only as well. A kept version is read only:
   // no selection (REQ-240.2).
-  const designTool = !viewing && designMode && canComment ? activeTool : null;
-  const tool: DesignTool = (!viewing && selection.reattachWaiting) || designTool === "point" ? "select" : "none";
+  const tool: DesignTool = pointing || (!viewing && selection.reattachWaiting) ? "select" : "none";
   const [trayHidden, setTrayHidden] = useState(false);
   const toggleTool = useCallback((chosen: DesignBarTool) => {
     setBarTool((previous) => ({ ...previous, on: previous.on === chosen ? null : chosen }));
@@ -287,7 +288,7 @@ export function DesignSurface({
     [draftControls.draft, specificationId, path],
   );
   const keptCount = draftControls.draft?.places.length ?? 0;
-  const selected = selection.selection;
+  const selected = pointing ? selection.selection : null;
   const selectedElement =
     selected === null || selected.place.kind === "area" || selected.place.kind === "screen" ? null : selected.place;
   const selectedRegion = selected?.place.kind === "area" ? selected.place.box : null;
@@ -307,12 +308,11 @@ export function DesignSurface({
         viewport,
         selected: selectedAt,
         keptCount,
-        keptHere,
+        keptHere: editingDesign ? keptHere : [],
         openShown,
-        discussionAnchors,
         openDiscussion,
       }),
-    [specificationId, path, shownRevision, viewport, selectedAt, keptCount, keptHere, openShown, discussionAnchors, openDiscussion],
+    [specificationId, path, shownRevision, viewport, selectedAt, keptCount, keptHere, editingDesign, openShown, openDiscussion],
   );
   // The shown result's outlines and the place of its bar are measured too.
   // The applied proposal whose chip's popover is open; its edits are outlined meanwhile (SPEC-034 D6).
@@ -338,11 +338,6 @@ export function DesignSurface({
   useEffect(() => {
     syncFrame();
   }, [syncFrame, view]);
-  const cancelSelection = selection.cancel;
-  useEffect(() => {
-    if (tool === "none") cancelSelection();
-  }, [tool, cancelSelection]);
-
   // Messages from the frame: only from its window, checked by the core, applied in order.
   const frameReady = useRef<{ ready: () => void; restoredPick: (offset: number) => boolean }>({
     ready: () => undefined,
@@ -350,6 +345,7 @@ export function DesignSurface({
   });
   const messages = useDesignFrameMessages(frame, current, {
     tool,
+    pointing,
     selection,
     designMode,
     canComment,
@@ -416,7 +412,7 @@ export function DesignSurface({
   }).length;
 
   // The tray of kept places: Ctrl+J shows or hides it; keeping another place shows it again.
-  const trayShown = designMode && !viewing && draftControls.draft !== null && keptCount > 0 && !trayHidden;
+  const trayShown = editingDesign && draftControls.draft !== null && keptCount > 0 && !trayHidden;
   const toggleTray = useCallback(() => {
     setTrayHidden((hidden) => !hidden);
   }, []);

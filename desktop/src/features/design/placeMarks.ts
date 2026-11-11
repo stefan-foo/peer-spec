@@ -5,7 +5,6 @@ import type {
   DiscussionAnchor,
   ShownDesignRequest,
 } from "../../generated/bindings";
-import type { SpecificationAnchors } from "../discussions/useSpecificationAnchors";
 import { areaRegion, elementOffset, maximumPlaces, placePoint, pointAt, regionBox } from "./designSelection";
 import type { MarkPosition, PlaceMark } from "./PlaceOverlay";
 
@@ -31,7 +30,6 @@ export interface PlaceMarkSources {
   keptHere: readonly DesignPlace[];
   /** The places of the open discussion when it is a design request. */
   openShown: { id: string; shown: ShownDesignRequest } | null;
-  discussionAnchors: SpecificationAnchors;
   openDiscussion: (conversationId: string) => void;
 }
 
@@ -61,11 +59,10 @@ function positionOf(
 /**
  * The marks the overlay draws on a design (SPEC-024 design §6) and the offsets the frame measures
  * for them (at most {@link maximumPlaces}): the selection, the kept places with their numbers, the
- * open discussion's numbers and a marker for each other unresolved discussion on an element. Areas
- * are drawn at their regions (REQ-236.3) and need no measuring.
+ * open discussion's numbers. Draft areas are drawn at their regions (REQ-236.3) and need no measuring.
  */
 export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; offsets: number[] } {
-  const { specificationId, path, revision, viewport, selected, keptCount, keptHere, openShown, discussionAnchors, openDiscussion } =
+  const { specificationId, path, revision, viewport, selected, keptCount, keptHere, openShown, openDiscussion } =
     sources;
   const listed: PlaceMark[] = [];
   if (selected !== null) {
@@ -110,30 +107,6 @@ export function placeMarks(sources: PlaceMarkSources): { marks: PlaceMark[]; off
         },
       });
     }
-  }
-  for (const [id, anchor] of discussionAnchors.anchors) {
-    const summary = discussionAnchors.summaries.get(id);
-    const located = attachedAt(anchor);
-    if (
-      id === openShown?.id ||
-      summary?.resolved === true ||
-      anchor.original.relative_path !== path ||
-      anchor.original.element?.scope !== "Element" ||
-      located === null ||
-      located.relative_path !== path ||
-      located.revision !== revision
-    ) {
-      continue;
-    }
-    listed.push({
-      key: `marker-${id}`,
-      at: { offset: located.range.start },
-      kind: "marker",
-      label: `Open discussion ${summary?.title ?? ""}`.trim(),
-      onOpen: () => {
-        openDiscussion(id);
-      },
-    });
   }
   const wanted = new Set<number>();
   for (const mark of listed) {

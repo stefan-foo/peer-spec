@@ -124,6 +124,8 @@ function Panel({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
         expanded,
         onClose: state.close,
         onExpandedChange: setExpanded,
+        canExpand: true,
+        move: { side: "right", onMove: vi.fn() },
       },
     }),
   );

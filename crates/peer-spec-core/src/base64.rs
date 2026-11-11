@@ -1,8 +1,6 @@
-//! Base64 encoding (RFC 4648) with the alphabet and padding as parameters: the standard padded form
+//! Base64 encoding and strict decoding (RFC 4648): the standard padded form
 //! for image blocks that carry their bytes inline (Claude Code's stream-json user message, ACP
-//! prompt blocks) and the unpadded URL-safe form of invitations. Encoding only; the workspace has
-//! no encoder and adding a dependency needs approval. Decoding stays with its one user
-//! (`collaboration::invitation`), whose strictness it owns.
+//! prompt blocks and returned render images) and the unpadded URL-safe form of invitations.
 
 /// The standard alphabet (RFC 4648 §4).
 pub(crate) const STANDARD: &[u8; 64] =
@@ -31,4 +29,43 @@ pub(crate) fn encode(bytes: &[u8], alphabet: &[u8; 64], padded: bool) -> String 
         }
     }
     out
+}
+
+/// Decodes the canonical form for the given alphabet and padding. Refuses unused bits and
+/// non-alphabet bytes, including whitespace.
+pub(crate) fn decode(text: &str, alphabet: &[u8; 64], padded: bool) -> Option<Vec<u8>> {
+    let unpadded = if padded {
+        let unpadded = text.trim_end_matches('=');
+        if !text.len().is_multiple_of(4) || text.len() - unpadded.len() > 2 {
+            return None;
+        }
+        unpadded
+    } else {
+        text
+    };
+    let bytes = unpadded.as_bytes();
+    if bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut values = [64; 256];
+    for (value, character) in alphabet.iter().enumerate() {
+        values[usize::from(*character)] = value as u32;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
+    for chunk in bytes.chunks(4) {
+        let mut group = 0;
+        for (index, character) in chunk.iter().enumerate() {
+            let value = values[usize::from(*character)];
+            if value == 64 {
+                return None;
+            }
+            group |= value << (18 - 6 * index);
+        }
+        let produced = chunk.len() - 1;
+        if group & ((1 << (24 - 8 * produced)) - 1) != 0 {
+            return None;
+        }
+        out.extend((0..produced).map(|index| (group >> (16 - 8 * index)) as u8));
+    }
+    Some(out)
 }
