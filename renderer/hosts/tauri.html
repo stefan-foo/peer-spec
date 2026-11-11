@@ -103,10 +103,11 @@
     .copy-control:hover { color: var(--text); }
     .copy-control:focus-visible { outline-color: var(--accent); }
     .code-copy-control { border-color: var(--line); background: var(--surface-paper); }
-    /* An agent's work: tertiary text whose toggle only brightens on hover; the steps on a hairline, the newest in the text colour. */
+    /* Compact activity uses tertiary text and an inner rail; commentary inherits the message color. */
     .discussion-work-summary { color: var(--text-3); }
-    .discussion-work-steps { border-left-color: var(--line); color: var(--text-3); }
-    .discussion-work.is-running .discussion-work-steps li:last-child { color: var(--text); }
+    .discussion-work-steps > li:not(.work-commentary) { color: var(--text-3); }
+    .work-group-steps { border-left-color: var(--line); }
+    .discussion-work.is-running .discussion-work-steps > li:not(.work-commentary):last-child { color: var(--text); }
     @media (prefers-reduced-motion: no-preference) {
       .discussion-work.is-running .discussion-work-label {
         background-image: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);

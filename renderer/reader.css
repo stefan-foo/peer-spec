@@ -248,9 +248,9 @@ body {
 .discussion-work-clock { font-variant-numeric: tabular-nums; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .discussion-work-steps {
-  display: grid; gap: 6px; list-style: none; font-size: 12px;
-  border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); color: color-mix(in srgb, CanvasText 60%, Canvas);
+  display: grid; gap: 6px; list-style: none;
 }
+.discussion-work-steps > li:not(.work-commentary) { font-size: 12px; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 .discussion-work-steps:empty { display: none; }
 /* The streamed answer is laid out as the posted message will be: the blocks of its body, the last one without a margin. */
 .discussion-work-interim { overflow-wrap: anywhere; }
@@ -258,25 +258,27 @@ body {
 .discussion-transcript .discussion-message-body .discussion-work-interim > :last-child { margin-bottom: 0; }
 /* Spacing: these outweigh the transcript's block rules for message text above. */
 .discussion-transcript .discussion-message-body .discussion-work-summary { margin: 0; }
-.discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px 4px; padding: 0 0 0 12px; }
+.discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px; padding: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li p { margin: 0; }
-.discussion-work.is-running .discussion-work-steps li:last-child { color: CanvasText; }
+.discussion-work.is-running .discussion-work-steps > li:not(.work-commentary):last-child { color: CanvasText; }
 .discussion-work-steps li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; list-style: none; }
 .discussion-work-steps li p { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; white-space: pre-wrap; }
-/* The agent's earlier messages of the turn (SPEC-034 D5) are its own words: plain text, not a thought. */
-.discussion-work-steps li.work-commentary p { font-style: normal; color: CanvasText; }
+/* Commentary addresses the person, so it keeps the answer's typography and alignment. Only
+   reasoning and tool activity use the compact, indented disclosure styling. */
+.discussion-work-steps li.work-commentary p { font-style: normal; line-height: inherit; }
 /* A thought or commentary the core rendered from Markdown: compact blocks, the first and last without a margin. */
 .discussion-work-steps li div.work-text { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; }
-.discussion-work-steps li.work-commentary div.work-text { font-style: normal; color: CanvasText; }
+.discussion-work-steps li.work-commentary div.work-text { font-style: normal; line-height: inherit; }
 .discussion-work-steps li div.work-text p { font-style: inherit; white-space: normal; }
 .discussion-work-steps li div.work-text li { display: list-item; list-style: revert; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text > * { margin: 0 0 4px; }
+.discussion-transcript .discussion-message-body .discussion-work-steps li.work-commentary div.work-text > * { margin-bottom: 0.5em; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text > :first-child { margin-top: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text > :last-child { margin-bottom: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li div.work-text :is(ul, ol) { padding-left: 18px; }
 .discussion-work-steps .work-verb { flex: none; min-width: 58px; }
-.discussion-work-steps li code { padding: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
+.discussion-work-steps > li:not(.work-commentary) code { padding: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: none; color: inherit; }
 .discussion-work-steps small { font-size: 12px; }
 /* A look at a design (SPEC-035 D7): "Viewed an image" and the picture's thumbnail, its aspect inside 120 x 90 as the
    markup sized it; the renderer makes the thumbnail a button that opens the full picture. */
