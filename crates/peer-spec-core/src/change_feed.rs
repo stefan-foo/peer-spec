@@ -118,6 +118,8 @@ pub enum ChangeKind {
         conversation_id: String,
         version: u64,
     },
+    /// Starting a specification discussion retired these unposted draft identities.
+    DraftsReplaced { draft_ids: Vec<String> },
     /// An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
     /// `version` is its committed snapshot version.
     RunChanged { run_id: String, version: u64 },

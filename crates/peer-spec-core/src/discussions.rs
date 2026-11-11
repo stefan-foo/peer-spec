@@ -2,7 +2,8 @@
 //! current attachment. Native callers supply observed revision/range, never trusted bytes.
 use crate::anchors::{AnchorKind, AnchorResolution, SourceAnchor, Utf16Range};
 use crate::conversations::{
-    Draft, TransientDraft, TransientInlineAnchor, required_draft, valid_id,
+    Draft, TransientDraft, TransientInlineAnchor, required_draft, start_transient_discussion,
+    valid_id,
 };
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
@@ -82,6 +83,30 @@ impl Workbench {
         )
     }
 
+    /// Prepares an anchored draft for an immediate viewer submission without replacing a composer.
+    pub(crate) fn prepare_inline_draft(
+        &self,
+        specification_id: &str,
+        draft_id: &str,
+        relative_path: &str,
+        expected_revision: &str,
+        selection: Utf16Range,
+        kind: AnchorKind,
+    ) -> Result<Draft, WorkbenchError> {
+        self.start_selected_draft(
+            specification_id,
+            draft_id,
+            relative_path,
+            expected_revision,
+            &Selected::Source {
+                selection,
+                kind,
+                diagram_place: None,
+            },
+            DraftPurpose::Submission,
+        )
+    }
+
     /// Captures a passage or an exact complete fenced Mermaid source span; on a diagram,
     /// `diagram_place` narrows the anchor to the point or box the person pointed at (SPEC-034
     /// D8). Errors: a place on a passage, or one outside the diagram (`InvalidInput`).
@@ -105,7 +130,7 @@ impl Workbench {
                 kind,
                 diagram_place,
             },
-            None,
+            DraftPurpose::Composer,
         )
     }
 
@@ -133,7 +158,7 @@ impl Workbench {
             relative_path,
             expected_revision,
             &Selected::Design(target),
-            None,
+            DraftPurpose::Composer,
         )
     }
 
@@ -156,7 +181,7 @@ impl Workbench {
                 kind: AnchorKind::from(request.selection.kind),
                 diagram_place: None,
             },
-            Some(request),
+            DraftPurpose::ViewerComposer(request),
         )
     }
 
@@ -167,8 +192,12 @@ impl Workbench {
         relative_path: &str,
         expected_revision: &str,
         selected: &Selected<'_>,
-        viewer: Option<&crate::plugins::ViewerDraftRequest>,
+        purpose: DraftPurpose<'_>,
     ) -> Result<Draft, WorkbenchError> {
+        let viewer = match purpose {
+            DraftPurpose::ViewerComposer(request) => Some(request),
+            DraftPurpose::Composer | DraftPurpose::Submission => None,
+        };
         valid_id(draft_id)?;
         {
             let state = self.writer()?;
@@ -306,7 +335,7 @@ impl Workbench {
                     relative_path,
                     expected_revision,
                     selected,
-                    viewer,
+                    purpose,
                 );
             }
             return Err(WorkbenchError::Conflict(
@@ -344,28 +373,23 @@ impl Workbench {
                 |inline| Arc::clone(&inline.source),
             );
         let transient = TransientDraft {
-            draft: draft.clone(),
+            draft,
             durable_revision: None,
             inline: Some(TransientInlineAnchor { anchor, source }),
         };
         if let Some(context) = viewer_context {
-            let transaction = rusqlite::Transaction::new_unchecked(
-                &state.store.connection,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            let saved = crate::conversations::publish_viewer_draft(
-                &transaction,
+            return crate::conversations::publish_viewer_draft(
+                &mut state,
                 &transient,
                 expected_revision,
                 &context,
-            )?;
-            transaction.commit()?;
-            return Ok(saved);
+            );
         }
-        state
-            .transient_drafts
-            .insert(draft_id.to_owned(), transient);
-        Ok(draft)
+        start_transient_discussion(
+            &mut state,
+            transient,
+            matches!(purpose, DraftPurpose::Composer),
+        )
     }
 
     /// Retrieves a draft's original saved evidence. Missing/replaced source never
@@ -463,6 +487,14 @@ impl Workbench {
             Err(error) => Err(error),
         }
     }
+}
+
+/// A visible new composer replaces an older one. A viewer submission only stages its message.
+#[derive(Clone, Copy)]
+enum DraftPurpose<'a> {
+    Composer,
+    ViewerComposer(&'a crate::plugins::ViewerDraftRequest),
+    Submission,
 }
 
 /// What an inline draft is opened on: a source selection or a place on a design.

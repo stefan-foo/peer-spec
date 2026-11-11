@@ -533,6 +533,83 @@ fn empty_global_and_inline_composers_are_live_only() {
 }
 
 #[test]
+fn a_new_specification_draft_replaces_saved_and_live_unposted_drafts() {
+    use peer_spec_core::anchors::Utf16Range;
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let other_path = fixture.root.join("other");
+    std::fs::create_dir(&other_path).unwrap();
+    std::fs::write(other_path.join("README.md"), "# Other\n").unwrap();
+    let other = app
+        .open_specification(other_path.to_str().unwrap())
+        .unwrap();
+    let other_owner = DiscussionOwner::specification(&other.id);
+    let unrelated = app.start_chat_draft(&other_owner, &id()).unwrap();
+    let unrelated = app
+        .save_draft(&unrelated.id, unrelated.revision, "", "Other draft")
+        .unwrap();
+
+    let posted = app.start_chat_draft(&owner, &id()).unwrap();
+    let posted = app
+        .save_draft(&posted.id, posted.revision, "", "Posted")
+        .unwrap();
+    let receipt = app
+        .submit_message(&posted.id, posted.revision, &id())
+        .unwrap();
+    let reply = app
+        .start_reply_draft(&receipt.conversation_id, &id())
+        .unwrap();
+    let reply = app
+        .save_draft(&reply.id, reply.revision, "", "Unsent reply")
+        .unwrap();
+
+    let source = app
+        .read_document(&fixture.specification_id, "README.md")
+        .unwrap();
+    let older = app
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &id(),
+            "README.md",
+            &source.revision,
+            Utf16Range::new(2, 11),
+        )
+        .unwrap();
+    let older = app
+        .save_draft(&older.id, older.revision, "", "Previous inline draft")
+        .unwrap();
+    drop(app);
+    let app = fixture.app();
+
+    let live = app.start_chat_draft(&owner, &id()).unwrap();
+    assert!(app.read_discussion_anchor(&older.id, None).is_err());
+    assert!(
+        app.save_draft(&older.id, older.revision, "", "Delayed save")
+            .is_err()
+    );
+    let latest = app.start_chat_draft(&owner, &id()).unwrap();
+    assert!(app.start_chat_draft(&owner, &live.id).is_err());
+    assert_eq!(app.start_chat_draft(&owner, &latest.id).unwrap(), latest);
+    let latest = app
+        .save_draft(&latest.id, latest.revision, "", "Replacement")
+        .unwrap();
+
+    let drafts = app.list_drafts(&owner, "").unwrap();
+    let unposted = drafts
+        .iter()
+        .filter(|draft| draft.conversation_id.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(unposted, [&latest]);
+    assert_eq!(app.read_draft(&unrelated.id).unwrap(), unrelated);
+    assert_eq!(app.read_draft(&reply.id).unwrap().body, "Unsent reply");
+    assert_eq!(
+        app.list_messages(&receipt.conversation_id, 0).unwrap()[0].body,
+        "Posted"
+    );
+}
+
+#[test]
 fn clearing_unposted_drafts_removes_storage_and_keeps_live_anchor_and_cas() {
     use peer_spec_core::anchors::Utf16Range;
     for inline in [false, true] {
@@ -1415,12 +1492,14 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
             &id(),
         )
         .unwrap();
-    let second = app
-        .start_chat_draft(
-            &DiscussionOwner::specification(&fixture.specification_id),
-            &id(),
-        )
-        .unwrap();
+    // An unshared specification's new discussion starts on your agent (SPEC-020 D3).
+    assert_eq!(
+        first.composer_preferences,
+        ComposerPreferences {
+            to: ComposerRecipient::OwnAgent,
+            ..ComposerPreferences::default()
+        }
+    );
     let choices = ComposerPreferences {
         to: ComposerRecipient::OwnAgent,
         mode: None,
@@ -1443,14 +1522,6 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         .is_empty()
     );
     assert_eq!(app.read_draft(&first.id).unwrap().revision, first.revision);
-    assert_eq!(
-        app.read_draft(&second.id).unwrap().composer_preferences,
-        // An unshared specification's new discussion starts on your agent (SPEC-020 D3).
-        ComposerPreferences {
-            to: ComposerRecipient::OwnAgent,
-            ..ComposerPreferences::default()
-        }
-    );
     let first = app
         .save_draft(&first.id, first.revision, "Thread", "Comment")
         .unwrap();

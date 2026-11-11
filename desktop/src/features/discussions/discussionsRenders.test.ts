@@ -84,7 +84,11 @@ const stubs = vi.hoisted(() => {
       loadMore: () => undefined,
     },
     editing: { activity: null, failure: null, busy: false, commandFailure: null, actions: null },
-    registry: { peek: () => undefined, observePosted: () => () => undefined },
+    registry: {
+      peek: () => undefined,
+      observePosted: () => () => undefined,
+      observeReplaced: () => () => undefined,
+    },
     draftActions: {
       add: () => undefined,
       remove: () => undefined,

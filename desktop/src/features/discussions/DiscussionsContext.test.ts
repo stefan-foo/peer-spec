@@ -56,9 +56,17 @@ const stubs = vi.hoisted(() => {
     },
     // Composer states by draft, as `ComposerRegistry.peek` reads them.
     composers: new Map<string, unknown>(),
+    replacements: new Set<(ids: ReadonlySet<string>) => void>(),
     registry: {
       peek: (draftId: string): unknown => stubs.composers.get(draftId),
       observePosted: () => () => undefined,
+      isReplaced: (_id: string) => false,
+      observeReplaced: (observer: (ids: ReadonlySet<string>) => void) => {
+        stubs.replacements.add(observer);
+        return () => {
+          stubs.replacements.delete(observer);
+        };
+      },
       session: vi.fn(),
     },
     passThrough: ({ children }: { children: ReactNode }) => children,
@@ -146,6 +154,25 @@ describe("the panel's selection of the shown specification", () => {
     expect(current().selectedId).toBe("b1");
     expect(current().threadOpen).toBe(false);
     expect(showPanel).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("closes a draft replaced from another window and keeps a newer selection", () => {
+    const view = mount(provider("s1"));
+    const replaced = (id: string) => {
+      act(() => {
+        for (const observer of stubs.replacements) observer(new Set([id]));
+      });
+    };
+    run((discussions) => discussions.openDraft("first"));
+    replaced("first");
+    expect(current().selectedDraftId).toBeNull();
+    expect(current().threadOpen).toBe(false);
+
+    run((discussions) => discussions.openDraft("second"));
+    replaced("first");
+    expect(current().selectedDraftId).toBe("second");
+    expect(current().threadOpen).toBe(true);
     view.unmount();
   });
 

@@ -90,6 +90,23 @@ export async function run(app) {
   await window.waitForSelector(`${PANEL_LIST} .discussion-row[data-scope="Inline"]`);
   await window.click(`${PANEL} .discussion-start-field`);
   await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
+  await window.type("Previous unsent draft");
+  await showPanelList(window);
+  const draftRows = `${PANEL_LIST} .discussion-row[data-draft]`;
+  await window.waitUntil("the previous draft to be listed and saved", () =>
+    window.evaluate(`[...document.querySelectorAll(${JSON.stringify(draftRows)})].some(
+      (row) => row.textContent.includes("Previous unsent draft") && !row.textContent.includes("Saving")
+    )`),
+  );
+  await window.click(`${PANEL} .discussion-start-field`);
+  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
+  await window.waitUntil("a single fresh draft to replace the saved draft", () =>
+    window.evaluate(`(() => {
+      const rows = document.querySelectorAll(${JSON.stringify(draftRows)});
+      return rows.length === 1 && rows[0].textContent.includes("New discussion")
+        && document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer textarea`)})?.value === "";
+    })()`),
+  );
   await window.screenshot("02a-new-discussion");
   await postComment(window, PANEL_THREAD, "E2E specification-wide comment");
   await transcriptShows(window, "E2E specification-wide comment");

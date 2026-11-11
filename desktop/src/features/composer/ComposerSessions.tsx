@@ -1,5 +1,6 @@
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { useWorkbenchData } from "../../app/workbenchData";
 import type { AgentRun, Draft, SubmitReceipt } from "../../generated/bindings";
 import {
   addDraftExcerptReply,
@@ -94,6 +95,8 @@ const hostDeps: ComposerDeps = {
  */
 export class ComposerRegistry {
   private readonly sessions = new Map<string, ComposerSession>();
+  private readonly replaced = new Set<string>();
+  private readonly replacementObservers = new Set<(draftIds: ReadonlySet<string>) => void>();
   private readonly observers = new Set<(draftId: string, receipt: SubmitReceipt) => void>();
   private readonly admissionObservers = new Set<(draftId: string, run: AgentRun) => void>();
   private readonly deps: ComposerDeps;
@@ -132,14 +135,38 @@ export class ComposerRegistry {
     if (found === undefined) {
       found = new ComposerSession(draft, this.deps, draftOwner(draft));
       this.sessions.set(draft.id, found);
-      void found.load();
+      if (this.isReplaced(draft.id)) found.replace();
+      else void found.load();
     }
     return found;
   }
 
   /** The state of the session of `draftId`, if one was opened in this window. */
   peek(draftId: string): ComposerSnapshot | undefined {
-    return this.sessions.get(draftId)?.getSnapshot();
+    return this.isReplaced(draftId) ? undefined : this.sessions.get(draftId)?.getSnapshot();
+  }
+
+  /** Whether a delayed start or list response names a draft the core already retired. */
+  isReplaced(draftId: string): boolean {
+    return this.replaced.has(draftId);
+  }
+
+  observeReplaced(observer: (draftIds: ReadonlySet<string>) => void): () => void {
+    this.replacementObservers.add(observer);
+    return () => {
+      this.replacementObservers.delete(observer);
+    };
+  }
+
+  /** Retires exactly the draft identities the core replaced, including ones still loading. */
+  replaceDrafts(draftIds: readonly string[]): void {
+    const ids = new Set(draftIds);
+    for (const id of ids) {
+      this.replaced.add(id);
+      this.sessions.get(id)?.replace();
+      this.sessions.delete(id);
+    }
+    for (const observer of this.replacementObservers) observer(ids);
   }
 
   /** Saves what every session holds unsaved, for a window that is going away. */
@@ -154,7 +181,8 @@ export class ComposerRegistry {
    */
   async prepareToQuit(): Promise<boolean> {
     await this.saveAll();
-    return [...this.sessions.values()].every((session) => {
+    return [...this.sessions].every(([id, session]) => {
+      if (this.isReplaced(id)) return true;
       const snapshot = session.getSnapshot();
       return (
         !snapshot.unsaved &&
@@ -171,6 +199,18 @@ const ComposerRegistryContext = createContext<ComposerRegistry | null>(null);
 /** Provides the window's composer sessions and saves them when the window hides or closes. */
 export function ComposerSessionsProvider({ children }: { children: ReactNode }) {
   const registry = useMemo(() => new ComposerRegistry(), []);
+  const { cache } = useWorkbenchData();
+  useEffect(
+    () =>
+      cache.observeNotices((notices) => {
+        for (const { kind } of notices) {
+          if (typeof kind === "object" && "DraftsReplaced" in kind) {
+            registry.replaceDrafts(kind.DraftsReplaced.draft_ids);
+          }
+        }
+      }),
+    [cache, registry],
+  );
   useEffect(() => {
     // Best effort: the autosave has normally saved long before; this covers the last pause.
     const save = () => {

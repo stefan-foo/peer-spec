@@ -478,19 +478,18 @@ impl Workbench {
             None => {
                 let (draft, body) = match place {
                     AskedPlace::Passage(selection) => (
-                        self.start_inline_discussion_draft(
+                        self.prepare_inline_draft(
                             &request.specification_id,
                             draft_id,
                             &request.relative_path,
                             &request.expected_revision,
                             selection,
                             AnchorKind::from(request.selection.kind),
-                            None,
                         )?,
                         request.text.trim().to_owned(),
                     ),
                     AskedPlace::Document => (
-                        self.start_chat_draft(
+                        self.prepare_chat_draft(
                             &DiscussionOwner::specification(&request.specification_id),
                             draft_id,
                         )?,
