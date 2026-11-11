@@ -2,7 +2,7 @@
 // the start of its answer. The reasoning reads as rendered Markdown (no source markers), the answer
 // preview is Markdown (a heading and a list), and after release the posted message has the same
 // heading and list where the preview had them. Light and dark screenshots. SPEC-034 D5: the turn's earlier
-// commentary message is not part of the answer; once posted, "Worked for" opens it as a plain row in the steps.
+// commentary message stays visible as ordinary agent prose, separate from folded reasoning.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,13 +20,14 @@ import {
 
 export const name = "streaming-answer";
 export const description =
-  "a held turn shows its reasoning summary and its streaming answer as rendered Markdown (bold; heading and list); the posted message has the same blocks in the same place; its earlier commentary is a plain row under Worked for; light and dark";
+  "commentary keeps ordinary message typography and alignment while reasoning folds separately; streaming and posted Markdown stay aligned, in light/dark and narrow windows";
 
 const QUESTION = "Question with a Markdown answer";
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
 const ANSWER = "## Findings\n\n- one\n- two";
 const REASONING = ["**Checking the retry rules**", "\n\nThe `timeout` rule applies to every attempt."];
-const COMMENTARY = "Now check the retry rules.";
+const COMMENTARY = "I’ll check **the retry rules** and continue with the remaining cases.";
+const COMMENTARY_TEXT = "I’ll check the retry rules and continue with the remaining cases.";
 
 /** The provider's final text for `markdown`: the plain Markdown reply the core reads as the finished answer (SPEC-026 D1). */
 const finalAnswer = (markdown) => markdown;
@@ -47,6 +48,45 @@ const layout = (scope) => `(() => {
 
 const PREVIEW = ".discussion-work-interim";
 const POSTED = "article.discussion-message.is-agent[id^='message-'] .discussion-message-body";
+
+/** Progress prose keeps the message body metrics; only internal activity has a compact rail. */
+async function assertCommentaryPresentation(window, state) {
+  for (const appearance of ["Light", "Dark"]) {
+    await window.setAppearance(appearance);
+    for (const [width, height] of [[1200, 800], [900, 600]]) {
+      await window.emulateViewport(width, height);
+      const result = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
+        const row = document.querySelector('.work-commentary');
+        const text = row?.querySelector('.work-text');
+        const paragraph = text?.querySelector('p');
+        const body = row?.closest('.discussion-message-body');
+        const list = row?.parentElement;
+        if (!paragraph || !body || !list) return null;
+        const prose = getComputedStyle(paragraph), message = getComputedStyle(body);
+        const box = paragraph.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+        return {
+          text: text.innerText, bold: text.querySelector('strong')?.textContent,
+          ordinary: prose.fontSize === message.fontSize && prose.lineHeight === message.lineHeight
+            && prose.color === message.color && prose.fontStyle === 'normal',
+          prose: [prose.fontSize, prose.lineHeight, prose.color, prose.fontStyle],
+          message: [message.fontSize, message.lineHeight, message.color, message.fontStyle],
+          aligned: Math.abs(box.left - bounds.left) < 1 && box.right <= bounds.right + 1,
+          unquoted: getComputedStyle(list).borderLeftWidth === '0px',
+          unfolded: row.closest('details') === null,
+          fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };
+      })()`);
+      if (result?.text !== COMMENTARY_TEXT || result.bold !== "the retry rules"
+          || !result.ordinary || !result.aligned || !result.unquoted || !result.unfolded || !result.fits) {
+        await window.screenshot(`${state}-commentary-failure`);
+        throw new StepFailure(`${state} commentary at ${appearance} ${width}: ${JSON.stringify(result)}`);
+      }
+      await window.screenshot(`${state}-commentary-${appearance.toLowerCase()}-${width}`);
+    }
+  }
+  await window.emulateViewport(1200, 800);
+  await window.setAppearance("Light");
+}
 
 export async function run(app) {
   const { window } = app;
@@ -77,6 +117,14 @@ export async function run(app) {
     async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector("${PREVIEW} h2") !== null && document.querySelectorAll("${PREVIEW} ul > li").length === 2`).catch(() => false),
     { timeout: 60_000 },
   );
+  try {
+    await assertCommentaryPresentation(window, "live");
+  } catch (error) {
+    writeFileSync(releaseFile, "release");
+    throw error;
+  }
+  const folded = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector('.work-group-details')?.open === false`);
+  if (!folded) throw new StepFailure("Reasoning should initially be folded separately from commentary.");
   const preview = await window.evaluateInFrame(TRANSCRIPT_FRAME, layout(PREVIEW));
   const source = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector("${PREVIEW}").textContent.includes("##")`);
   if (preview === null || preview.text !== "Findings" || preview.items !== 2 || source) {
@@ -90,6 +138,14 @@ export async function run(app) {
   const bold = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(".discussion-work .work-thought .work-text strong")?.textContent ?? null`);
   if (!reasoning.startsWith("Checking the retry rules") || !reasoning.includes("The timeout rule applies to every attempt.") || /[*`#]/.test(reasoning) || bold !== "Checking the retry rules") {
     throw new StepFailure(`The reasoning reads ${JSON.stringify(reasoning)} (bold: ${JSON.stringify(bold)}).`);
+  }
+  const reasoningStyle = await window.evaluateInFrame(TRANSCRIPT_FRAME, `(() => {
+    const text = document.querySelector('.work-thought .work-text');
+    const style = getComputedStyle(text);
+    return { size: style.fontSize, style: style.fontStyle, grouped: text.closest('.work-group-details') !== null };
+  })()`);
+  if (reasoningStyle.size !== "12px" || reasoningStyle.style !== "italic" || !reasoningStyle.grouped) {
+    throw new StepFailure(`Reasoning lost its distinct activity presentation: ${JSON.stringify(reasoningStyle)}`);
   }
   await window.setAppearance("Light");
   await window.screenshot("01-streaming-light");
@@ -125,7 +181,7 @@ export async function run(app) {
   const meta = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector("${ANSWER_ARTICLE} .discussion-message-meta").textContent`);
   // The answer's own blocks, without the work steps the body starts with.
   const body = await window.evaluateInFrame(TRANSCRIPT_FRAME, `[...document.querySelector("${POSTED}").children].filter((block) => !block.matches(".discussion-work")).map((block) => block.textContent).join("")`);
-  if (!/ · Worked for \d/.test(meta) || body.includes(COMMENTARY)) {
+  if (!/ · Worked for \d/.test(meta) || body.includes(COMMENTARY_TEXT)) {
     throw new StepFailure(`The posted answer's name line reads ${JSON.stringify(meta)} and its body ${JSON.stringify(body)}.`);
   }
   // Commentary remains inline on the posted answer without opening another disclosure.
@@ -135,11 +191,12 @@ export async function run(app) {
     const text = document.querySelector(".discussion-work .work-commentary .work-text");
     return { order: rows.map((row) => ({ commentary: row.classList.contains("work-commentary"), thought: row.querySelector('.work-thought') !== null })), text: text.innerText, style: getComputedStyle(text).fontStyle };
   })()`);
-  if (row.text !== COMMENTARY || row.style !== "normal" || !row.order[0]?.commentary || !row.order[1]?.thought) {
+  if (row.text !== COMMENTARY_TEXT || row.style !== "normal" || !row.order[0]?.commentary || !row.order[1]?.thought) {
     throw new StepFailure(`The commentary row reads ${JSON.stringify(row)}.`);
   }
   await window.screenshot("04-worked-light");
   await window.setAppearance("Dark");
   await window.screenshot("05-worked-dark");
   await window.setAppearance("Light");
+  await assertCommentaryPresentation(window, "posted");
 }
