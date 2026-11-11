@@ -1,3 +1,5 @@
+import type { RegionSide } from "../../app/windowLayout";
+
 /** A rectangle by its edges, in the overlay's coordinates. */
 export interface Edges {
   left: number;
@@ -18,6 +20,7 @@ export interface RibbonEnds {
   quote: Edges;
   /** The visible part of the panel; the ribbon meets only the visible part of the quote. */
   panel: Edges;
+  side: RegionSide;
 }
 
 /** The ribbon to draw: SVG path data for its band and its two rims. */
@@ -54,25 +57,30 @@ function format(value: number): string {
 /**
  * The ribbon from the open discussion's pin to its quoted passage, or `null` when there is none to
  * draw: the pin is outside the reader horizontally (in a horizontally scrolled frame), the quote is
- * not visible in the panel, or the quote is not to the right of the pin's start.
+ * not visible in the panel, or the quote is on the opposite side of the pin.
  *
- * The ribbon leaves the right side of the pin at the pin's height (inset 1 px) and widens with
- * two cubic Béziers with horizontal tangents to the visible height of the quote at its left edge.
- * A pin scrolled above or below the reader is replaced by a 3 px sliver at that edge of the
- * reader, at the reading column's right edge; a pin partly out of view is cut at the reader's edge.
+ * The ribbon leaves the side of the pin facing the panel and widens to the quote's near edge.
+ * A pin scrolled vertically out of view is replaced by a 3 px sliver. On the right that starts
+ * at the reading column's edge. On the left it starts at the viewport edge, across the text
+ * from where the reader draws its pins. A partly hidden pin is cut at the reader's edge.
  */
-export function ribbonGeometry({ pin, reader, columnRight, quote, panel }: RibbonEnds): Ribbon | null {
+export function ribbonGeometry({ pin, reader, columnRight, quote, panel, side }: RibbonEnds): Ribbon | null {
+  const direction = side === "left" ? -1 : 1;
   const pinCentre = (pin.left + pin.right) / 2;
   if (pinCentre < reader.left || pinCentre > reader.right) return null;
   const quoteTop = Math.max(quote.top, panel.top);
   const quoteBottom = Math.min(quote.bottom, panel.bottom);
-  if (quoteBottom - quoteTop < 1 || quote.left < panel.left || quote.left > panel.right) return null;
+  const quoteNear = side === "left" ? quote.right : quote.left;
+  if (quoteBottom - quoteTop < 1 || quoteNear < panel.left || quoteNear > panel.right) return null;
   const above = pin.bottom <= reader.top;
   const below = pin.top >= reader.bottom;
   const edge = above || below;
-  const x1 = edge ? Math.min(columnRight + columnGap, reader.right) : pin.right - pinOverlap;
-  const x2 = quote.left - quoteGap;
-  if (x2 <= x1) return null;
+  const pinNear = side === "left" ? pin.left : pin.right;
+  const sliverX = side === "left" ? reader.left : Math.min(columnRight + columnGap, reader.right);
+  const x1 = edge ? sliverX : pinNear - direction * pinOverlap;
+  const x2 = quoteNear - direction * quoteGap;
+  const reach = direction * (x2 - x1);
+  if (reach <= 0) return null;
   let top: number;
   let bottom: number;
   if (above) {
@@ -85,7 +93,7 @@ export function ribbonGeometry({ pin, reader, columnRight, quote, panel }: Ribbo
     top = Math.max(pin.top + 1, reader.top);
     bottom = Math.min(pin.bottom - 1, reader.bottom);
   }
-  const control = Math.max(minimumControl, (x2 - x1) / 2);
+  const control = direction * Math.max(minimumControl, reach / 2);
   const upperRim = `M${format(x1)},${format(top)} C${format(x1 + control)},${format(top)} ${format(x2 - control)},${format(quoteTop)} ${format(x2)},${format(quoteTop)}`;
   const lowerRim = `M${format(x1)},${format(bottom)} C${format(x1 + control)},${format(bottom)} ${format(x2 - control)},${format(quoteBottom)} ${format(x2)},${format(quoteBottom)}`;
   const band = `${upperRim} L${format(x2)},${format(quoteBottom)} C${format(x2 - control)},${format(quoteBottom)} ${format(x1 + control)},${format(bottom)} ${format(x1)},${format(bottom)} Z`;

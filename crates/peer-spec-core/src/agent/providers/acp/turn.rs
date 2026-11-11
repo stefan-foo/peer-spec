@@ -713,19 +713,15 @@ impl Live {
             }
             Some("tool_call" | "tool_call_update") => {
                 let id = client::required_text(provider, update, "toolCallId")?;
-                // Peer Spec's own look at a design (SPEC-035 D7): OpenCode names MCP tools
-                // `<server>_<tool>` in the call's title; its later updates may omit it, and the
-                // screen arrives with the call's progress.
-                use crate::agent::{observations, tools::VisualTool};
-                let named_visual = update["title"]
-                    .as_str()
-                    .and_then(|name| name.strip_prefix("peerspec_"))
-                    .and_then(VisualTool::named);
+                // OpenCode names MCP tools `<server>_<tool>` in the call's title. Later updates
+                // may omit the title or supply the tool's arguments.
+                use crate::agent::observations;
+                let named_visual = update["title"].as_str().and_then(observations::Tool::acp);
                 let visual = named_visual.or_else(|| {
                     self.tools
                         .get(id)
                         .and_then(|known| known["visual_tool"].as_str())
-                        .and_then(VisualTool::named)
+                        .and_then(observations::Tool::acp)
                 });
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
@@ -737,7 +733,7 @@ impl Live {
                     }
                     let known = self.tools.entry(id.into()).or_insert_with(|| json!({}));
                     if let Some(visual) = visual {
-                        known["visual_tool"] = json!(visual.name());
+                        known["visual_tool"] = json!(visual.acp_name());
                     }
                     for key in ["kind", "locations"] {
                         if let Some(value) = update.get(key) {
@@ -793,12 +789,13 @@ impl Live {
                         id: id.into(),
                         kind,
                         label: label.into(),
-                        detail: visual.map(|_| {
+                        detail: visual.map(|visual| {
                             let receipt = (update["status"] == "completed"
                                 && update["rawOutput"]["isError"] != true)
                                 .then(|| {
-                                    observations::receipt(&update["rawOutput"])
-                                        .or_else(|| observations::receipt(&update["content"]))
+                                    visual
+                                        .receipt(&update["rawOutput"])
+                                        .or_else(|| visual.receipt(&update["content"]))
                                 })
                                 .flatten();
                             receipt.unwrap_or_else(|| observations::PENDING.into())

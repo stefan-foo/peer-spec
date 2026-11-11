@@ -43,7 +43,7 @@ describe("discussion tether layer", () => {
   it("mounts nothing and activates nothing while the setting is off", async () => {
     vi.mocked(presentationPreferences).mockResolvedValue(saved);
     const addListener = vi.spyOn(document, "addEventListener");
-    const view = mount(h(DiscussionTetherLayer, { beside: true, panel: createRef<HTMLElement>() }));
+    const view = mount(h(DiscussionTetherLayer, { beside: true, panel: createRef<HTMLElement>(), side: "right" }));
     await settle();
     expect(view.container.querySelector("svg")).toBeNull();
     expect(discussionTether.ends.get().active).toBe(false);
@@ -55,13 +55,13 @@ describe("discussion tether layer", () => {
   it("is drawn only beside the reader, and forgets both ends when it goes", async () => {
     vi.mocked(presentationPreferences).mockResolvedValue({ ...saved, discussion_tether: true });
     const panel = createRef<HTMLElement>();
-    const view = mount(h(DiscussionTetherLayer, { beside: false, panel }));
+    const view = mount(h(DiscussionTetherLayer, { beside: false, panel, side: "right" }));
     await settle();
     expect(view.container.querySelector("svg")).toBeNull();
     expect(discussionTether.ends.get().active).toBe(false);
 
     act(() => {
-      view.rerender(h(DiscussionTetherLayer, { beside: true, panel }));
+      view.rerender(h(DiscussionTetherLayer, { beside: true, panel, side: "right" }));
     });
     const svg = view.container.querySelector("svg.discussion-tether");
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
@@ -74,7 +74,7 @@ describe("discussion tether layer", () => {
 
     // The panel floats over the reader again (or the setting was turned off elsewhere).
     act(() => {
-      view.rerender(h(DiscussionTetherLayer, { beside: false, panel }));
+      view.rerender(h(DiscussionTetherLayer, { beside: false, panel, side: "right" }));
     });
     expect(view.container.querySelector("svg")).toBeNull();
     expect(discussionTether.ends.get()).toEqual({ active: false, pin: null, quote: null });
@@ -139,7 +139,7 @@ describe("discussion tether layer", () => {
     const composerBounds = bounds(composer, 50, 60, 800, 200);
     bounds(offscreen, 200, 900, 100, 30);
     const panel = { current: panelElement };
-    const view = mount(h(DiscussionTetherLayer, { beside: true, panel }));
+    const view = mount(h(DiscussionTetherLayer, { beside: true, panel, side: "right" }));
     await settle();
     const svg = view.container.querySelector("svg.discussion-tether");
     if (svg === null) throw new Error("Tether is missing");

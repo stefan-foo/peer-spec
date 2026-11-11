@@ -105,6 +105,8 @@ interface ProjectSidebarProps {
   onOpenSpecificationDocument: (selection: CatalogSelection) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
+  /** A window-layout control at the end of the header. */
+  headerTrailing?: ReactNode;
   /** Shown right after the Git control in the footer row (the shell's theme menu and Settings gear). */
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
@@ -156,6 +158,7 @@ export function ProjectSidebar({
   onSelectionChange,
   onOpenSpecificationDocument,
   onSelectedEntryChange,
+  headerTrailing,
   footerTrailing,
   projectActionsRef,
 }: ProjectSidebarProps) {
@@ -1000,6 +1003,7 @@ export function ProjectSidebar({
             setDialog({ kind: "add" });
           }}
         />
+        {headerTrailing}
       </div>
       {searchVisible && (
         <div className="sidebar-search-row">

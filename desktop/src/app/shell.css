@@ -55,6 +55,14 @@ body {
   grid-template-columns: var(--navigator-width) minmax(0, 1fr);
 }
 
+.shell[data-panel-side="left"] {
+  grid-template-columns: minmax(0, 1fr) 0;
+}
+
+.shell[data-panel-side="left"][data-navigator="column"] {
+  grid-template-columns: minmax(0, 1fr) var(--navigator-width);
+}
+
 .shell[data-resizing] {
   cursor: col-resize;
   user-select: none;
@@ -77,9 +85,24 @@ body {
   border-right: 1px solid var(--color-separator);
 }
 
+.shell-navigator[data-side="right"] {
+  right: 0;
+  left: auto;
+}
+
+.shell-navigator[data-side="right"][data-state="column"] {
+  border-right: 0;
+  border-left: 1px solid var(--color-separator);
+}
+
 .shell-navigator[data-state="overlay"] {
   box-shadow: var(--elevation-panel);
   border-radius: 0 var(--radius-popover) var(--radius-popover) 0;
+}
+
+.shell-navigator[data-side="right"][data-state="overlay"] {
+  top: var(--size-toolbar-height);
+  border-radius: var(--radius-popover) 0 0 var(--radius-popover);
 }
 
 .shell-navigator[data-state="hidden"] {
@@ -87,7 +110,11 @@ body {
   transform: translateX(calc(-100% - var(--space-5)));
 }
 
-/* The strip at the window's left edge that opens an unpinned navigator after a rest. */
+.shell-navigator[data-side="right"][data-state="hidden"] {
+  transform: translateX(calc(100% + var(--space-5)));
+}
+
+/* The strip at the navigator's edge that opens it after a rest. */
 .shell-navigator-edge {
   position: absolute;
   inset-block: 0;
@@ -96,12 +123,22 @@ body {
   width: var(--space-3);
 }
 
+.shell[data-panel-side="left"] .shell-navigator-edge {
+  top: var(--size-toolbar-height);
+  right: 0;
+  left: auto;
+}
+
 .shell-main {
   display: flex;
   grid-column: 2;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.shell[data-panel-side="left"] .shell-main {
+  grid-column: 1;
 }
 
 .shell-notice {
@@ -120,11 +157,34 @@ body {
   grid-template-columns: minmax(0, 1fr) var(--panel-width);
 }
 
-.shell-body[data-moving-panel]::before {
+.shell[data-panel-side="left"] .shell-body {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.shell[data-panel-side="left"][data-panel="column"] .shell-body {
+  grid-template-columns: var(--panel-width) minmax(0, 1fr);
+}
+
+/* Keep drag input in the app even when it crosses an embedded frame. */
+[data-moving-region]::before {
   position: absolute;
   inset: 0;
-  z-index: calc(var(--z-panel-overlay) - 1);
+  z-index: calc(var(--z-panel-overlay) + 1);
   content: "";
+  cursor: grabbing;
+}
+
+.shell :is(.shell-navigator, .shell-panel)[data-dragging-region] {
+  z-index: calc(var(--z-panel-overlay) + 2);
+}
+
+[data-region-move] {
+  flex-shrink: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+[data-region-move]:active {
   cursor: grabbing;
 }
 
@@ -138,6 +198,10 @@ body {
   overflow: clip;
   background: var(--color-content);
   transition: opacity var(--dur-slow) var(--ease-move);
+}
+
+.shell[data-panel-side="left"] .shell-content {
+  grid-column: 2;
 }
 
 /* An expanded thread takes the document area: the document stays laid out, faded and inert. */
@@ -181,6 +245,15 @@ body {
 
 .shell-panel[data-side="left"] {
   right: auto;
+  left: 0;
+}
+
+.shell-panel[data-side="left"][data-state="column"] {
+  border-left: 0;
+  border-right: 1px solid var(--color-separator);
+}
+
+.shell-panel[data-side="left"][data-state="overlay"] {
   left: var(--space-3);
 }
 
@@ -203,7 +276,7 @@ body {
 }
 
 .shell[data-expanded] .shell-panel {
-  left: 0;
+  inset-inline: 0;
   width: auto;
   max-width: none;
 }
@@ -218,27 +291,41 @@ body {
   outline: none;
 }
 
-.region-divider[data-side="start"] {
-  left: calc(var(--navigator-width) - var(--size-divider-hit) / 2);
+.region-divider[data-region="navigator"] {
+  --divider-offset: calc(var(--navigator-width) - var(--size-divider-hit) / 2);
 }
 
 /* Keep the resize target out of the surface used for request-time viewer captures. */
-.shell:has(iframe[data-viewer-capture]) > .region-divider[data-side="start"] {
-  left: calc(var(--navigator-width) - var(--size-divider-hit));
+.shell:has(iframe[data-viewer-capture]) > .region-divider[data-region="navigator"] {
+  --divider-offset: calc(var(--navigator-width) - var(--size-divider-hit));
 }
 
-.shell:has(iframe[data-viewer-capture]) > .region-divider[data-side="start"]:focus-visible::after {
+.shell:has(iframe[data-viewer-capture]) > .region-divider[data-region="navigator"][data-side="left"]:focus-visible::after {
   right: 0;
   left: auto;
 }
 
-/* Wholly inside the panel: the content's right edge holds the reader's overview track, whose marks take clicks. */
-.region-divider[data-side="end"] {
-  right: calc(var(--panel-width) - var(--size-divider-hit));
+/* Keep the hit area inside the panel, clear of the reader's overview track. */
+.region-divider[data-region="panel"] {
+  --divider-offset: calc(var(--panel-width) - var(--size-divider-hit));
 }
 
-.region-divider[data-side="end"]:focus-visible::after {
+.region-divider[data-side="left"] {
+  left: var(--divider-offset);
+}
+
+.region-divider[data-side="right"] {
+  right: var(--divider-offset);
+}
+
+.region-divider[data-region="panel"][data-side="right"]:focus-visible::after,
+.shell:has(iframe[data-viewer-capture]) > .region-divider[data-region="navigator"][data-side="right"]:focus-visible::after {
   left: -1px;
+}
+
+.region-divider[data-region="panel"][data-side="left"]:focus-visible::after {
+  right: -1px;
+  left: auto;
 }
 
 .region-divider:focus-visible::after {

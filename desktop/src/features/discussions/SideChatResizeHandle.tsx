@@ -1,17 +1,19 @@
 import { type KeyboardEvent, type PointerEvent, type ReactElement, type RefObject, useRef } from "react";
+import type { RegionSide } from "../../app/windowLayout";
 
 /** How far an arrow key moves the edge. */
 const keyStep = 16;
 
 /**
  * The edge of a side chat that resizes it (SPEC-033 REQ-254.1): the outer edge changes the width, the
- * top edge the height; both grow away from the panel, toward the window's start or top. A drag writes
+ * top edge the height; both grow away from the panel. A drag writes
  * the size to a CSS custom property on `target` once per animation frame and reports it only when the
  * pointer is released, so no state changes while it moves (the saved size is written once). Arrow keys
  * move the edge, and Home and End go to its limits.
  */
 export function SideChatResizeHandle({
   edge,
+  outward = "left",
   label,
   value,
   minimum,
@@ -21,6 +23,7 @@ export function SideChatResizeHandle({
   onCommit,
 }: {
   edge: "outer" | "top";
+  outward?: RegionSide;
   label: string;
   /** The size along the edge's axis now. */
   value: number;
@@ -36,6 +39,7 @@ export function SideChatResizeHandle({
   const clamp = (size: number): number => Math.round(Math.min(maximum, Math.max(minimum, size)));
   const coordinate = (event: { clientX: number; clientY: number }): number =>
     edge === "outer" ? event.clientX : event.clientY;
+  const growsRight = edge === "outer" && outward === "right";
 
   const write = (): void => {
     frame.current = null;
@@ -64,12 +68,13 @@ export function SideChatResizeHandle({
   const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
     const current = drag.current;
     if (current === null) return;
-    current.size = clamp(current.startSize + (current.start - coordinate(event)));
+    const delta = coordinate(event) - current.start;
+    current.size = clamp(current.startSize + (growsRight ? delta : -delta));
     frame.current ??= window.requestAnimationFrame(write);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const grow = edge === "outer" ? "ArrowLeft" : "ArrowUp";
-    const shrink = edge === "outer" ? "ArrowRight" : "ArrowDown";
+    const grow = edge === "top" ? "ArrowUp" : growsRight ? "ArrowRight" : "ArrowLeft";
+    const shrink = edge === "top" ? "ArrowDown" : growsRight ? "ArrowLeft" : "ArrowRight";
     const next =
       event.key === grow
         ? value + keyStep
@@ -90,6 +95,7 @@ export function SideChatResizeHandle({
     <div
       className="side-chat-handle"
       data-edge={edge}
+      data-outward={edge === "outer" ? outward : undefined}
       role="separator"
       aria-orientation={edge === "outer" ? "vertical" : "horizontal"}
       aria-label={label}

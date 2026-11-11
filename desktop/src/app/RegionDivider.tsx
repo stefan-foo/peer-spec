@@ -2,14 +2,15 @@ import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRe
 
 import { sizeAfterDrag, sizeAfterKey } from "../components/splitMath";
 
-import { type WidthLimits, clampWidth } from "./windowLayout";
+import { type RegionSide, type WidthLimits, clampWidth } from "./windowLayout";
 
 /** Props of {@link RegionDivider}. */
 export interface RegionDividerProps {
   /** Names the region it resizes, for example "Navigator width". */
   label: string;
-  /** Which side of the divider the region lies on: dragging toward the document narrows it. */
-  side: "start" | "end";
+  /** The region and the physical side it lies on. */
+  region: "navigator" | "panel";
+  side: RegionSide;
   /** The region's width now. */
   width: number;
   limits: WidthLimits;
@@ -31,6 +32,7 @@ export interface RegionDividerProps {
  */
 export function RegionDivider({
   label,
+  region,
   side,
   width,
   limits,
@@ -41,7 +43,7 @@ export function RegionDivider({
 }: RegionDividerProps) {
   const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
   const frame = useRef<number | null>(null);
-  const direction = side === "start" ? 1 : -1;
+  const direction = side === "left" ? 1 : -1;
 
   useEffect(
     () => () => {
@@ -109,6 +111,7 @@ export function RegionDivider({
   return (
     <div
       className="region-divider"
+      data-region={region}
       data-side={side}
       role="separator"
       aria-orientation="vertical"

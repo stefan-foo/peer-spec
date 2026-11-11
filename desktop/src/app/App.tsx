@@ -35,12 +35,14 @@ import type { AppearanceModel } from "../theme/useAppearance";
 import { PointerModeControl } from "../features/reader/PointerModeControl";
 import { DocumentBar } from "./DocumentBar";
 import { RegionDivider } from "./RegionDivider";
+import { RegionMoveButton } from "./RegionMoveButton";
 import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
+import { WindowControls } from "./WindowControls";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
-import { type PanelSide, draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
+import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -48,13 +50,13 @@ import { OpenDocumentNotice, OpenDocumentsProvider } from "./OpenDocuments";
 
 const chrome = windowChromeFor(currentPlatform);
 
-/** How long the pointer rests at the window's left edge before an unpinned navigator opens (REQ-086.2). */
+/** How long the pointer rests at the navigator's edge before it opens (REQ-086.2). */
 const edgeHoverMilliseconds = 300;
 
 /**
- * The main window (SPEC-015 DD-01): the navigator on the left, the content column (title bar,
- * document bar, document) in the middle and, while a specification is shown, the Discussions panel
- * on the right. The navigator carries its own part of the title bar (its toggle and pin). The
+ * The main window (SPEC-015 DD-01): the content column (title bar, document bar, document)
+ * between the navigator and, while a specification is shown, the Discussions panel. The navigator
+ * carries its own part of the title bar. The
  * layout (`useWorkspaceLayout`) is created here, above the discussions state, so that opening a
  * thread anywhere can open the panel. `appearance` is the saved appearance the startup gate
  * already applied; Settings changes it.
@@ -190,8 +192,8 @@ type RegionState = "column" | "overlay" | "hidden";
 /**
  * The window layout inside the providers: the navigator, the content column and the Discussions
  * panel, each placed as `layout` says (REQ-086). An unpinned navigator opens over the content on
- * its toggle, Ctrl+B or a rest at the window's left edge, and closes on Escape, a press outside it
- * or focus leaving it. An unpinned panel floats over the document's right side; Expand lets the
+ * its toggle, Ctrl+B or a rest at its edge, and closes on Escape, a press outside it
+ * or focus leaving it. An unpinned panel floats over the document; Expand lets the
  * open thread take the document area, which is then inert.
  */
 function Workbench({
@@ -245,6 +247,8 @@ function Workbench({
 
   const {
     effective,
+    navigatorPlacement,
+    panelPlacement,
     navigatorVisible,
     panelAvailable,
     panelOpen,
@@ -259,7 +263,6 @@ function Workbench({
   const navigatorPinned = effective?.navigator.pinned ?? true;
   // A design in full screen hides the navigator and the Discussions panel (SPEC-024 REQ-175.3).
   const { fullScreen: designFullScreen, designMode } = useDesignMode();
-  const [designPanelSide, setDesignPanelSide] = useState<PanelSide>("right");
   // A viewer in full screen hides them too, and the panel then floats over the viewer when open.
   const { fullScreen: viewerFullScreen } = useViewerFullScreen();
   const fullScreen = designFullScreen || viewerFullScreen;
@@ -319,16 +322,15 @@ function Workbench({
     };
   }, [navigatorState, navigatorRegion, closeNavigatorPeek, settingsOpen]);
 
-  // A rest at the window's left edge opens an unpinned navigator.
+  // A rest at the navigator's edge opens it while unpinned.
   const edgeTimer = useRef<number | null>(null);
   const clearEdgeTimer = useCallback(() => {
     if (edgeTimer.current !== null) window.clearTimeout(edgeTimer.current);
     edgeTimer.current = null;
   }, []);
   useEffect(() => {
-    if (settingsOpen) clearEdgeTimer();
     return clearEdgeTimer;
-  }, [clearEdgeTimer, settingsOpen]);
+  }, [clearEdgeTimer, settingsOpen, navigatorPlacement.side]);
 
   // Choosing a project row in the sidebar also chooses it in Home's start composer (SPEC-014 D11);
   // Home, a specification or a document keep the composer's last project.
@@ -431,6 +433,7 @@ function Workbench({
       data-chrome={chrome}
       data-navigator={navigatorState}
       data-panel={panelState}
+      data-panel-side={panelPlacement.side}
       data-design-mode={designMode || undefined}
       data-expanded={threadExpanded || undefined}
       style={shellStyle}
@@ -440,6 +443,7 @@ function Workbench({
         id="shell-navigator"
         className="shell-navigator"
         data-state={navigatorState}
+        data-side={navigatorPlacement.side}
         data-hidden-region={navigatorState === "hidden" || undefined}
         inert={navigatorState === "hidden"}
         onKeyDown={(event) => {
@@ -451,13 +455,18 @@ function Workbench({
             ?.focus();
         }}
       >
-        <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleNavigator} />
+        <SidebarTitleBar
+          chrome={chrome}
+          side={navigatorPlacement.side}
+          onToggleSidebar={toggleNavigator}
+        />
         <ProjectSidebar
           selection={selection}
           onSelectionChange={selectFromSidebar}
           onOpenSpecificationDocument={onSelectionChange}
           onSelectedEntryChange={onSelectedEntryChange}
           projectActionsRef={projectActionsRef}
+          headerTrailing={<RegionMoveButton region="navigator" {...navigatorPlacement} />}
           footerTrailing={
             <IconButton
               variant="toolbar"
@@ -472,7 +481,8 @@ function Workbench({
       {navigatorState === "column" && (
         <RegionDivider
           label="Navigator width"
-          side="start"
+          region="navigator"
+          side={navigatorPlacement.side}
           width={effective.navigator.width}
           limits={navigatorWidth}
           maximum={draggableMaximum(layout.windowWidth, panelRoom, navigatorWidth)}
@@ -498,6 +508,9 @@ function Workbench({
       <div ref={mainRegion} className="shell-main">
         <TitleBar
           chrome={chrome}
+          navigatorSide={navigatorPlacement.side}
+          panelSide={panelPlacement.side}
+          navigatorOpen={navigatorState !== "hidden"}
           showNavigatorToggle={navigatorState !== "column"}
           onToggleSidebar={toggleNavigator}
           home={selection === null}
@@ -545,7 +558,8 @@ function Workbench({
           {panelState === "column" && !threadExpanded && (
             <RegionDivider
               label="Discussions panel width"
-              side="end"
+              region="panel"
+              side={panelPlacement.side}
               width={effective.panel.width}
               limits={panelWidth}
               maximum={draggableMaximum(layout.windowWidth, navigatorRoom, panelWidth)}
@@ -560,7 +574,7 @@ function Workbench({
             className="shell-panel"
             aria-label="Discussions panel"
             data-state={panelState}
-            data-side={designMode ? designPanelSide : undefined}
+            data-side={panelPlacement.side}
             data-hidden-region={panelState === "hidden" || undefined}
             inert={panelState === "hidden"}
           >
@@ -574,16 +588,22 @@ function Workbench({
                   expanded: threadExpanded,
                   onClose: layout.closePanel,
                   onExpandedChange: setExpanded,
-                  move: designMode ? { side: designPanelSide, onMove: setDesignPanelSide } : undefined,
+                  move: panelPlacement,
+                  canExpand: !designMode,
                 }}
                 onOpenDocument={onOpenDocument}
               />
             )}
           </aside>
           {/* Only a panel beside the reader is tethered to it; one floating over it is not. */}
-          <DiscussionTetherLayer beside={panelState === "column" && !threadExpanded} panel={panelRegion} />
+          <DiscussionTetherLayer
+            beside={panelState === "column" && !threadExpanded}
+            panel={panelRegion}
+            side={panelPlacement.side}
+          />
         </div>
       </div>
+      {chrome === "custom" && <WindowControls />}
       <QuitFlowDialogs />
       <CommandPalette
         onOpenSpecification={(id) => {

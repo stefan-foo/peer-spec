@@ -258,13 +258,13 @@ async function assertPanelBelowBars(window) {
 
 async function assertPanelMovesWithoutResizing(window) {
   await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  const frameBounds = () => window.evaluate(`(() => {
+  const frameSize = () => window.evaluate(`(() => {
     const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
-    const { x, y, width, height } = frame.getBoundingClientRect();
-    return [x, y, width, height].map(Math.round);
+    const { width, height } = frame.getBoundingClientRect();
+    return [width, height].map(Math.round);
   })()`);
-  const before = await frameBounds();
-  const move = "#shell-panel button[data-panel-move]";
+  const before = await frameSize();
+  const move = '#shell-panel button[data-region-move="panel"]';
   const from = await window.evaluate(`(() => {
     const rect = document.querySelector(${JSON.stringify(move)}).getBoundingClientRect();
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -278,17 +278,24 @@ async function assertPanelMovesWithoutResizing(window) {
   await window.waitUntil("the panel to follow the drag", () =>
     window.evaluate(`document.querySelector("#shell-panel").getBoundingClientRect().left <= ${left + 8}`));
   await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
-  const onSide = (side) => window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
+  const onSide = async (side) => {
+    await window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
+    await window.waitUntil("the panel move to settle", () => window.evaluate(`
+      [...document.querySelectorAll('#shell-navigator, .shell-main, #shell-panel')]
+        .flatMap(region => region.getAnimations()).every(animation => animation.playState !== 'running')
+    `));
+  };
   await onSide("left");
+  await window.waitForSelector('#shell-navigator[data-side="right"]');
   await window.screenshot("03-discussions-left");
-  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Moving Discussions resized the preview.");
+  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Moving Discussions resized the preview.");
 
   await window.click(PANEL_TOGGLE);
   await window.waitUntil("Discussions to close", async () => (await panelState(window)) === "hidden");
-  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Closing Discussions resized the preview.");
+  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Closing Discussions resized the preview.");
   await window.click(PANEL_TOGGLE);
   await onSide("left");
-  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Opening Discussions resized the preview.");
+  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Opening Discussions resized the preview.");
   await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
   await window.press("Enter");
   await onSide("right");

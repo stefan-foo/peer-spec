@@ -51,7 +51,8 @@ export interface PanelPlacement {
   expanded: boolean;
   onClose: () => void;
   onExpandedChange: (expanded: boolean) => void;
-  move?: PanelChrome["move"];
+  move: PanelChrome["move"];
+  canExpand: boolean;
 }
 
 /**
@@ -110,14 +111,14 @@ export function DiscussionsPanel({
 
   const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
-  const { onExpandedChange, floating, expanded, onClose, move } = placement;
+  const { onExpandedChange, floating, expanded, onClose, move, canExpand } = placement;
   // An expanded browser shows the list beside the open thread; otherwise the thread covers the list.
   const listBeside = showsThread && expanded;
   // Ctrl+Shift+Enter expands the open thread over the document, and restores it (§7.3).
   const toggleExpanded = useCallback(() => {
     onExpandedChange(!placement.expanded);
   }, [onExpandedChange, placement.expanded]);
-  useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null && move === undefined);
+  useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null && canExpand);
   const [failure, setFailure] = useState<string | null>(null);
   const reportFailure = useCallback((message: string) => {
     setFailure(message);
@@ -130,7 +131,7 @@ export function DiscussionsPanel({
   const previousThread = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (shownThread !== null && previousThread.current === null && threadArea.current !== null) {
-      enter(threadArea.current);
+      enter(threadArea.current, move.side);
     }
     previousThread.current = shownThread;
     const next = after.current;
@@ -138,7 +139,7 @@ export function DiscussionsPanel({
     if (next === "focusList") listRows.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
     if (next === "focusComposer")
       threadArea.current?.querySelector<HTMLElement>(".composer textarea")?.focus();
-  }, [shownThread]);
+  }, [shownThread, move.side]);
 
   const backToList = useCallback(() => {
     after.current = "focusList";
@@ -150,6 +151,7 @@ export function DiscussionsPanel({
     floating,
     onExpandedChange,
     onClose,
+    canExpand,
     move,
     list: listBeside ? { shown: listColumn.shown, onToggle: listColumn.toggle } : undefined,
   };
@@ -323,6 +325,7 @@ export function DiscussionsPanel({
               parentId={selectedId}
               shown={shown}
               panelRef={root}
+              panelSide={move.side}
               panel={threadControls}
               renderThread={renderThread}
             />

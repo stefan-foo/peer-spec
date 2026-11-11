@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
-import { type ReactNode, act, createElement as h } from "react";
+import { Fragment, type ReactNode, act, createElement as h } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mount } from "../../components/mountForTest";
+import { click, mount, query } from "../../components/mountForTest";
+import type { DesignPick, DiscussionAnchor } from "../../generated/bindings";
+import { reattachDiscussionToElement } from "../../ipc/design";
+import type { DesignDraftControls } from "../design/useDesignDraft";
+import { useDesignSelection } from "../design/useDesignSelection";
 import {
   type DiscussionsState,
   DiscussionsProvider,
@@ -40,7 +44,7 @@ const stubs = vi.hoisted(() => {
       summaries: new Map(),
       loaded: true,
       failure: null,
-      reload: () => undefined,
+      reload: vi.fn(),
     },
     drafts: {
       drafts: [],
@@ -88,6 +92,56 @@ vi.mock("../../ipc/composer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../ipc/composer")>()),
   startNewDiscussion: vi.fn(),
 }));
+vi.mock("../../ipc/design", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../ipc/design")>()),
+  reattachDiscussionToElement: vi.fn(),
+}));
+
+const designPick: DesignPick = {
+  offset: 5,
+  tag: "button",
+  reason: "Own",
+  text_only: true,
+  path: [],
+  text: "Continue",
+  content: "Continue",
+  bounds: { x: 0, y: 0, width: 80, height: 24 },
+  styles: {
+    font_family: "", font_size: "", font_weight: "", line_height: "", color: "",
+    background_color: "", display: "", width: "", height: "", margin: "", padding: "", gap: "", border_radius: "",
+  },
+  role: "button",
+  name: "Continue",
+  component: null,
+  shift: false,
+  double: false,
+};
+
+const designDraft: DesignDraftControls = {
+  draft: null,
+  loaded: true,
+  read: () => null,
+  failure: null,
+  dismissFailure: vi.fn(),
+  keepPlace: vi.fn(),
+  ensure: vi.fn(),
+  takePlace: vi.fn(),
+  setNote: vi.fn(),
+  clear: vi.fn(),
+  sent: vi.fn(),
+};
+
+function DesignProbe({ scope }: { scope: string }) {
+  const { pick } = useDesignSelection({
+    scope,
+    specificationId: "s1",
+    screen: { path: "screen.html", revision: "r1", viewport: { width: 900, height: 600, name: null }, node: null },
+    controls: designDraft,
+    onPicked: vi.fn(),
+    onDoubleClick: vi.fn(),
+  });
+  return h("button", { onClick: () => pick(designPick) }, "Pick");
+}
 
 describe("the panel's selection of the shown specification", () => {
   let state: DiscussionsState | null = null;
@@ -107,12 +161,12 @@ describe("the panel's selection of the shown specification", () => {
 
   const openDocument = vi.fn();
   const showPanel = vi.fn();
-  const provider = (specificationId: string | null) =>
+  const provider = (specificationId: string | null, designScope?: string) =>
     h(DiscussionsProvider, {
       owner: specificationId === null ? null : { Specification: { specification_id: specificationId } },
       openDocument,
       showPanel,
-      children: h(Probe),
+      children: h(Fragment, null, h(Probe), designScope === undefined ? null : h(DesignProbe, { scope: designScope })),
     });
   const projectPage = (projectId: string) =>
     h(DiscussionsProvider, {
@@ -128,7 +182,45 @@ describe("the panel's selection of the shown specification", () => {
     showPanel.mockClear();
     stubs.drafts.remove.mockClear();
     stubs.composers.clear();
+    stubs.anchors.reload.mockClear();
+    vi.mocked(reattachDiscussionToElement).mockReset();
   });
+
+  it.each(["Point changes", "another reattachment starts after navigation"])(
+    "reconciles a successful Design reattachment when %s",
+    async (transition) => {
+      const view = mount(provider("s1", "point"));
+      try {
+        const request = { conversationId: "b1", specificationId: "s1", anchorVersion: 1 };
+        run((discussions) => discussions.beginReattach(request));
+        const anchor = current().anchors.anchors.get("b1");
+        if (anchor === undefined) throw new Error("No anchor for the test discussion.");
+        let finish!: (value: DiscussionAnchor) => void;
+        const pending = new Promise<DiscussionAnchor>((resolve) => {
+          finish = resolve;
+        });
+        vi.mocked(reattachDiscussionToElement).mockReturnValueOnce(pending);
+        await act(async () => {
+          click(query(view.container, "button"));
+        });
+        expect(reattachDiscussionToElement).toHaveBeenCalledOnce();
+
+        // A repeated request can name the same discussion and anchor version.
+        const replacement = transition === "Point changes" ? null : { ...request };
+        view.rerender(provider("s1", replacement === null ? "interact" : undefined));
+        if (replacement !== null) run((discussions) => discussions.beginReattach(replacement));
+        await act(async () => {
+          finish(anchor);
+          await pending;
+        });
+
+        expect(stubs.anchors.reload).toHaveBeenCalledOnce();
+        expect(current().reattach).toBe(replacement);
+      } finally {
+        view.unmount();
+      }
+    },
+  );
 
   it("opens a thread in the panel and goes back to the list with the row still selected", () => {
     const view = mount(provider("s1"));
