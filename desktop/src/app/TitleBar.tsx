@@ -13,8 +13,8 @@ import { UpdateTitleButton } from "../features/updates/UpdateTitleButton";
 import { commandShortcutLabel, runAppCommand } from "./appCommands";
 import { useRecentSpecifications } from "./recentSpecifications";
 import { SpecificationSwitcher } from "./SpecificationSwitcher";
-import { WindowControls } from "./WindowControls";
 import type { WindowChrome } from "./windowChrome";
+import type { RegionSide } from "./windowLayout";
 
 import "./TitleBar.css";
 
@@ -32,7 +32,11 @@ export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "
  * The navigator toggle. Both title bar parts draw one; whichever is shown takes the focus when a
  * move redraws the toggle elsewhere (`data-focus-key`, `useWorkspaceLayout`).
  */
-function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sidebarVisible: boolean }) {
+function SidebarToggle({ onToggle, sidebarVisible, side }: {
+  onToggle: () => void;
+  sidebarVisible: boolean;
+  side: RegionSide;
+}) {
   return (
     <IconButton
       variant="toolbar"
@@ -42,7 +46,7 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
       aria-controls="shell-navigator"
       data-focus-key="navigator-toggle"
       shortcut={sidebarShortcut}
-      icon={<Icon name="sidebar" filled={sidebarVisible} />}
+      icon={<Icon name={side === "left" ? "sidebar" : "panel"} filled={sidebarVisible} />}
       onClick={onToggle}
     />
   );
@@ -54,14 +58,16 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
  */
 export function SidebarTitleBar({
   chrome,
+  side,
   onToggleSidebar,
 }: {
   chrome: WindowChrome;
+  side: RegionSide;
   onToggleSidebar: () => void;
 }) {
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
-      <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
+      <SidebarToggle onToggle={onToggleSidebar} sidebarVisible side={side} />
     </div>
   );
 }
@@ -149,6 +155,9 @@ function Breadcrumb({ home, selected, onSelectSpecification, onShowProject }: Br
 
 interface TitleBarProps {
   chrome: WindowChrome;
+  navigatorSide: RegionSide;
+  panelSide: RegionSide;
+  navigatorOpen: boolean;
   /** Draws the navigator toggle in this bar: the navigator is hidden, so its own column holds none. */
   showNavigatorToggle: boolean;
   onToggleSidebar: () => void;
@@ -190,6 +199,9 @@ interface TitleBarProps {
  */
 export function TitleBar({
   chrome,
+  navigatorSide,
+  panelSide,
+  navigatorOpen,
   showNavigatorToggle,
   onToggleSidebar,
   home,
@@ -205,16 +217,41 @@ export function TitleBar({
 
   const specification = selected?.kind === "specification" ? selected.specification : null;
   const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
+  const navigatorToggle = showNavigatorToggle && (
+    <div className="toolbar-navigator-toggle">
+      <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={navigatorOpen} side={navigatorSide} />
+    </div>
+  );
+  const panelToggle = (
+    <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
+      {specification !== null && (
+        <>
+          <IconButton
+            variant="toolbar"
+            label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
+            aria-pressed={panelOpen}
+            aria-controls="shell-panel"
+            data-focus-key="panel-toggle"
+            shortcut={discussionsShortcut}
+            icon={<Icon name={panelSide === "left" ? "sidebar" : "panel"} filled={panelOpen} />}
+            onClick={onTogglePanel}
+          />
+          {needsYouCount !== null && (
+            <span className="titlebar-panel-count" aria-hidden="true">
+              {needsYouCount}
+            </span>
+          )}
+        </>
+      )}
+    </span>
+  );
 
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
         <div className="toolbar-start">
-          {showNavigatorToggle && (
-            <div className="toolbar-leading">
-              <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
-            </div>
-          )}
+          {navigatorSide === "left" && navigatorToggle}
+          {panelSide === "left" && panelToggle}
           <Breadcrumb
             home={home}
             selected={selected}
@@ -231,30 +268,10 @@ export function TitleBar({
         <div className="toolbar-end">
           <UpdateTitleButton />
           <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
-          <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
-            {specification !== null && (
-              <>
-                <IconButton
-                  variant="toolbar"
-                  label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
-                  aria-pressed={panelOpen}
-                  aria-controls="shell-panel"
-                  data-focus-key="panel-toggle"
-                  shortcut={discussionsShortcut}
-                  icon={<Icon name="panel" filled={panelOpen} />}
-                  onClick={onTogglePanel}
-                />
-                {needsYouCount !== null && (
-                  <span className="titlebar-panel-count" aria-hidden="true">
-                    {needsYouCount}
-                  </span>
-                )}
-              </>
-            )}
-          </span>
+          {panelSide === "right" && panelToggle}
+          {navigatorSide === "right" && navigatorToggle}
         </div>
       </div>
-      {chrome === "custom" && <WindowControls />}
     </header>
   );
 }

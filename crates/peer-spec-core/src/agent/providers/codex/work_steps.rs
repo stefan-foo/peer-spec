@@ -1,10 +1,10 @@
 //! Codex app-server work metadata. Raw reasoning, command output and file diffs never enter evidence.
+use crate::agent::observations;
 use crate::agent::output::segments::commentary_step;
 use crate::agent::work_steps::{
     DETAIL_LIMIT, RunSubagent, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
     StepUpdate, bounded, valid_subagent_id,
 };
-use crate::agent::{observations, tools};
 use serde_json::Value;
 
 /// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
@@ -180,15 +180,12 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
         }
         Some("mcpToolCall") => {
             if let (Some(server), Some(tool)) = (item["server"].as_str(), item["tool"].as_str()) {
-                if let Some(visual) = (server == tools::SERVER_NAME)
-                    .then(|| tools::VisualTool::named(tool))
-                    .flatten()
-                {
+                if let Some(visual) = observations::Tool::mcp(server, tool) {
                     let receipt = (ended
                         && item["status"] == "completed"
                         && item["error"].is_null()
                         && item["result"]["isError"] != true)
-                        .then(|| observations::receipt(&item["result"]))
+                        .then(|| visual.receipt(&item["result"]))
                         .flatten();
                     steps.push(step(
                         id,
@@ -579,4 +576,5 @@ mod tests {
         assert!(steps[4].ended_at.is_some());
         assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
+
 }

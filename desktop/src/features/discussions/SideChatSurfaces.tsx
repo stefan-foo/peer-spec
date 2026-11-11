@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { type RegionSide, oppositeSide } from "../../app/windowLayout";
 import { enter } from "./enterMotion";
 import { SideChatResizeHandle } from "./SideChatResizeHandle";
 import {
@@ -41,8 +42,8 @@ export function closeOnEscape(event: KeyboardEvent<HTMLElement>, close: () => vo
 
 /** Where a card hangs: beside the discussions panel (portaled into the shell) or inside a discussion window. */
 export type CardPlacement =
-  /** `right` and `bottom` are distances from the edges of the shell body the card is portaled into. */
-  | { host: "panel"; container: HTMLElement; right: number; bottom: number; area: Area }
+  /** `inset` is measured from the body edge on the panel's side. */
+  | { host: "panel"; container: HTMLElement; side: RegionSide; inset: number; bottom: number; area: Area }
   | { host: "window"; area: Area };
 
 /**
@@ -69,13 +70,15 @@ export function SideChatCard({
   const card = useRef<HTMLDivElement>(null);
   const fitted = clampSideChatSize(size, placement.area);
   const largest = largestSideChatSize(placement.area);
+  const side = placement.host === "panel" ? placement.side : "right";
+  const initialSide = useRef(side);
   useLayoutEffect(() => {
-    if (card.current !== null) enter(card.current);
+    if (card.current !== null) enter(card.current, initialSide.current);
   }, []);
   const style: CSSProperties & Record<string, string | number> = {
     "--side-chat-width": `${String(fitted.width)}px`,
     "--side-chat-height": `${String(fitted.height)}px`,
-    ...(placement.host === "panel" ? { right: placement.right, bottom: placement.bottom } : {}),
+    ...(placement.host === "panel" ? { [placement.side]: placement.inset, bottom: placement.bottom } : {}),
   };
   const element = (
     <div
@@ -91,6 +94,7 @@ export function SideChatCard({
     >
       <SideChatResizeHandle
         edge="outer"
+        outward={oppositeSide(side)}
         label="Side chat width"
         value={fitted.width}
         minimum={minimumSideChatSize.width}

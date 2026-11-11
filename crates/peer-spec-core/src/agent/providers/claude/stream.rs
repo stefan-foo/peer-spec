@@ -26,15 +26,15 @@ use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
+use crate::agent::observations;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
-use crate::agent::{observations, tools::VisualTool};
 use crate::agent::{
     output::{preview, segments::TextSegments},
     unavailable,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
@@ -152,7 +152,7 @@ pub(super) struct Stream {
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
     /// Known Peer Spec visual invocation IDs until their explicit tool result arrives.
-    visual_calls: HashSet<String>,
+    visual_calls: HashMap<String, observations::Tool>,
     /// Content block index -> the reasoning step of the thinking block that is streaming there.
     thoughts: BTreeMap<u64, String>,
     /// Thinking blocks seen this turn; names the next reasoning step.
@@ -173,7 +173,7 @@ impl Default for Stream {
             text_count: 0,
             preview: String::new(),
             tools: BTreeMap::new(),
-            visual_calls: HashSet::new(),
+            visual_calls: HashMap::new(),
             thoughts: BTreeMap::new(),
             thought_count: 0,
             request_usage: None,
@@ -329,9 +329,9 @@ impl Stream {
                             let id = block["tool_use_id"]
                                 .as_str()
                                 .filter(|id| !id.is_empty() && id.len() <= 1024)?;
-                            if self.visual_calls.remove(id) {
+                            if let Some(visual) = self.visual_calls.remove(id) {
                                 let receipt = (block["is_error"] != true)
-                                    .then(|| observations::receipt(&block["content"]))
+                                    .then(|| visual.receipt(&block["content"]))
                                     .flatten();
                                 return Some(StepUpdate {
                                     id: id.into(),
@@ -465,8 +465,10 @@ impl Stream {
     /// Retains only bounded IDs of our visual tools, so another tool's output is never a receipt.
     fn start_tool_step(&mut self, block: &Value) -> Option<StepUpdate> {
         let step = tool_step(block, true)?;
-        if step.kind == Kind::ViewedImage && self.visual_calls.len() < 200 {
-            self.visual_calls.insert(step.id.clone());
+        if self.visual_calls.len() < 200
+            && let Some(visual) = block["name"].as_str().and_then(observations::Tool::claude)
+        {
+            self.visual_calls.insert(step.id.clone(), visual);
         }
         Some(step)
     }
@@ -568,9 +570,7 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         .filter(|id| !id.is_empty() && id.len() <= 1024)?;
     let name = block["name"].as_str()?;
     let input = &block["input"];
-    let visual = name
-        .strip_prefix("mcp__peerspec__")
-        .and_then(VisualTool::named);
+    let visual = observations::Tool::claude(name);
     let (kind, label, detail) = match tool_kind(name) {
         ToolKind::FileRead => (
             Kind::FileRead,

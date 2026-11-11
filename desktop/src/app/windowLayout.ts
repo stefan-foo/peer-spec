@@ -1,6 +1,6 @@
 /**
- * The window's three regions (SPEC-015 DD-01): the navigator on the left, the document in the
- * middle and the Discussions panel on the right. Each side region is beside the document
+ * The window's three regions (SPEC-015 DD-01): the navigator and Discussions panel on either
+ * side of the document. Each side region is beside the document
  * (it takes layout width) or over it (it opens over the content), and open or closed. The person
  * chooses whether a region is open and how wide it is; this file decides, from the window's width,
  * whether it sits beside the document or over it (REQ-086.3, SPEC-035 N7) and never changes the choices.
@@ -44,8 +44,18 @@ export interface EffectiveLayout {
   panel: SideRegion;
 }
 
-/** The edge a floating Discussions panel uses in Design mode. */
-export type PanelSide = "left" | "right";
+/** The physical edge occupied by a side region in this window. */
+export type RegionSide = "left" | "right";
+
+export function oppositeSide(side: RegionSide): RegionSide {
+  return side === "left" ? "right" : "left";
+}
+
+/** The physical edge a side region occupies and how its control moves it. */
+export interface RegionPlacement {
+  side: RegionSide;
+  onMove: (side: RegionSide) => void;
+}
 
 /** `width` within `limits`. */
 export function clampWidth(width: number, limits: WidthLimits): number {

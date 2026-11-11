@@ -24,8 +24,10 @@ Sources of the values below:
 
 ## Window layout
 
-One window with three regions under one title bar (SPEC-015, improvement 85): the **navigator** on the
-left, the **document** in the middle and the **Discussions panel** on the right. The earlier layout
+One window with three regions under one title bar (SPEC-015, improvement 85): the **navigator** and
+**Discussions panel** on either side of the **document**. The navigator starts on the left and
+Discussions on the right. Each header has a move button. Click it, press Enter while it has focus, or
+drag it across the window to swap sides. The arrangement lasts until this window closes. The earlier layout
 (a sidebar, and a Document | Discussions switch that replaced the reader) is retired in the Tauri
 app; the sizes of the Swift reference below it are kept as background.
 
@@ -80,7 +82,7 @@ app; the sizes of the Swift reference below it are kept as background.
   the projects. A project row is its name with
   a hover caret and a `…` menu; a specification row is one line with at most one state mark
   (amber dot, blue dot or spinner) and shows no document rows. Floating, it opens over the content
-  from the shortcut, the toggle or a 300 ms hover at the window's left edge, and closes on Escape,
+  from the shortcut, the toggle or a 300 ms hover at its window edge, and closes on Escape,
   outside click or focus leaving. Footer: the repository control, the Theme menu and (Windows and
   Linux) the Settings gear at the end.
 - **Document**: takes the remaining space (at least 560 px); the overview track (14 px) at its right

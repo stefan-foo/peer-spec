@@ -47,6 +47,8 @@ export function personJustActed(): boolean {
 /** What the handler needs of the surface, as it is at the time of a message. */
 export interface FrameMessageState {
   tool: DesignTool;
+  /** Point can draw areas. Reattachment uses the frame's select tool to pick an element. */
+  pointing: boolean;
   selection: DesignSelectionControls;
   designMode: boolean;
   canComment: boolean;
@@ -73,6 +75,13 @@ export interface FrameMessageState {
   scrollKey: string;
 }
 
+/** The tool and user gesture in effect when the message arrived. */
+interface DesignFrameArrival extends FrameArrival {
+  toolGeneration: number;
+  acting: boolean;
+  justActed: boolean;
+}
+
 /**
  * The frame's side of the conversation (SPEC-024 design §6, §24): listens for messages from the
  * design's frame only, has the core check each one (`check_design_message`) in the order they
@@ -97,6 +106,13 @@ export function useDesignFrameMessages(
   const [hover, setHover] = useState<HoverMark | null>(null);
   const [drawing, setDrawing] = useState<DrawnBox | null>(null);
   const [reports, setReports] = useState<PlaceReports>(new Map());
+  const toolGeneration = useRef(0);
+  useLayoutEffect(() => {
+    // A checked reply from an earlier tool session may arrive after Point is turned on again.
+    toolGeneration.current += 1;
+    setHover(null);
+    setDrawing(null);
+  }, [state.tool, state.pointing, state.designMode]);
   // Where the person scrolled the design last, as the probe reports it (it does so once asked with `scrollTo`).
   const scrolled = useRef<{ key: string; x: number; y: number } | null>(null);
   // What a message is acted on with is the latest at the time it is acted on.
@@ -119,8 +135,10 @@ export function useDesignFrameMessages(
     [frame],
   );
 
-  const apply = (message: DesignMessage, acting: boolean, justActed: boolean) => {
+  const apply = (arrival: DesignFrameArrival, message: DesignMessage) => {
       const now = latest.current;
+      const { acting, justActed } = arrival;
+      const currentTool = arrival.toolActive && arrival.toolGeneration === toolGeneration.current;
       if ("Ready" in message) {
         // A newly loaded design (another revision, say after Remove) has not reported a hover or a drag yet.
         setHover(null);
@@ -149,19 +167,19 @@ export function useDesignFrameMessages(
       } else if ("Link" in message) {
         // A design cannot move the application to another document by itself.
         if (acting || !("Design" in message.Link.link)) now.openLink(message.Link.link);
-      } else if ("Hover" in message) {
+      } else if ("Hover" in message && currentTool) {
         const { bounds, component } = message.Hover;
-        setHover(now.tool === "select" ? hoverMarkOf(drawnBox(bounds), component) : null);
-      } else if ("Drag" in message) {
+        setHover(hoverMarkOf(drawnBox(bounds), component));
+      } else if ("Drag" in message && currentTool && now.pointing) {
         const { area, done, cancelled } = message.Drag;
-        const box = now.tool === "select" && !cancelled ? drawnBox(area) : null;
+        const box = cancelled ? null : drawnBox(area);
         setDrawing(done ? null : box);
         // An area always adds to the request (SPEC-034 D8). A design's script can post a drawn area
         // too, but it cannot give itself a user activation: only a release the person just made keeps one.
         if (done && box !== null && justActed) now.selection.selectArea(box, true);
-      } else if ("Pick" in message) {
+      } else if ("Pick" in message && currentTool) {
         now.selection.pick(message.Pick.pick, now.restoredPick(message.Pick.pick.offset));
-      } else if ("Clear" in message) {
+      } else if ("Clear" in message && currentTool) {
         now.selection.clear(message.Clear.shift);
       } else if ("Boxes" in message) {
         setReports(reportsOf(message.Boxes.places));
@@ -195,7 +213,7 @@ export function useDesignFrameMessages(
       // Dropped and rejected messages, and keys nobody pressed, are acted on by nobody.
     };
 
-  const { failure, dismissFailure } = useCheckedFrameMessages<FrameArrival & { acting: boolean; justActed: boolean }>({
+  const { failure, dismissFailure } = useCheckedFrameMessages<DesignFrameArrival>({
     arrive: (source) => {
       const viewId = shown.current?.view.view_id;
       if (viewId === undefined || source !== frame.current?.contentWindow) return null;
@@ -203,14 +221,13 @@ export function useDesignFrameMessages(
         key: viewId,
         viewId,
         toolActive: latest.current.tool !== "none",
+        toolGeneration: toolGeneration.current,
         acting: personIsActingIn(frame.current),
         justActed: personJustActed(),
       };
     },
     isCurrent: (arrival) => shown.current?.view.view_id === arrival.viewId,
-    apply: (arrival, message) => {
-      apply(message, arrival.acting, arrival.justActed);
-    },
+    apply,
     failureText: "A message from the design could not be checked",
   });
 

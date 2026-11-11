@@ -61,6 +61,54 @@ async function postSpecificationComment(window, text) {
   );
 }
 
+/** The same panel controls move their regions in a regular document and preserve the open thread. */
+async function swapPanelSides(window) {
+  await window.click(`${PANEL_THREAD} [data-region-move="panel"]`);
+  await window.waitForSelector('#shell-panel[data-side="left"][data-state="column"]');
+  await settled(window);
+  const placement = await window.evaluate(`(() => {
+    const navigator = document.querySelector("#shell-navigator").getBoundingClientRect();
+    const panel = document.querySelector("#shell-panel").getBoundingClientRect();
+    const content = document.querySelector(".shell-content").getBoundingClientRect();
+    const caption = document.querySelector(".window-controls")?.getBoundingClientRect();
+    return {
+      opposite: panel.left === 0 && panel.right === content.left && navigator.left === content.right,
+      captionAtRight: caption === undefined || Math.abs(caption.right - innerWidth) <= 1,
+    };
+  })()`);
+  if (!placement.opposite || !placement.captionAtRight) {
+    throw new StepFailure(`Swapped columns or caption controls are out of place: ${JSON.stringify(placement)}.`);
+  }
+  await window.waitUntil("the same thread to remain open", () =>
+    window.evaluateInFrame(`${PANEL_THREAD} iframe.content-surface-frame`, 'document.body.innerText.includes("E2E panel comment")'),
+  );
+  await window.screenshot("01a-discussions-left-projects-right");
+
+  for (const [name, key] of [["Discussions panel width", "ArrowRight"], ["Navigator width", "ArrowLeft"]]) {
+    const separator = `[role="separator"][aria-label="${name}"]`;
+    const width = () => window.evaluate(`Number(document.querySelector(${JSON.stringify(separator)}).getAttribute("aria-valuenow"))`);
+    const before = await width();
+    await window.evaluate(`document.querySelector(${JSON.stringify(separator)}).focus()`);
+    await window.press(key);
+    await window.waitUntil(`${name} to increase toward the document`, async () => (await width()) > before);
+    await window.press("Enter");
+    await window.waitUntil(`${name} to return to its initial value`, async () => (await width()) === before);
+  }
+
+  await viewport(window, 1000, 800);
+  await window.waitUntil("the navigator to hide at the right edge", () => window.evaluate(
+    'document.getElementById("shell-navigator")?.matches(\'[data-side="right"][data-state="hidden"]\') === true',
+  ));
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 998, y: 300 });
+  await window.waitForSelector('#shell-navigator[data-side="right"][data-state="overlay"]');
+  await viewport(window, 1200, 800);
+  await window.waitForSelector('#shell-navigator[data-side="right"][data-state="column"]');
+  await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');
+  await window.press("Enter");
+  await window.waitForSelector('#shell-panel[data-side="right"][data-state="column"]');
+  await settled(window);
+}
+
 export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
@@ -80,6 +128,7 @@ export async function run(app) {
     }
     if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
     await window.screenshot("01-thread-beside-document");
+    await swapPanelSides(window);
 
     // Expand discussion: the thread takes the document area, which is inert, with the list at its right end.
     await window.clickByName("Expand discussion", { role: "button" });

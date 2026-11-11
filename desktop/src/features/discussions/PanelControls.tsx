@@ -1,9 +1,9 @@
 import type { ReactElement } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
-import type { PanelSide } from "../../app/windowLayout";
+import { RegionMoveButton } from "../../app/RegionMoveButton";
+import type { RegionPlacement } from "../../app/windowLayout";
 import { Icon, IconButton, Separator } from "../../components";
-import { PanelMoveButton } from "./PanelMoveButton";
 
 /** What the Discussions panel's own controls (expand, close) need from the panel around them. */
 export interface PanelChrome {
@@ -13,16 +13,16 @@ export interface PanelChrome {
   floating: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
-  /** The floating panel can change edges in Design mode. */
-  move?: { side: PanelSide; onMove: (side: PanelSide) => void } | undefined;
+  /** Design mode reserves the document for the design. */
+  canExpand: boolean;
+  move: RegionPlacement;
   /** The expanded browser's discussion list at the end of the panel, which the open thread's bar can hide or show. */
   list?: { shown: boolean; onToggle: () => void } | undefined;
 }
 
 /**
  * The controls of the panel itself, at the right end of a bar and set off from the actions on what
- * the bar shows by a divider: Expand (Collapse when the browser is expanded; its icon says
- * which, so it is no toggle button), the discussion list's toggle while the expanded browser has the list
+ * the bar shows by a divider: Move, Expand or Collapse, the discussion list's toggle while the expanded browser has the list
  * beside the thread, and, while the panel floats, Close. The list's header and an
  * open thread's bar show the same controls in the same order, `subject` naming what Expand grows.
  */
@@ -38,9 +38,8 @@ export function PanelControls({
   return (
     <div className="panel-controls">
       <Separator orientation="vertical" />
-      {panel.move !== undefined ? (
-        <PanelMoveButton {...panel.move} />
-      ) : (
+      <RegionMoveButton region="panel" {...panel.move} />
+      {panel.canExpand && (
         <IconButton
           variant="borderless"
           size="small"

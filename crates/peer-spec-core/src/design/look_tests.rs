@@ -169,7 +169,10 @@ fn a_look_renders_the_working_copy_and_returns_and_keeps_the_picture() {
         result["content"][1],
         json!({"type":"text","text":"designs/home.html at 390 × 844"})
     );
-    let receipt = crate::agent::observations::receipt(&result).unwrap();
+    let receipt = crate::agent::observations::Tool::mcp("peerspec", "look_at_design")
+        .unwrap()
+        .receipt(&result)
+        .unwrap();
     // The look ended: nothing is pending, the copy is no longer shown and a second answer is late.
     assert!(looking.app.pending_looks().is_empty());
     assert!(matches!(

@@ -1,6 +1,7 @@
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { usePresentationPreferences } from "../../app/usePresentationPreferences";
+import type { RegionSide } from "../../app/windowLayout";
 import { discussionTetherOf } from "../../ipc/catalog";
 import { discussionTether } from "./tetherEnds";
 import { type Edges, ribbonGeometry } from "./tetherRibbon";
@@ -41,12 +42,14 @@ function useDiscussionTetherSetting(): boolean {
 export function DiscussionTetherLayer({
   beside,
   panel,
+  side,
 }: {
   beside: boolean;
   panel: RefObject<HTMLElement | null>;
+  side: RegionSide;
 }) {
   const enabled = useDiscussionTetherSetting();
-  return enabled && beside ? <DiscussionTether panel={panel} /> : null;
+  return enabled && beside ? <DiscussionTether panel={panel} side={side} /> : null;
 }
 
 function edgesOf(rect: DOMRect): Edges {
@@ -63,7 +66,7 @@ function edgesOf(rect: DOMRect): Edges {
  * CSS. Without both ends of the same discussion, or when the ribbon has nowhere visible to go
  * (`ribbonGeometry`), nothing is drawn.
  */
-function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
+function DiscussionTether({ panel, side }: { panel: RefObject<HTMLElement | null>; side: RegionSide }) {
   // Fragment references (url(#…)) take plain identifier characters only.
   const id = useId().replace(/[^\w-]/g, "");
   const gradientId = `${id}-ribbon`;
@@ -76,6 +79,10 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
   const bandRef = useRef<SVGPathElement>(null);
   const upperRef = useRef<SVGPathElement>(null);
   const lowerRef = useRef<SVGPathElement>(null);
+  const scheduleDraw = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    scheduleDraw.current?.();
+  }, [side]);
 
   useEffect(() => {
     let frame = 0;
@@ -107,6 +114,15 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
         hide();
         return;
       }
+      // A side move can change only positions. ResizeObserver does not see that animation.
+      const moving = [panelElement, panelElement.closest(".shell-main")].some(
+        (element) => element?.getAnimations?.().some((animation) => animation.playState === "running"),
+      );
+      if (moving) {
+        hide();
+        schedule();
+        return;
+      }
       const origin = svg.getBoundingClientRect();
       const frameRect = pin.frame.getBoundingClientRect();
       const shift = (edges: Edges): Edges => ({
@@ -126,6 +142,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
         columnRight: frameRect.left + pin.columnRight - origin.left,
         quote: shift(edgesOf(quote.element.getBoundingClientRect())),
         panel: shift(edgesOf(panelElement.getBoundingClientRect())),
+        side: svg.dataset.side === "left" ? "left" : "right",
       });
       if (ribbon === null) {
         hide();
@@ -175,6 +192,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
     function schedule() {
       if (frame === 0) frame = window.requestAnimationFrame(draw);
     }
+    scheduleDraw.current = schedule;
 
     // The ends and floating controls follow layout changes as well as scrolling.
     const follow = () => {
@@ -211,6 +229,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
     follow();
     return () => {
+      scheduleDraw.current = null;
       if (frame !== 0) window.cancelAnimationFrame(frame);
       unsubscribe();
       unsubscribeOverlay();
@@ -223,7 +242,7 @@ function DiscussionTether({ panel }: { panel: RefObject<HTMLElement | null> }) {
   }, [panel]);
 
   return (
-    <svg ref={svgRef} className="discussion-tether" aria-hidden="true" focusable="false">
+    <svg ref={svgRef} className="discussion-tether" data-side={side} aria-hidden="true" focusable="false">
       <defs>
         <linearGradient ref={gradientRef} id={gradientId} gradientUnits="userSpaceOnUse" y1="0" y2="0">
           {ribbonStops.map((stop, index) => (

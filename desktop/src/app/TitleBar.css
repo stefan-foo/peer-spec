@@ -22,14 +22,31 @@
   background: var(--color-sidebar);
 }
 
-.shell[data-chrome="overlay"] .titlebar-sidebar {
+.shell[data-chrome="overlay"] .shell-navigator[data-side="left"] .titlebar-sidebar {
   justify-content: flex-end;
   padding-left: var(--size-traffic-lights);
+}
+
+.shell-navigator[data-side="right"][data-state="overlay"] .titlebar-sidebar {
+  display: none;
 }
 
 .titlebar-content {
   background: var(--color-toolbar);
   border-bottom: 1px solid var(--color-separator);
+}
+
+.shell[data-chrome="custom"] {
+  --caption-controls-width: calc(3 * var(--size-caption-button));
+}
+
+.shell[data-chrome="custom"]:not([data-navigator="column"][data-panel-side="left"]) .titlebar-content::after {
+  flex: 0 0 var(--caption-controls-width);
+  content: "";
+}
+
+.shell[data-chrome="custom"][data-navigator="column"][data-panel-side="left"] .titlebar-sidebar {
+  padding-right: var(--caption-controls-width);
 }
 
 .toolbar {
@@ -44,15 +61,18 @@
   overflow: clip;
 }
 
-/* Only when the sidebar is hidden: its toggle, after the macOS window buttons. */
-.toolbar-leading {
-  display: flex;
-  flex: 0 0 auto;
-  margin-left: calc(-1 * var(--space-2));
+/* The physical left title bar reserves space for the macOS window buttons. */
+.shell[data-chrome="overlay"]:not([data-navigator="column"][data-panel-side="right"]) .toolbar {
+  padding-left: var(--size-traffic-lights);
 }
 
-.shell[data-chrome="overlay"] .toolbar-leading {
-  padding-left: calc(var(--size-traffic-lights) - var(--space-5));
+.toolbar-navigator-toggle {
+  display: flex;
+  flex: 0 0 auto;
+}
+
+.toolbar-start .toolbar-navigator-toggle {
+  margin-left: calc(-1 * var(--space-2));
 }
 
 /* Every part keeps its size unless it is given a shrink weight (at any specificity, so also in another file). */
@@ -397,9 +417,18 @@
 
 /* Windows caption buttons: 46 px by the bar height, Segoe Fluent Icons glyphs at 10 px. */
 .window-controls {
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: calc(var(--z-panel-overlay) + 3);
   display: flex;
-  flex: 0 0 auto;
-  align-self: stretch;
+  height: var(--size-toolbar-height);
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.shell[data-navigator="column"][data-panel-side="left"] > .window-controls {
+  background: var(--color-sidebar);
+  border-bottom: 0;
 }
 
 .window-control {

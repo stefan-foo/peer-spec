@@ -133,7 +133,8 @@ export interface DiscussionActions {
   /** Forgets an unposted discussion nothing was written in, unless the panel shows it. */
   forgetEmptyDraft: (draftId: string) => void;
   beginReattach: (request: ReattachRequest) => void;
-  cancelReattach: () => void;
+  /** Clears the pending reattachment. An asynchronous completion passes the request it handled. */
+  cancelReattach: (expected?: ReattachRequest) => void;
   /** Shows the document an attached inline discussion is on and brings its passage into view. */
   showInDocument: (conversationId: string) => void;
   /** The same for an unposted inline discussion. */
@@ -604,8 +605,11 @@ function DiscussionsStateProvider({
       beginReattach: (request) => {
         stores.selection.update((state) => ({ ...state, reattach: request }));
       },
-      cancelReattach: () => {
-        stores.selection.update((state) => (state.reattach === null ? state : { ...state, reattach: null }));
+      cancelReattach: (expected) => {
+        stores.selection.update((state) => {
+          if (state.reattach === null || (expected !== undefined && state.reattach !== expected)) return state;
+          return { ...state, reattach: null };
+        });
       },
       showInDocument,
       showDraftInDocument: (draftId) => {

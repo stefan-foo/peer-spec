@@ -81,7 +81,7 @@
 }
 
 /*
- * The panel's own controls (Pin, Expand, Close) at the right end of the list header and of a
+ * The panel's own controls (Move, Expand, Close) at the right end of the list header and of a
  * thread's bar, set off from the actions on what the bar shows by a short divider.
  */
 .panel-controls {
@@ -89,15 +89,6 @@
   flex: 0 0 auto;
   gap: var(--space-1);
   align-items: center;
-}
-
-.panel-controls [data-panel-move] {
-  cursor: grab;
-  touch-action: none;
-}
-
-.panel-controls [data-panel-move]:active {
-  cursor: grabbing;
 }
 
 .panel-controls > .ps-separator {
@@ -137,6 +128,12 @@
   border-inline-start: 1px solid var(--color-separator);
 }
 
+.shell-panel[data-side="left"] .discussions-panel[data-list-beside] .discussions-panel-listing {
+  inset-inline: 0 auto;
+  border-inline: 0 solid var(--color-separator);
+  border-inline-end-width: 1px;
+}
+
 .discussions-panel[data-list-beside]:not([data-list-shown]) .discussions-panel-listing {
   pointer-events: none;
   visibility: hidden;
@@ -157,6 +154,10 @@
   inset-inline-end: var(--discussions-list-column);
 }
 
+.shell-panel[data-side="left"] .discussions-panel[data-list-beside][data-list-form="column"][data-list-shown] .discussions-panel-thread {
+  inset-inline: var(--discussions-list-column) 0;
+}
+
 .discussions-panel[data-list-beside][data-list-form="floating"] .discussions-panel-listing {
   inset-block: calc(var(--size-document-bar-height) + var(--space-2)) var(--space-2);
   inset-inline-end: var(--space-2);
@@ -166,6 +167,11 @@
   border-inline-start: 0;
   border-radius: var(--radius-popover);
   box-shadow: var(--elevation-panel);
+}
+
+.shell-panel[data-side="left"] .discussions-panel[data-list-beside][data-list-form="floating"] .discussions-panel-listing {
+  inset-inline-start: var(--space-2);
+  border-inline-end: 0;
 }
 
 @media (forced-colors: active) {

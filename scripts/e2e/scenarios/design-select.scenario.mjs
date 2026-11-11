@@ -229,6 +229,18 @@ export async function run(app) {
   await window.setAppearance("Light");
   await window.screenshot("09-light");
   await window.setAppearance("Dark");
+
+  // Done hides the open selection and kept places. Re-entering Design restores the unsent work.
+  await window.click(`${DESIGN_BUTTON} .ps-button`);
+  await window.waitUntil("the read-only design without draft marks", () => window.evaluate(`
+    document.querySelector(${JSON.stringify(`${DESIGN_BAR}, ${DIALOG}, ${TRAY}`)}) === null &&
+    document.querySelector('.design-mark:is([data-kind="selection"], [data-kind="kept"], [data-kind="hover"], [data-kind="component"], [data-kind="drawing"])') === null
+  `));
+  await enterDesignMode(window);
+  await window.waitUntil("the kept place back in Design", async () => (await trayCount(window)) === 1);
+  await pickElement(window, "#back", "the dialog on Back after re-entering Design", () => dialogOpen(window));
+  check((await dialogState(window)).value === "Move this to the left", "Done lost the selection's unsent words.");
+
   await window.press("Escape");
   await window.waitUntil("the dialog to close", () => dialogClosed(window));
 

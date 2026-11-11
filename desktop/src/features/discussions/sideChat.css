@@ -110,6 +110,10 @@
   cursor: col-resize;
 }
 
+.side-chat-handle[data-outward="right"] {
+  inset-inline: auto 0;
+}
+
 .side-chat-handle[data-edge="top"] {
   inset-inline: 0;
   top: 0;

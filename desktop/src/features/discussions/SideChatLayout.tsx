@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import type { RegionSide } from "../../app/windowLayout";
 import { InlineNotice } from "../../components";
 import type { SideChatParent } from "../../generated/bindings";
 import { useDiscussionActions, useSideChatId, useUnpostedDrafts } from "./DiscussionsContext";
@@ -46,34 +47,40 @@ export type RenderThread = (id: string | null, thread: LayoutThread) => ReactEle
 /** Where the panel's card hangs: the shell body it floats in, and the room beside the panel. */
 interface PanelRoom {
   container: HTMLElement;
-  right: number;
+  side: RegionSide;
+  inset: number;
   bottom: number;
   area: Area;
 }
 
 /** Measures the room beside the discussions panel while `active`, following the window and the panel. */
-function usePanelRoom(panel: RefObject<HTMLElement | null> | undefined, active: boolean): PanelRoom | null {
+function usePanelRoom(
+  panel: RefObject<HTMLElement | null> | undefined,
+  side: RegionSide | undefined,
+  active: boolean,
+): PanelRoom | null {
   const [room, setRoom] = useState<PanelRoom | null>(null);
   useLayoutEffect(() => {
     const aside = panel?.current?.closest<HTMLElement>(".shell-panel") ?? null;
     const container = aside?.parentElement ?? null;
-    if (!active || aside === null || container === null) return;
+    if (!active || side === undefined || aside === null || container === null) return;
     const measure = (): void => {
-      const body = container.getBoundingClientRect();
-      const panelRect = aside.getBoundingClientRect();
+      // The card follows the settled panel edge while the panel animates.
+      const panelRight = aside.offsetLeft + aside.offsetWidth;
+      const panelBottom = aside.offsetTop + aside.offsetHeight;
+      const width = side === "left" ? container.clientWidth - panelRight : aside.offsetLeft;
       const next: PanelRoom = {
         container,
-        right: Math.round(body.right - panelRect.left + 8),
-        bottom: Math.round(body.bottom - panelRect.bottom),
-        area: {
-          width: Math.round(panelRect.left - body.left),
-          height: Math.round(panelRect.bottom - body.top),
-        },
+        side,
+        inset: (side === "left" ? panelRight : container.clientWidth - aside.offsetLeft) + 8,
+        bottom: container.clientHeight - panelBottom,
+        area: { width, height: panelBottom },
       };
       setRoom((previous) =>
         previous !== null &&
         previous.container === next.container &&
-        previous.right === next.right &&
+        previous.side === next.side &&
+        previous.inset === next.inset &&
         previous.bottom === next.bottom &&
         previous.area.width === next.area.width &&
         previous.area.height === next.area.height
@@ -81,14 +88,14 @@ function usePanelRoom(panel: RefObject<HTMLElement | null> | undefined, active: 
           : next,
       );
     };
-    // The observer reports once when it starts observing, which is the first measurement.
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     observer.observe(aside);
     return () => {
       observer.disconnect();
     };
-  }, [panel, active]);
+  }, [panel, side, active]);
   return active ? room : null;
 }
 
@@ -131,6 +138,7 @@ export function SideChatLayout({
   parentId,
   shown,
   panelRef,
+  panelSide,
   panel,
   renderThread,
 }: {
@@ -141,6 +149,7 @@ export function SideChatLayout({
   shown: boolean;
   /** For the `panel` host: the panel the card floats beside. */
   panelRef?: RefObject<HTMLElement | null>;
+  panelSide?: RegionSide;
   /** For the `panel` host: its controls, which an unposted side chat stacked in place of its parent keeps. */
   panel?: ThreadPanelControls | undefined;
   renderThread: RenderThread;
@@ -158,7 +167,7 @@ export function SideChatLayout({
   const [size, saveSize] = useSideChatSize(reportFailure);
   const open = sideChatId !== null;
 
-  const room = usePanelRoom(panelRef, open && host === "panel" && shown);
+  const room = usePanelRoom(panelRef, panelSide, open && host === "panel" && shown);
   const rootSize = useElementSize(root, open && host !== "panel");
   const probeSize = useElementSize(probe, open && host === "browser");
 

@@ -46,7 +46,8 @@
 //! streamable HTTP MCP server the spawn's `-c` overrides name for `<name>`, with its bearer token
 //! (read from the environment variable the overrides name),
 //! and puts the JSON-RPC `result`, or `{"isError": true, "error": …}`, at `/mcp_result` of the
-//! frame for the following steps; the call waits up to 60 s),
+//! frame for the following steps; the call waits up to 60 s). With `"method": "extensions/request"`,
+//! the arguments are the private bridge request's params,
 //! `{"delete": "<file or folder>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
 //! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
 //! becomes the frame of the following steps), `{"exit": code}`,
@@ -424,12 +425,15 @@ impl Server {
             "mcp_call" => {
                 let argument = expand(argument, frame);
                 let server = argument["server"].as_str().unwrap_or("peerspec");
-                let result = mcp_call(
-                    &self.arguments,
-                    server,
-                    &argument["tool"],
-                    &argument["arguments"],
-                );
+                let method = argument["method"].as_str().unwrap_or("tools/call");
+                let params = match method {
+                    "tools/call" => {
+                        json!({"name": argument["tool"], "arguments": argument["arguments"]})
+                    }
+                    "extensions/request" => argument["arguments"].clone(),
+                    _ => fail("mcp_call: unsupported fixture method"),
+                };
+                let result = mcp_call(&self.arguments, server, method, params);
                 frame["mcp_result"] = result;
             }
             "stall" => self.idle(None),
@@ -447,10 +451,10 @@ fn toml_string_after(text: &str, key: &str) -> Option<String> {
         .ok()
 }
 
-/// Calls `tool` with `arguments` on the HTTP MCP server named `server` in the spawn's overrides
+/// Sends a request to the HTTP MCP server named `server` in the spawn's overrides
 /// (`mcp_servers.<server>={url=…,bearer_token_env_var=…}` or inside `mcp_servers={…}`), with the
 /// bearer token read from the named environment variable, as Codex reads it.
-fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &Value) -> Value {
+fn mcp_call(spawn_arguments: &[String], server: &str, method: &str, params: Value) -> Value {
     use std::io::Read;
     let table = format!("{server}={{url=");
     let Some(entry) = spawn_arguments.iter().find_map(|argument| {
@@ -473,9 +477,7 @@ fn mcp_call(spawn_arguments: &[String], server: &str, tool: &Value, arguments: &
         .and_then(|rest| rest.split_once('/'))
         .map(|(address, _)| address.to_owned())
         .unwrap_or_else(|| fail("mcp_call: not an http url"));
-    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments}})
-    .to_string();
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
     let mut stream =
         std::net::TcpStream::connect(&address).unwrap_or_else(|_| fail("mcp_call: cannot connect"));
     let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));

@@ -65,8 +65,8 @@ export interface AreaPart {
 /**
  * What the surface gives the selection: the specification the places are made in, the screen a
  * pick lands on when it names none, and the draft the places are kept in. `scope` names what is
- * shown (a design and its revision, or a canvas and its screens' revisions): when it changes, an
- * open selection closes, since its element may be gone.
+ * shown (a design and its revision and tool, or a canvas and its screens' revisions): when it
+ * changes, an open selection closes.
  */
 export interface DesignSelectionContext {
   specificationId: string;
@@ -153,14 +153,13 @@ export function useDesignSelection(context: DesignSelectionContext) {
     setSelection(null);
   }, [leave, setSelection]);
 
-  // Another design, or another revision of this one, has other elements. A pick that is still
-  // being settled when that happens belongs to the old scope and must not land in the new one.
+  // A pick still being settled when the scope changes belongs to the old scope.
   const scopeGeneration = useRef(0);
   const forgetting = useRef(forgetEmptyDraft);
   useLayoutEffect(() => {
     forgetting.current = forgetEmptyDraft;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     scopeGeneration.current += 1;
     const open = selectionNow.current;
     if (open !== null) {
@@ -366,17 +365,18 @@ export function useDesignSelection(context: DesignSelectionContext) {
         const now = latest.current;
         const place = pickedPlace(picked, specificationId, pickedOn);
         if (!restored) onPicked();
-        if (now.reattach !== null && now.reattach.specificationId === specificationId) {
+        const request = now.reattach;
+        if (request !== null && request.specificationId === specificationId) {
           await reattachDiscussionToElement(
-            now.reattach.conversationId,
+            request.conversationId,
             crypto.randomUUID(),
-            now.reattach.anchorVersion,
+            request.anchorVersion,
             pickedOn.path,
             pickedOn.revision,
             place.input.target,
           );
-          if (stale()) return;
-          cancelReattach();
+          // A successful write still needs to be reflected after the person leaves Point.
+          cancelReattach(request);
           reloadAnchors();
           return;
         }
