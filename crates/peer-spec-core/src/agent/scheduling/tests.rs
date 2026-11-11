@@ -563,6 +563,34 @@ fn scheduling_pending_mode_preserves_parallel_review_through_restart_and_accepta
 }
 
 #[test]
+fn scheduling_one_session_activates_when_the_last_review_discussion_is_deleted() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    fixture.propose(&app);
+    let initial = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(initial.jobs.is_empty());
+    let pending = app
+        .select_editing_mode(
+            &fixture.specification_id,
+            EditingMode::SingleWorker,
+            initial.revision,
+        )
+        .unwrap();
+    assert!(pending.mode_change_pending);
+    let preview = app
+        .preview_discussion_deletion(&fixture.conversation_id)
+        .unwrap();
+
+    app.delete_discussion(&fixture.conversation_id, &preview.revision_token)
+        .unwrap();
+
+    let active = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(active.effective_mode, EditingMode::SingleWorker);
+    assert!(!active.mode_change_pending);
+    assert!(active.jobs.is_empty());
+}
+
+#[test]
 fn scheduling_pending_queue_mode_survives_reopen_and_can_be_cancelled_without_rewriting_jobs() {
     let fixture = ProposalFixture::new();
     let app = restart_in_mode(&fixture, EditingMode::SingleWorker);

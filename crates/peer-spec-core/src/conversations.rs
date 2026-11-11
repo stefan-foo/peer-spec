@@ -30,6 +30,7 @@ pub(crate) use agent_requests::{discussion_people, upgrade_to_31, upgrade_to_32}
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{
     TransientDraft, TransientInlineAnchor, append_to_reply, publish_viewer_draft,
+    start_transient_discussion,
 };
 pub use excerpt_replies::{ExcerptReply, MAX_EXCERPT_CHARACTERS, MAX_EXCERPT_REPLIES};
 pub use inbox::{
@@ -591,12 +592,31 @@ pub struct Submission {
 impl Workbench {
     /// Opens an empty global composer of `owner` without creating durable conversation data:
     /// a specification discussion, or a project discussion (SPEC-014 REQ-079), whose project
-    /// must be registered and opened. Caller-generated UUIDs let an uncertain creation retry
+    /// must be registered and opened. A new specification draft replaces its previous unposted
+    /// discussion draft. Caller-generated UUIDs let an uncertain creation retry
     /// retrieve the same live composer while this workbench remains open.
     pub fn start_chat_draft(
         &self,
         owner: &DiscussionOwner,
         draft_id: &str,
+    ) -> Result<Draft, WorkbenchError> {
+        self.new_chat_draft(owner, draft_id, true)
+    }
+
+    /// Prepares an unshown draft for immediate submission without replacing an open composer.
+    pub(crate) fn prepare_chat_draft(
+        &self,
+        owner: &DiscussionOwner,
+        draft_id: &str,
+    ) -> Result<Draft, WorkbenchError> {
+        self.new_chat_draft(owner, draft_id, false)
+    }
+
+    fn new_chat_draft(
+        &self,
+        owner: &DiscussionOwner,
+        draft_id: &str,
+        replace_existing: bool,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         let mut state = self.writer()?;
@@ -640,15 +660,15 @@ impl Workbench {
             side_chat_parent: None,
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
-        state.transient_drafts.insert(
-            draft_id.to_owned(),
+        start_transient_discussion(
+            &mut state,
             TransientDraft {
-                draft: draft.clone(),
+                draft,
                 inline: None,
                 durable_revision: None,
             },
-        );
-        Ok(draft)
+            replace_existing,
+        )
     }
 
     /// Starts a reply composer bound to its conversation. Empty replies remain

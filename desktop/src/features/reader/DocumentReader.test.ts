@@ -58,7 +58,7 @@ vi.mock("../../ipc/discussions", () => ({
   reattachDiscussion: vi.fn(),
 }));
 vi.mock("../composer/ComposerSessions", () => ({
-  useComposerRegistry: () => ({ session: mocks.session, peek: mocks.peek }),
+  useComposerRegistry: () => ({ session: mocks.session, peek: mocks.peek, isReplaced: () => false }),
 }));
 const cache = new EntityCache();
 const positions = new ReadingPositions();

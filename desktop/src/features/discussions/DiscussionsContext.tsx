@@ -364,12 +364,27 @@ function DiscussionsStateProvider({
   useLayoutEffect(() => {
     stores.anchors.set(anchors);
   }, [stores, anchors]);
+  useEffect(
+    () =>
+      registry.observeReplaced((ids) => {
+        stores.selection.update((state) => {
+          const selection =
+            state.selection?.kind === "draft" && ids.has(state.selection.id) ? null : state.selection;
+          const sideChat = state.sideChat !== null && ids.has(state.sideChat.id) ? null : state.sideChat;
+          return selection === state.selection && sideChat === state.sideChat
+            ? state
+            : withShown({ ...state, selection, sideChat });
+        });
+      }),
+    [registry, stores],
+  );
 
   // The specification a canvas design command waits to start in, until the window shows it (or
   // shows another one, which ends the wait), and the specification that was shown when it began.
   const pendingScreen = useRef<{ target: string; from: string | null; canvas: ScreenOnCanvas | null } | null>(
     null,
   );
+  const startingDiscussions = useRef(new Set<string>());
   const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
   const actions = useMemo<DiscussionActions>(() => {
@@ -405,7 +420,7 @@ function DiscussionsStateProvider({
       if (selected !== null && selected !== next) discardIfEmpty(selected);
     };
     const openDraft = (id: string) => {
-      if (shownKey === null) return;
+      if (shownKey === null || registry.isReplaced(id)) return;
       leaveDraft(id);
       changeSelection(() => ({ owner: shownKey, kind: "draft", id, open: true }));
       showPanel?.();
@@ -450,17 +465,24 @@ function DiscussionsStateProvider({
      * with the target canvas when it names one.
      */
     const startDiscussion = (screen: { canvas: ScreenOnCanvas | null } | null) => {
-      if (specificationId === null) return;
+      if (specificationId === null || startingDiscussions.current.has(specificationId)) return;
+      const starting = startingDiscussions.current;
+      starting.add(specificationId);
       setCreationFailure(null);
-      void startNewDiscussion(specificationOwner(specificationId)).then((composer) => {
-        if (composer.kind === "ready") {
-          if (screen !== null) registry.session(composer.draft).requestScreen(screen.canvas);
-          addDraft(composer.draft);
-          openDraft(composer.draft.id);
-        } else {
-          setCreationFailure(composer.failure);
-        }
-      });
+      void startNewDiscussion(specificationOwner(specificationId))
+        .then((composer) => {
+          if (composer.kind === "ready") {
+            if (registry.isReplaced(composer.draft.id)) return;
+            if (screen !== null) registry.session(composer.draft).requestScreen(screen.canvas);
+            addDraft(composer.draft);
+            openDraft(composer.draft.id);
+          } else {
+            setCreationFailure(composer.failure);
+          }
+        })
+        .finally(() => {
+          starting.delete(specificationId);
+        });
     };
     /** Shows `next` as the side chat (or none); the one it replaces is forgotten when it is an empty draft. */
     const setSideChat = (next: { parentId: string; id: string } | null) => {
@@ -596,6 +618,7 @@ function DiscussionsStateProvider({
       },
       startSideChat: async (parentId, messageId, excerpt) => {
         const draft = await startSideChatDraft(parentId, messageId, excerpt);
+        if (registry.isReplaced(draft.id)) return;
         addDraft(draft);
         // The store learns of the composer now, so the side chat shown next is found as an unposted one
         // and not read as a discussion; the provider confirms it when it renders.

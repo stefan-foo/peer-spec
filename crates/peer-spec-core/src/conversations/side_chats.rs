@@ -490,15 +490,15 @@ impl Workbench {
         {
             draft.visibility = DiscussionVisibility::OnlyMe;
         }
-        state.transient_drafts.insert(
-            draft.id.clone(),
+        super::start_transient_discussion(
+            &mut state,
             TransientDraft {
-                draft: draft.clone(),
+                draft,
                 inline: None,
                 durable_revision: None,
             },
-        );
-        Ok(draft)
+            true,
+        )
     }
 }
 

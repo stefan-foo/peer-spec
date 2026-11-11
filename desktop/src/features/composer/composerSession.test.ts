@@ -251,6 +251,18 @@ describe("Draft autosave", () => {
 
     expect(saves).toEqual(["Hey"]);
   });
+
+  it("discards local input after the core replaces the draft, even when unmount saves it", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    const save = vi.spyOn(host.api, "saveDraft");
+    session.setProjection({ text: "Unsent", mentions: [] });
+
+    session.replace();
+    await session.save();
+
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 describe("Design commands", () => {
