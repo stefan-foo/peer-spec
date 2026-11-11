@@ -5,7 +5,7 @@
 // Esc order; in an untrusted project the design shows without scripts and the note, and Trust project…
 // reloads it with scripts. Opening a design writes nothing to the project. Checks that need the
 // network report "skipped (offline)" in the log instead of failing. T1.9 adds the button labels, the
-// panel that stays pinned in design mode, the bar's order, the default sizes, the frame edge and the thin
+// panel that floats in Design mode, the bar's order, the default sizes, the frame edge and the thin
 // scrollbars of the served copy, and that a specification without designs shows no design control (D67).
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   addFixtureProject,
   FIXTURE_PROJECT_NAME,
   FIXTURE_SPECIFICATION,
+  PANEL_TOGGLE,
   panelState,
   pinDiscussionsPanel,
   selectedFileTab,
@@ -178,8 +179,7 @@ const SWEEP = [
 ];
 
 /**
- * Resizes the window through the sweep with the Discussions panel pinned (the least room the
- * design bar gets) and checks, at each size, that nothing clips or overlaps: the bar's controls lie
+ * Resizes the window through the sweep and checks, at each size, that nothing clips or overlaps: the bar's controls lie
  * inside it and apart from each other, a fixed size stays centred in the stage and inside it, and
  * the page has no horizontal scroll. A screenshot is taken at each size.
  */
@@ -222,12 +222,10 @@ async function resizeSweep(window, label) {
 }
 
 /**
- * In a window too narrow to keep it pinned, the open Discussions panel floats in design mode with
- * its top below the document bar and the design bar: Done and the size control are visible and the
- * topmost element at their centres (REQ-178.6). Checked at two narrow widths, with a screenshot of each.
+ * The panel floats under both bars at every width. Done and the size control remain reachable.
  */
 async function assertPanelBelowBars(window) {
-  for (const width of [840, 760]) {
+  for (const width of [1400, 900, 760]) {
     await window.emulateViewport(width, 800);
     const found = await window.evaluate(`(() => {
       const hit = (selector) => {
@@ -256,6 +254,45 @@ async function assertPanelBelowBars(window) {
     await window.screenshot(`03-panel-below-bars-${String(width)}`);
   }
   await window.emulateViewport(null);
+}
+
+async function assertPanelMovesWithoutResizing(window) {
+  await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  const frameBounds = () => window.evaluate(`(() => {
+    const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
+    const { x, y, width, height } = frame.getBoundingClientRect();
+    return [x, y, width, height].map(Math.round);
+  })()`);
+  const before = await frameBounds();
+  const move = "#shell-panel button[data-panel-move]";
+  const from = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(move)}).getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  const left = await window.evaluate('document.querySelector(".shell-body").getBoundingClientRect().left');
+  const to = { x: left + 24, y: from.y };
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x - 30, y: from.y, button: "left", buttons: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+  await window.waitUntil("the panel to follow the drag", () =>
+    window.evaluate(`document.querySelector("#shell-panel").getBoundingClientRect().left <= ${left + 8}`));
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+  const onSide = (side) => window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
+  await onSide("left");
+  await window.screenshot("03-discussions-left");
+  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Moving Discussions resized the preview.");
+
+  await window.click(PANEL_TOGGLE);
+  await window.waitUntil("Discussions to close", async () => (await panelState(window)) === "hidden");
+  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Closing Discussions resized the preview.");
+  await window.click(PANEL_TOGGLE);
+  await onSide("left");
+  check(JSON.stringify(await frameBounds()) === JSON.stringify(before), "Opening Discussions resized the preview.");
+  await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
+  await window.press("Enter");
+  await onSide("right");
+  await window.evaluate('document.querySelector(".design-surface").focus()');
 }
 
 export async function run(app) {
@@ -343,11 +380,8 @@ export async function run(app) {
   check(done === "Done", `In design mode the main action reads ${JSON.stringify(done)}; expected Done.`);
   await window.waitUntil("the blocked requests to be counted", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("03-design-mode");
-  // Design mode keeps the person's panel layout: the pinned Discussions panel stays pinned, and
-  // floats only where the window is too narrow for it, below both bars.
-  check((await panelState(window)) === "column", `In design mode the pinned panel is ${JSON.stringify(await panelState(window))}; expected it to stay pinned.`);
   await assertPanelBelowBars(window);
-  await window.waitUntil("the panel to be pinned at the full width", async () => (await panelState(window)) === "column");
+  await assertPanelMovesWithoutResizing(window);
   await window.press("Escape");
   await window.waitForSelector(`${DESIGN_BUTTON}:not([data-active])`);
   check((await panelState(window)) === "column", `After Done the panel is ${JSON.stringify(await panelState(window))}; expected it pinned.`);

@@ -371,7 +371,8 @@ impl Workbench {
                 .collect::<Result<Vec<_>, WorkbenchError>>()?;
             (pending, applied, cooking)
         };
-        let saved = current_digest(&root, &screen, cancellation)?;
+        let saved = current_file(&root, &screen, cancellation)?;
+        let saved_digest = saved.as_ref().map(|file| files::digest(&file.bytes));
         let mut results = Vec::with_capacity(pending.len());
         for (candidate, summary, entries, place, variation) in pending {
             cancellation.check()?;
@@ -380,7 +381,9 @@ impl Workbench {
             })?;
             let after = entry.after_digest.clone();
             let place = match (&after, place) {
-                (Some(after), Some(place)) => self.place_in(&place, &screen, after)?,
+                (Some(after), Some(place)) => self.place_in(&place, &screen, after, || {
+                    read_object(self.core.directory(), after)
+                })?,
                 _ => ResultPlace::Screen,
             };
             let changed_since = changed_since(&root, &summary, &entries, cancellation)?;
@@ -404,8 +407,8 @@ impl Workbench {
             .find_map(|(summary, entries)| {
                 let entry = entry_for(&entries, &screen)?;
                 (summary.reverted_by.is_none()
-                    && saved.is_some()
-                    && entry.after_digest == saved)
+                    && saved_digest.is_some()
+                    && entry.after_digest == saved_digest)
                     .then(|| (summary, entry.clone()))
             })
             .map(|(summary, entry)| {
@@ -416,7 +419,7 @@ impl Workbench {
             })
             .transpose()?;
         let mut cooking_here = Vec::new();
-        if let Some(saved) = &saved {
+        if let Some((saved, revision)) = saved.as_ref().zip(saved_digest.as_deref()) {
             for (conversation_id, place) in cooking {
                 let Some(place) = place.filter(|place| {
                     SpecPath::parse(&place.screen_path).is_ok_and(|path| path == screen)
@@ -425,7 +428,8 @@ impl Workbench {
                 };
                 cooking_here.push(CookingRequest {
                     conversation_id,
-                    place: self.place_in(&place, &screen, saved)?,
+                    place: self
+                        .place_in(&place, &screen, revision, || Ok(saved.bytes.as_slice()))?,
                 });
             }
         }
@@ -590,22 +594,21 @@ impl Workbench {
     /// Place 1 of a request in revision `revision` of `screen` (the saved file or a retained
     /// side): an element relocated by its anchor (REQ-182.2), an area at its region, anything
     /// else (or an element not found) as the whole screen.
-    fn place_in(
+    fn place_in<B: AsRef<[u8]>>(
         &self,
         place: &FirstPlace,
         screen: &SpecPath,
         revision: &str,
+        read_source: impl FnOnce() -> Result<B, WorkbenchError>,
     ) -> Result<ResultPlace, WorkbenchError> {
         if !SpecPath::parse(&place.screen_path).is_ok_and(|path| &path == screen) {
             return Ok(ResultPlace::Screen);
         }
         match &place.target {
-            DesignPlaceTarget::Area { region } => Ok(ResultPlace::Area {
-                region: *region,
-            }),
+            DesignPlaceTarget::Area { region } => Ok(ResultPlace::Area { region: *region }),
             DesignPlaceTarget::Screen => Ok(ResultPlace::Screen),
             DesignPlaceTarget::Element { .. } | DesignPlaceTarget::Point { .. } => {
-                let bytes = read_object(self.core.directory(), revision)?;
+                let bytes = read_source()?;
                 let original = crate::discussions::retained_source(
                     self.core.directory(),
                     place.anchor.original_revision(),
@@ -613,19 +616,21 @@ impl Workbench {
                 let snapshot = SourceSnapshot::verified(
                     screen.as_str(),
                     revision,
-                    &bytes,
+                    bytes.as_ref(),
                     place.anchor.original_file_identity().to_owned(),
                 )
                 .map_err(crate::anchor_error)?;
-                Ok(match place.anchor.resolve_current(&snapshot, Some(&original)) {
-                    AnchorResolution::Attached(attachment) => {
-                        match u32::try_from(attachment.range().start()) {
-                            Ok(offset) => ResultPlace::Element { offset },
-                            Err(_) => ResultPlace::Screen,
+                Ok(
+                    match place.anchor.resolve_current(&snapshot, Some(&original)) {
+                        AnchorResolution::Attached(attachment) => {
+                            match u32::try_from(attachment.range().start()) {
+                                Ok(offset) => ResultPlace::Element { offset },
+                                Err(_) => ResultPlace::Screen,
+                            }
                         }
-                    }
-                    AnchorResolution::Unattached(_) => ResultPlace::Screen,
-                })
+                        AnchorResolution::Unattached(_) => ResultPlace::Screen,
+                    },
+                )
             }
         }
     }
@@ -858,11 +863,20 @@ pub(super) fn current_digest(
     path: &SpecPath,
     cancellation: &Cancellation,
 ) -> Result<Option<String>, WorkbenchError> {
+    Ok(current_file(root, path, cancellation)?.map(|file| files::digest(&file.bytes)))
+}
+
+/// Verified current source from the specification, which may have no retained object yet.
+fn current_file(
+    root: &std::fs::File,
+    path: &SpecPath,
+    cancellation: &Cancellation,
+) -> Result<Option<files::VerifiedFile>, WorkbenchError> {
     if files::inventory_entry(root, path, cancellation)?.is_none() {
         return Ok(None);
     }
     match files::read_verified_file_with_cancellation(root, path, files::TEXT_LIMIT, cancellation) {
-        Ok(file) => Ok(Some(files::digest(&file.bytes))),
+        Ok(file) => Ok(Some(file)),
         Err(WorkbenchError::NotFound(_)) => Ok(None),
         Err(error) => Err(error),
     }

@@ -1,7 +1,9 @@
 import type { ReactElement } from "react";
 
 import { commandShortcutLabel } from "../../app/appCommands";
+import type { PanelSide } from "../../app/windowLayout";
 import { Icon, IconButton, Separator } from "../../components";
+import { PanelMoveButton } from "./PanelMoveButton";
 
 /** What the Discussions panel's own controls (expand, close) need from the panel around them. */
 export interface PanelChrome {
@@ -11,6 +13,8 @@ export interface PanelChrome {
   floating: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
+  /** The floating panel can change edges in Design mode. */
+  move?: { side: PanelSide; onMove: (side: PanelSide) => void } | undefined;
   /** The expanded browser's discussion list at the end of the panel, which the open thread's bar can hide or show. */
   list?: { shown: boolean; onToggle: () => void } | undefined;
 }
@@ -34,17 +38,21 @@ export function PanelControls({
   return (
     <div className="panel-controls">
       <Separator orientation="vertical" />
-      <IconButton
-        variant="borderless"
-        size="small"
-        label={`${panel.expanded ? "Collapse" : "Expand"} ${subject}`}
-        shortcut={commandShortcutLabel("expand_thread")}
-        disabled={expandDisabled}
-        icon={<Icon name={panel.expanded ? "collapse" : "expand"} />}
-        onClick={() => {
-          panel.onExpandedChange(!panel.expanded);
-        }}
-      />
+      {panel.move !== undefined ? (
+        <PanelMoveButton {...panel.move} />
+      ) : (
+        <IconButton
+          variant="borderless"
+          size="small"
+          label={`${panel.expanded ? "Collapse" : "Expand"} ${subject}`}
+          shortcut={commandShortcutLabel("expand_thread")}
+          disabled={expandDisabled}
+          icon={<Icon name={panel.expanded ? "collapse" : "expand"} />}
+          onClick={() => {
+            panel.onExpandedChange(!panel.expanded);
+          }}
+        />
+      )}
       {panel.list !== undefined && (
         <IconButton
           variant="borderless"

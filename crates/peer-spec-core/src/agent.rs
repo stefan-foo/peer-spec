@@ -234,7 +234,7 @@ fn summarize_codex(setup: &mut AgentSetup, codex: &ProviderStatus) {
 }
 
 /// Provider turns that may run at once, across personal and specification-worker sessions.
-const AGENT_CAPACITY: i64 = 4;
+const AGENT_CAPACITY: i64 = 10;
 /// How long [`AgentRuntime`]'s drop waits for cancelled workers before it detaches the rest;
 /// see its `Drop`.
 const SHUTDOWN_JOIN_BOUND: Duration = Duration::from_secs(10);
@@ -1225,11 +1225,12 @@ impl Workbench {
         )?;
         // A new ask waits for an ask already in progress (as a follow-up), and runs in its own
         // context beside the discussion's turn when that turn is in progress or queued.
-        let new_ask = action_request.0 == AgentActionIntent::Answer && queued.is_none();
-        if new_ask && asks::in_progress(transaction, conversation_id, None)? {
+        let personal_answer = action_request.0 == AgentActionIntent::Answer && !editing_worker;
+        if personal_answer && asks::in_progress(transaction, conversation_id, None)? {
             return Err(asks::ask_in_progress());
         }
-        let side_ask = new_ask && asks::runs_beside_turn(transaction, conversation_id)?;
+        let side_ask = personal_answer && queued.is_none()
+            && asks::runs_beside_turn(transaction, conversation_id)?;
         let admitted_conversation =
             crate::conversations::required_conversation(transaction, conversation_id)?;
         // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5), before anything
@@ -1274,11 +1275,7 @@ impl Workbench {
         }
         let (admitted_specification, admitted_project) = admitted_owner.columns();
         let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
-        let count: i64 =
-            transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
-                row.get(0)
-            })?;
-        if count >= AGENT_CAPACITY {
+        if !self.has_agent_capacity(transaction)? {
             return Err(capacity_reached());
         }
         // The discussion's turn, the Single worker's run and an ask beside the turn each hold
@@ -1314,10 +1311,6 @@ impl Workbench {
                     && run.side_ask == side_ask
             }) {
                 return Err(WorkbenchError::Conflict("This discussion already has an agent turn in progress. Its next turn starts when this one ends.".into()));
-            }
-            if active.values().filter(|run| run.phase.is_running()).count() as i64 >= AGENT_CAPACITY
-            {
-                return Err(capacity_reached());
             }
         }
         let queued_dispatch = queued.is_some();
@@ -1532,6 +1525,23 @@ impl Workbench {
             in_place,
             ended_context,
         })))
+    }
+
+    /// Whether another provider turn can be reserved under the current writer section.
+    fn has_agent_capacity(&self, connection: &Connection) -> Result<bool, WorkbenchError> {
+        let reserved: i64 =
+            connection.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
+                row.get(0)
+            })?;
+        if reserved >= AGENT_CAPACITY {
+            return Ok(false);
+        }
+        let active = recover_lock(&self.agents.active);
+        let running = active
+            .values()
+            .filter(|run| run.phase.is_running() && !run.worker.is_finished())
+            .count() as i64;
+        Ok(running < AGENT_CAPACITY)
     }
 
     /// Waits, at most [`ENDED_TURN_WAIT`] and without the writer, while a worker of
@@ -2117,9 +2127,9 @@ fn end_unusable_context(
 
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.
 fn capacity_reached() -> WorkbenchError {
-    WorkbenchError::AgentCapacity(
-        "Four agent conversations are already active. Finish or stop a turn first.".into(),
-    )
+    WorkbenchError::AgentCapacity(format!(
+        "{AGENT_CAPACITY} agent turns are already active. Finish or stop a turn first."
+    ))
 }
 
 /// A handle on a workbench for a thread it started (a run's worker): the

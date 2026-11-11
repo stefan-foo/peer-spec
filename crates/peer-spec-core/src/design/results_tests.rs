@@ -404,6 +404,56 @@ fn answer(app: &Workbench, run: AgentRun, reply: Value) -> AgentRun {
 }
 
 #[test]
+fn cooking_places_use_current_source_even_when_it_has_no_retained_object() {
+    let fixture = Fixture::new();
+    let (conversation_id, message_id) = fixture.send_request();
+    let run = fixture
+        .app
+        .begin_agent_action(
+            &conversation_id,
+            &id(),
+            fixture
+                .app
+                .read_conversation(&conversation_id)
+                .unwrap()
+                .message_version,
+            &message_id,
+            AgentActionIntent::RequestEdit,
+            None,
+        )
+        .unwrap();
+    let run = await_question(&fixture.app, &run.run_id);
+    let saved = SOURCE.replace("<main", "<!-- changed outside Peer Spec -->\n<main");
+    std::fs::write(
+        fixture.root.join("project/specs/checkout").join(DESIGN),
+        &saved,
+    )
+    .unwrap();
+    let digest = files::digest(saved.as_bytes());
+    assert!(
+        !crate::storage::object_path(fixture.app.core.directory(), &digest)
+            .unwrap()
+            .exists()
+    );
+
+    let shown = fixture.results(DESIGN);
+    assert_eq!(shown.cooking.len(), 1);
+    assert_eq!(shown.cooking[0].conversation_id, conversation_id);
+    assert_eq!(
+        shown.cooking[0].place,
+        ResultPlace::Element {
+            offset: saved.find("<button").unwrap() as u32,
+        }
+    );
+    assert!(
+        !crate::storage::object_path(fixture.app.core.directory(), &digest)
+            .unwrap()
+            .exists()
+    );
+    answer(&fixture.app, run, edit(&[]));
+}
+
+#[test]
 fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
     let fixture = Fixture::new();
     let (conversation_id, message_id, _) =

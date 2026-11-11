@@ -131,6 +131,7 @@ export function useCanvasResult({
       shown !== null && cooking.some((request) => request.conversation_id === shown.summary.conversation_id),
     failure: reading.failure,
     refresh: reading.refresh,
+    hide: reading.hide,
   };
 }
 

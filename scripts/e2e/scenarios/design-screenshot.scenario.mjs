@@ -135,7 +135,7 @@ export async function run(app) {
   const frame = await window.evaluate(`(() => {
     const box = document.querySelector(".design-frame-box").getBoundingClientRect();
     const stage = document.querySelector(".design-stage");
-    const covered = parseFloat(stage.style.getPropertyValue("--design-covered")) || 0;
+    const covered = parseFloat(stage.style.getPropertyValue("--design-covered-right")) || 0;
     const right = Math.min(box.right, stage.getBoundingClientRect().right - covered);
     const iframe = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
     const scale = box.width / iframe.offsetWidth;
