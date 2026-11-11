@@ -157,6 +157,10 @@ fn side_chats_use_the_last_model_choice_even_from_an_older_parent() {
     )
     .unwrap();
     let earlier = side_chat(app, &parent);
+    assert_eq!(
+        earlier.composer_preferences.model,
+        Some(parent_model.clone())
+    );
     let another = fixture.discussion("Another question");
     let reply = app
         .start_reply_draft(&another.conversation_id, &id())
@@ -179,13 +183,7 @@ fn side_chats_use_the_last_model_choice_even_from_an_older_parent() {
         latest.composer_preferences.mode,
         Some(crate::agent::AgentMode::AutoReview)
     );
-    assert_eq!(
-        app.read_draft(&earlier.id)
-            .unwrap()
-            .composer_preferences
-            .model,
-        Some(parent_model.clone())
-    );
+    assert!(app.is_draft_deleted(&earlier.id).unwrap());
     // An older store may have a parent's explicit model without a discussion seed yet.
     std::fs::remove_file(fixture.root.join("state/inline-chat-defaults.json")).unwrap();
     assert_eq!(

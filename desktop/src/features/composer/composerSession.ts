@@ -404,6 +404,7 @@ export class ComposerSession {
   private attachmentKeys = 0;
   private readonly files: AttachmentFiles;
   private cancelAutosave: (() => void) | null = null;
+  private replaced = false;
   private frozen: FrozenSubmission | null = null;
   private submitting = false;
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
@@ -547,7 +548,7 @@ export class ComposerSession {
    * text. Returns whether the text changed: an edit while the message is being posted is ignored.
    */
   setProjection(projection: Projection): boolean {
-    if (this.current.posting || projection === this.current.projection) return false;
+    if (this.replaced || this.current.posting || projection === this.current.projection) return false;
     const previous = this.addressed(this.current.projection);
     this.edits += 1;
     this.cancelRunningRefinement();
@@ -769,6 +770,7 @@ export class ComposerSession {
   }
 
   private scheduleSave(): void {
+    if (this.replaced) return;
     this.patch({ unsaved: this.hasUnsaved() });
     this.cancelAutosave?.();
     this.cancelAutosave = null;
@@ -787,12 +789,21 @@ export class ComposerSession {
 
   /** Saves what is unsaved now; resolves when nothing is left or a save failed (shown as `saveFailure`). */
   save(): Promise<void> {
+    if (this.replaced) return Promise.resolve();
     this.cancelAutosave?.();
     this.cancelAutosave = null;
     this.saving ??= this.exclusive(() => this.saveUntilSettled()).finally(() => {
       this.saving = null;
     });
     return this.saving;
+  }
+
+  /** Stops autosaving after the core has replaced this unposted composer. */
+  replace(): void {
+    this.replaced = true;
+    this.cancelAutosave?.();
+    this.cancelAutosave = null;
+    this.cancelRunningRefinement();
   }
 
   /**
@@ -808,7 +819,7 @@ export class ComposerSession {
 
   private async saveUntilSettled(): Promise<void> {
     const { api } = this.deps;
-    while (this.hasUnsaved()) {
+    while (!this.replaced && this.hasUnsaved()) {
       const preferences = this.preferences();
       if (preferencesKey(preferences) !== preferencesKey(this.savedPreferences)) {
         try {
@@ -1136,7 +1147,7 @@ export class ComposerSession {
    * settled; the outcome is in the snapshot.
    */
   async submit(kind: SendKind = "default"): Promise<void> {
-    if (this.submitting || this.current.pendingAttachments.length > 0) return;
+    if (this.replaced || this.submitting || this.current.pendingAttachments.length > 0) return;
     this.submitting = true;
     this.cancelRunningRefinement();
     this.patch({

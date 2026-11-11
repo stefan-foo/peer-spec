@@ -546,11 +546,12 @@ export function DocumentReader({
     (target: CommentTarget) => {
       if (shownRevision === null) return;
       setSelection(null);
+      const draftId = crypto.randomUUID();
       const start = async () => {
         const range = await resolveRenderedSelection(specification.id, path, shownRevision, target.selection);
         const draft = await startInlineDiscussionDraft(
           specification.id,
-          crypto.randomUUID(),
+          draftId,
           path,
           shownRevision,
           range,
@@ -561,6 +562,7 @@ export function DocumentReader({
           await saveComposerPreferences(draft.id, preferences);
         }
         const anchor = await readDraftAnchor(draft.id);
+        if (composers.isReplaced(draft.id)) return;
         setStartFailure(null);
         beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
         // A target the frame could not measure opens its composer in the Discussions panel instead.
@@ -573,10 +575,10 @@ export function DocumentReader({
         }
       };
       start().catch((error: unknown) => {
-        setStartFailure(describeFailure(error));
+        if (!composers.isReplaced(draftId)) setStartFailure(describeFailure(error));
       });
     },
-    [shownRevision, specification.id, path, beginInlineDraft, openDraft],
+    [shownRevision, specification.id, path, beginInlineDraft, openDraft, composers],
   );
   // Reference in message (SPEC-018 D19): the core writes the passage's reference and the open
   // discussion's composer receives it as a chip.
@@ -658,11 +660,22 @@ export function DocumentReader({
       }
       const anchor = await readDraftAnchor(draft.id);
       requireCurrent();
+      if (composers.isReplaced(draft.id)) return;
       beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
       setPointedDraft(null);
       openDraft(draft.id);
     },
-    [shownRevision, canComment, reattaching, specification.id, path, result, beginInlineDraft, openDraft],
+    [
+      shownRevision,
+      canComment,
+      reattaching,
+      specification.id,
+      path,
+      result,
+      beginInlineDraft,
+      openDraft,
+      composers,
+    ],
   );
   // Ask your agent from a viewer: the request goes to the viewer's discussion of this document in the
   // background; no composer and no panel opens. The core checks the revision and the extension.
@@ -755,6 +768,7 @@ export function DocumentReader({
         return;
       }
       repairStarting.current = true;
+      const draftId = crypto.randomUUID();
       const start = async () => {
         const model = await effectiveDiagramRepairDefaults();
         if (!isCurrent()) return;
@@ -770,14 +784,9 @@ export function DocumentReader({
         if (range.kind !== "Diagram" || range.end_utf16 <= range.start_utf16) {
           throw new Error("The repair target is not a complete diagram in the displayed revision.");
         }
-        const draft = await startInlineDiscussionDraft(
-          specification.id,
-          crypto.randomUUID(),
-          path,
-          shownRevision,
-          range,
-        );
+        const draft = await startInlineDiscussionDraft(specification.id, draftId, path, shownRevision, range);
         // An admitted draft stays available through navigation; only this reading may submit it.
+        if (composers.isReplaced(draft.id)) return;
         const session = composers.session(draft);
         repairDrafts.current.set(repairKey, draft.id);
         const prepared = session.prepareDiagramRepair(error, model);
@@ -796,13 +805,16 @@ export function DocumentReader({
           }
         } finally {
           // Expose the composer only after the asynchronous anchor check settles, including failure.
-          const retained = session.getSnapshot();
-          beginInlineDraft(retained.draft, anchor);
-          if (isCurrent()) {
-            if (retained.draft.conversation_id === null) openDraft(draft.id);
-            else openDiscussion(retained.draft.conversation_id);
+          if (!composers.isReplaced(draft.id)) {
+            const retained = session.getSnapshot();
+            beginInlineDraft(retained.draft, anchor);
+            if (isCurrent()) {
+              if (retained.draft.conversation_id === null) openDraft(draft.id);
+              else openDiscussion(retained.draft.conversation_id);
+            }
           }
         }
+        if (composers.isReplaced(draft.id)) return;
         if (!isCurrent()) {
           await session.save();
           return;
@@ -835,7 +847,7 @@ export function DocumentReader({
       };
       start()
         .catch((error: unknown) => {
-          if (isCurrent()) setRepairFailure(describeFailure(error));
+          if (isCurrent() && !composers.isReplaced(draftId)) setRepairFailure(describeFailure(error));
         })
         .finally(() => {
           repairStarting.current = false;

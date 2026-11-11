@@ -186,6 +186,9 @@ impl Workbench {
         ] {
             transaction.execute(sql, [conversation_id])?;
         }
+        if let Some(id) = &preview.specification_id {
+            crate::agent::scheduling::settle_mode_transition(&state.store, id)?;
+        }
         transaction.commit()?;
         state
             .transient_drafts
@@ -196,6 +199,9 @@ impl Workbench {
         }
         // Its follow-ups were removed with it (a trigger of the follow-up schema).
         crate::agent::publish_follow_ups(&state, conversation_id)?;
+        if let Some(id) = &preview.specification_id {
+            crate::agent::scheduling::publish_editing(&state, id)?;
+        }
         drop(state);
         if let Some(context_id) = closed {
             crate::agent::workspace::remove_closed_files(&self.core, &context_id);
@@ -267,12 +273,7 @@ impl Workbench {
             "INSERT INTO deleted_drafts(id,revision_token) VALUES(?1,?2)",
             params![draft_id, expected_revision_token],
         )?;
-        transaction.execute(
-            "DELETE FROM discussion_anchors WHERE draft_id=?1",
-            [draft_id],
-        )?;
-        transaction.execute("DELETE FROM draft_versions WHERE draft_id=?1", [draft_id])?;
-        transaction.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
+        delete_unposted_rows(&transaction, draft_id)?;
         transaction.commit()?;
         Ok(())
     }
@@ -297,17 +298,70 @@ impl Workbench {
         if posted {
             return Ok(());
         }
-        for sql in [
-            "DELETE FROM discussion_anchors WHERE draft_id=?1",
-            "DELETE FROM draft_versions WHERE draft_id=?1",
-            "DELETE FROM drafts WHERE id=?1",
-        ] {
-            transaction.execute(sql, [draft_id])?;
-        }
+        delete_unposted_rows(&transaction, draft_id)?;
         transaction.commit()?;
         state.transient_drafts.remove(draft_id);
         Ok(())
     }
+}
+
+/// Retires every older unposted discussion draft of the specification in the caller's transaction.
+/// Reply drafts belong to posted discussions. The caller removes replaced live drafts after commit.
+pub(crate) fn replace_specification_drafts(
+    connection: &Connection,
+    live: &std::collections::HashMap<String, TransientDraft>,
+    specification_id: &str,
+) -> Result<Vec<String>, WorkbenchError> {
+    let mut query = connection
+        .prepare("SELECT id FROM drafts WHERE specification_id=?1 AND conversation_id IS NULL")?;
+    let mut replaced = query
+        .query_map([specification_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for id in &replaced {
+        retire_replaced_draft(connection, id)?;
+        delete_unposted_rows(connection, id)?;
+    }
+    for (id, draft) in live {
+        if draft.draft.conversation_id.is_none()
+            && draft.draft.specification_id.as_deref() == Some(specification_id)
+            && retire_replaced_draft(connection, id)?
+        {
+            replaced.push(id.clone());
+        }
+    }
+    Ok(replaced)
+}
+
+fn retire_replaced_draft(connection: &Connection, id: &str) -> Result<bool, WorkbenchError> {
+    Ok(connection.execute(
+        "INSERT INTO deleted_drafts(id,revision_token) VALUES(?1,'replaced') ON CONFLICT(id) DO NOTHING",
+        [id],
+    )? != 0)
+}
+
+/// Removes live drafts and informs every window after their retirement is committed.
+pub(super) fn publish_draft_replacement(
+    state: &mut crate::WriterSection<'_>,
+    draft_ids: Vec<String>,
+) -> Result<(), WorkbenchError> {
+    if !draft_ids.is_empty() {
+        for id in &draft_ids {
+            state.transient_drafts.remove(id);
+        }
+        state.publish(crate::ChangeKind::DraftsReplaced { draft_ids })?;
+    }
+    Ok(())
+}
+
+fn delete_unposted_rows(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
+    for sql in [
+        "DELETE FROM discussion_anchors WHERE draft_id=?1",
+        "DELETE FROM draft_versions WHERE draft_id=?1",
+        "DELETE FROM drafts WHERE id=?1",
+    ] {
+        connection.execute(sql, [id])?;
+    }
+    Ok(())
 }
 
 fn discussion_preview_with_live_drafts(

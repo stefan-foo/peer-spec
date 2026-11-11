@@ -4,6 +4,7 @@ import { useWorkbenchData } from "../../app/workbenchData";
 import type { DiscussionAnchor, DiscussionOwner, Draft } from "../../generated/bindings";
 import { listDrafts, ownerKey, readDraftAnchor, startReplyDraft } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
+import { useComposerRegistry } from "./ComposerSessions";
 
 /** Anchor reads in flight at once; each reads the discussion's current source file. */
 const anchorReadsInFlight = 4;
@@ -42,6 +43,7 @@ export interface DiscussionDrafts {
  */
 export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDrafts {
   const { ready } = useWorkbenchData();
+  const registry = useComposerRegistry();
   // Callers keep `owner` stable while it names the same owner; the key compares it by value.
   const key = owner === null ? null : ownerKey(owner);
   const [state, setState] = useState<{
@@ -89,10 +91,13 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
         setState((previous) => {
           const started = previous?.key === key ? previous.drafts : [];
           const known = new Set(found.map((draft) => draft.id));
+          const mergedAnchors = previous?.key === key ? new Map([...anchors, ...previous.anchors]) : anchors;
           return {
             key,
-            drafts: [...found, ...started.filter((draft) => !known.has(draft.id))],
-            anchors: previous?.key === key ? new Map([...anchors, ...previous.anchors]) : anchors,
+            drafts: [...found, ...started.filter((draft) => !known.has(draft.id))].filter(
+              (draft) => !registry.isReplaced(draft.id),
+            ),
+            anchors: new Map([...mergedAnchors].filter(([id]) => !registry.isReplaced(id))),
             listed: true,
             failure: null,
           };
@@ -114,7 +119,7 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
     return () => {
       current = false;
     };
-  }, [ready, key, owner]);
+  }, [ready, key, owner, registry]);
 
   const forThisOwner = key !== null && state?.key === key ? state : null;
   const loaded = forThisOwner?.listed === true;
@@ -141,12 +146,16 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
 
   const add = useCallback(
     (draft: Draft, anchor?: DiscussionAnchor) => {
-      update((drafts, anchors) => ({
-        drafts: drafts.some((known) => known.id === draft.id) ? drafts : [draft, ...drafts],
-        anchors: anchor === undefined ? anchors : new Map(anchors).set(draft.id, anchor),
-      }));
+      update((drafts, anchors) =>
+        registry.isReplaced(draft.id)
+          ? { drafts, anchors }
+          : {
+              drafts: drafts.some((known) => known.id === draft.id) ? drafts : [draft, ...drafts],
+              anchors: anchor === undefined ? anchors : new Map(anchors).set(draft.id, anchor),
+            },
+      );
     },
-    [update],
+    [update, registry],
   );
   const remove = useCallback(
     (draftId: string) => {
@@ -157,6 +166,20 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
       });
     },
     [update],
+  );
+  useEffect(
+    () =>
+      registry.observeReplaced((ids) => {
+        setState((previous) => {
+          if (previous === null || !previous.drafts.some((draft) => ids.has(draft.id))) return previous;
+          return {
+            ...previous,
+            drafts: previous.drafts.filter((draft) => !ids.has(draft.id)),
+            anchors: new Map([...previous.anchors].filter(([id]) => !ids.has(id))),
+          };
+        });
+      }),
+    [registry],
   );
   const posted = useCallback(
     (draftId: string, conversationId: string) => {

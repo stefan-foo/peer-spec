@@ -83,6 +83,7 @@ fn the_last_model_choice_seeds_new_discussions_everywhere_and_survives_restart()
     drop(app);
 
     let app = fixture.app();
+    let owner = super::super::DiscussionOwner::specification(&another_spec.id);
     let next = app.start_chat_draft(&owner, &id()).unwrap();
     assert_eq!(next.composer_preferences.model, Some(selected.clone()));
     // Choosing only another reasoning level also becomes the next discussion's seed.

@@ -117,7 +117,7 @@ export function useDesignSelection(context: DesignSelectionContext) {
     specificationId: string;
     key: string;
     words: Projection;
-    draft: Draft;
+    draftId: string;
     draftKey: string;
   } | null>(null);
   // One pick is settled before the next starts.
@@ -126,6 +126,14 @@ export function useDesignSelection(context: DesignSelectionContext) {
   useLayoutEffect(() => {
     latest.current = { controls, screen, reattach, canComment };
   });
+  useEffect(
+    () => registry.observeReplaced((ids) => {
+      const open = selectionNow.current;
+      if (open !== null && ids.has(open.draft.id)) setSelection(null);
+      if (carried.current !== null && ids.has(carried.current.draftId)) carried.current = null;
+    }),
+    [registry, setSelection],
+  );
 
   const keyOf = useCallback(
     (place: SelectedPlace) => `${specificationId}\u0000${place.input.source_revision}\u0000${placeKey(place)}`,
@@ -156,15 +164,15 @@ export function useDesignSelection(context: DesignSelectionContext) {
     scopeGeneration.current += 1;
     const open = selectionNow.current;
     if (open !== null) {
-      const words = registry.session(open.draft).getSnapshot().projection;
+      const words = registry.peek(open.draft.id)?.projection;
       carried.current =
-        words.text.trim() === ""
+        words === undefined || words.text.trim() === ""
           ? null
           : {
               specificationId: open.place.input.specification_id,
               key: placeKey(open.place),
               words,
-              draft: open.draft,
+              draftId: open.draft.id,
               draftKey: keyOf(open.place),
             };
       forgetting.current(open.draft.id);
@@ -257,7 +265,11 @@ export function useDesignSelection(context: DesignSelectionContext) {
           ? earlier
           : null;
       const key = keyOf(place);
-      const draftId = draftIds.current.get(key) ?? crypto.randomUUID();
+      const previousDraftId = draftIds.current.get(key);
+      const draftId =
+        previousDraftId !== undefined && registry.peek(previousDraftId) !== undefined
+          ? previousDraftId
+          : crypto.randomUUID();
       draftIds.current.set(key, draftId);
       const draft = await startDesignDiscussionDraft(
         specificationId,
@@ -267,23 +279,18 @@ export function useDesignSelection(context: DesignSelectionContext) {
         place.input.target,
       );
       const anchor = await readDraftAnchor(draft.id);
-      if (stale()) return;
+      if (stale() || registry.isReplaced(draft.id)) return;
       beginInlineDraft(draft, anchor);
       // The carried words keep their mentions.
       if (words !== "") registry.session(draft).setProjection({ text: words, mentions: [] });
       else if (carry !== null) registry.session(draft).setProjection(carry.words);
       setFailure(null);
       setSelection({ place, companions, draft, restored });
-      if (carry !== null && carry.draft.id !== draft.id) {
-        // The words moved to the new composer: the closed one is cleared, which forgets it.
-        const closed = registry.session(carry.draft);
-        closed.setProjection(emptyProjection);
-        await closed.save();
-        forgetEmptyDraft(carry.draft.id);
+      if (carry !== null && carry.draftKey !== key) {
         draftIds.current.delete(carry.draftKey);
       }
     },
-    [keyOf, specificationId, beginInlineDraft, forgetEmptyDraft, registry, setSelection],
+    [keyOf, specificationId, beginInlineDraft, registry, setSelection],
   );
 
   /**

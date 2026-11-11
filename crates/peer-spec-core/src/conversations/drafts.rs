@@ -32,6 +32,27 @@ pub(crate) struct TransientInlineAnchor {
     pub(crate) source: Arc<[u8]>,
 }
 
+/// Installs a new composer after atomically retiring the specification's previous unsent drafts.
+/// Immediate submissions use a temporary draft and leave the open composer alone.
+pub(crate) fn start_transient_discussion(
+    state: &mut crate::WriterSection<'_>,
+    transient: TransientDraft,
+    replace_existing: bool,
+) -> Result<Draft, WorkbenchError> {
+    if replace_existing && let Some(id) = &transient.draft.specification_id {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let replaced = deletion::replace_specification_drafts(&tx, &state.transient_drafts, id)?;
+        tx.commit()?;
+        deletion::publish_draft_replacement(state, replaced)?;
+    }
+    let draft = transient.draft.clone();
+    state.transient_drafts.insert(draft.id.clone(), transient);
+    Ok(draft)
+}
+
 /// `installed` names the source object the caller installed for an inline draft's first
 /// nonblank save; the save refuses to publish an anchor whose object was not installed.
 pub(crate) fn save_transient_draft(
@@ -149,17 +170,29 @@ pub(super) fn publish_transient(
 }
 
 /// Publishes an unsent viewer draft's empty text, original anchor and context atomically. The
-/// caller installed the verified source first and owns the transaction; nothing enters live
-/// draft state until that transaction succeeds.
+/// caller installed the verified source first. Any prior unsent draft is retired in the same
+/// transaction.
 pub(crate) fn publish_viewer_draft(
-    transaction: &Connection,
+    state: &mut crate::WriterSection<'_>,
     transient: &TransientDraft,
     installed: &str,
     context: &crate::plugins::ask_context::ViewerRequestContext,
 ) -> Result<Draft, WorkbenchError> {
     let draft = &transient.draft;
+    let specification_id = draft.specification_id.as_deref().ok_or_else(|| {
+        WorkbenchError::InvalidInput("A viewer composer needs a specification.".into())
+    })?;
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &state.store.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )?;
+    let replaced = deletion::replace_specification_drafts(
+        &transaction,
+        &state.transient_drafts,
+        specification_id,
+    )?;
     publish_transient(
-        transaction,
+        &transaction,
         transient,
         Some(installed),
         draft.revision,
@@ -167,14 +200,17 @@ pub(crate) fn publish_viewer_draft(
         &draft.body,
     )?;
     crate::plugins::ask_context::append(
-        transaction,
+        &transaction,
         Holder::Draft {
             draft_id: &draft.id,
             revision: draft.revision,
         },
         std::slice::from_ref(context),
     )?;
-    required_draft(transaction, &draft.id)
+    let saved = required_draft(&transaction, &draft.id)?;
+    transaction.commit()?;
+    deletion::publish_draft_replacement(state, replaced)?;
+    Ok(saved)
 }
 
 /// Refuses an unposted live draft whose identity was deleted or became durable elsewhere.
