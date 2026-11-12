@@ -9,8 +9,9 @@ disable-model-invocation: true
 Complete the authorized implementation and publish it to `main`. Explicit invocation authorizes
 commits, merging to `main` and pushing that branch for the requested scope. A plan or an ordinary
 implementation request does not invoke this workflow. Follow any narrower instructions in the
-current request. Dependency additions and unresolved domain decisions still require their usual
-authorization.
+current request. Requests to explain, review or edit this skill do not invoke its implementation
+or publication workflow. Dependency additions and unresolved domain decisions still require their
+usual authorization.
 
 ## Establish the increment
 
@@ -23,6 +24,11 @@ authorization.
   a remote name. Work on a `feature/` branch unless the user specifies another name. Bring remote
   changes into the task without resetting, stashing or overwriting someone else's work.
 - Briefly identify the authorized scope, validation and useful independent responsibilities.
+- Choose isolation proportional to the work, following `AGENTS.md`: prefer a task-owned
+  implementation worktree for substantial features; small isolated edits may use the primary
+  worktree. Reuse a suitable task-owned worktree when available. Record the starting base,
+  branches, worktree paths and task-owned output paths for integration, review and safe cleanup.
+  For multiple workers, designate one task branch/worktree as the integration checkout.
 
 ## Keep a durable task record
 
@@ -46,9 +52,15 @@ that can proceed in parallel. Delegation is a choice, not a quota.
 - Assign each worker a bounded responsibility and owned files. Give it the relevant decisions,
   interfaces, validation and dependencies. Tell it that others may be working in the repository:
   preserve their edits and adapt to them. Keep dependent tasks ordered.
-- Subagents may use separate worktrees when isolation helps. Coordinate shared files through one
-  owner, integrate completed work deliberately and preserve shared build caches. Never clean a
-  cache or create redundant builds just because another worktree exists.
+- Prefer a separate branch and worktree for each worker implementing an independent feature or
+  coherent slice, based on the agreed task base. Agree on interfaces before dispatch; coordinate
+  shared files through one owner and sequence dependent work. Read-only reviewers need no extra
+  worktree. Workers return their commits, changed scope, validation and unresolved concerns;
+  they do not merge to `main` or push independently.
+- Give every worker the repository's machine-wide build/E2E limits and identify the coordinator
+  that grants execution slots. Normally defer builds and E2E until integration; workers may run
+  lightweight focused checks within the shared resource budget. Preserve shared caches and do
+  not create redundant builds just because another worktree exists.
 - Choose available models and reasoning levels for the actual task. Use inexpensive models or
   lower reasoning for bounded lookups, mechanical edits and straightforward checks; use more
   capable models or deeper reasoning for uncertain design, security, persistence, concurrency
@@ -57,17 +69,22 @@ that can proceed in parallel. Delegation is a choice, not a quota.
   worktree selection is unavailable, use the available tools without claiming otherwise.
 - Review the workers' results and integrate them; the coordinating agent owns the final outcome.
 
-## Implement and verify
+## Implement and integrate
 
 Complete one reviewable vertical increment. Preserve behavior outside the task, put rules in
 their owning layer and regenerate affected outputs through the repository workflow. Update
 focused behavioral tests and matching feature documentation; update tasks and evidence only
 when the work belongs to an active specification.
 
-Finish a coherent edit before building. Run the narrowest meaningful checks and the required
-project checks. Repeat only after relevant changes or failures. For UI changes, inspect the
-rebuilt real window with its production toolbar configuration. Report unverified platforms and
-states, with the commands still needed where a command exists.
+Integrate completed worker branches into the task integration branch in dependency order. Resolve
+routine conflicts without discarding either side and inspect the combined behavior, including
+shared files and generated outputs. Keep unfinished work off `main`. For a single worker, its
+task branch can serve as the integration branch without another worktree.
+
+Run the following review passes over the combined task diff, including committed worker changes
+and uncommitted integration edits. Supply the recorded base and intended scope explicitly so a
+clean working tree does not hide already committed work from review. Schedule required checks
+through the coordinator; defer the final expensive validation until review fixes are integrated.
 
 ## Choose the review depth
 
@@ -90,6 +107,22 @@ These two passes are optional for small changes. Explain a skip briefly; focused
 and a final diff review still apply. Neither review requires a token change when the code is
 already clear and correct.
 
+## Validate the integrated result
+
+- The coordinator runs or assigns one validation owner for the combined revision. Follow the
+  machine-wide build and E2E limits in `AGENTS.md`; worker count is not test capacity. Normally
+  finish implementation, integration and review fixes, then build once and run the narrowest
+  meaningful checks plus required project checks from the integration checkout.
+- Use the existing E2E runner's serial default or `--jobs 2` when appropriate; preserve its
+  exclusive-scenario scheduling. Select the executable built from the integrated revision with
+  `PEER_SPEC_E2E_APP` when needed. Do not rebuild or replace that executable during E2E runs.
+- Investigate failures before changing code. Fix them in the integration checkout or delegate a
+  bounded correction from the current integrated revision. Merge the correction back, review
+  the affected diff, and rebuild or rerun only checks invalidated by the fix or failure. Keep
+  initial failures and rerun results in the validation report.
+- For UI changes, inspect the rebuilt real window with its production toolbar configuration.
+  Report unverified platforms and states, with the commands still needed where a command exists.
+
 ## Commit, merge and push
 
 Every commit this workflow creates, including worker and merge commits, uses the Git identity
@@ -111,9 +144,11 @@ Do not rewrite pre-existing history or other people's commits to change their id
   file also contains unrelated edits, stage only the authorized hunks with patch staging or an
   equivalent selective method. Verify the staged diff before committing; preserve unrelated
   hunks, untracked files and existing worktrees. Create reviewable commits.
-- Fetch again before integration. Merge the task into `main`, resolving routine conflicts
-  without discarding either side. Use the same command-scoped identity for a merge commit. If
-  the combined result changes behavior, run its affected checks before pushing.
+- Fetch again before merging to `main`. Bring any new remote `main` changes into the task
+  integration branch first, resolve routine conflicts without discarding either side, and review
+  and validate affected behavior. Then merge the reviewed, validated task into `main`, using
+  the same configured Git identity for a merge commit. If this merge introduces further changes,
+  review and check their affected behavior before pushing.
 - Push only `main` to its configured remote, with a normal fast-forward push. Never force-push,
   bypass protections or publish unrelated branches. On a concurrent remote update, fetch,
   integrate and verify the changed scope; stop if access or unresolved decisions block progress.
