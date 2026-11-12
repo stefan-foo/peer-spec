@@ -89,7 +89,7 @@ function card(presentation: ProposalPresentation) {
   const decide = vi.spyOn(review, "decide").mockResolvedValue(true);
   const onFullReview = vi.fn();
   const mounted = mount(
-    h(SuggestionCard, { row: reviewRow(presentation), view, review, resolution: null, onFullReview }),
+    h(SuggestionCard, { row: reviewRow(presentation), latest: true, view, review, resolution: null, onFullReview }),
   );
   return { mounted, decide, onFullReview };
 }
@@ -215,6 +215,41 @@ describe("the change card of an agent change", () => {
 describe("an applied change", () => {
   const rows = [removed, added];
 
+  it("reads an older applied change only after its details are requested", () => {
+    const presentation = applied(presentationWith({ rows }), true);
+    const review = new ReviewStore(new EntityCache(), {
+      ...noRevert,
+      list: () => Promise.resolve([]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation),
+      decide: () => Promise.resolve(presentation.detail),
+    }).of("c1");
+    const want = vi.spyOn(review, "want").mockImplementation(() => undefined);
+    const revertibility = vi.spyOn(review, "revertibility");
+    const onFullReview = vi.fn();
+    const render = (presentations: ReadonlyMap<string, ProposalPresentation>) => h(SuggestionCard, {
+      row: reviewRow(presentation),
+      latest: false,
+      view: { ...review.getSnapshot(), presentations },
+      review,
+      resolution: null,
+      onFullReview,
+    });
+    const mounted = mount(render(new Map()));
+    expect(mounted.container.textContent).toContain("Applied changes");
+    expect(mounted.container.textContent).not.toContain("Loading suggestion");
+    expect(want).not.toHaveBeenCalled();
+    expect(revertibility).not.toHaveBeenCalled();
+    click(buttonNamed(mounted.container, "Review exact source"));
+    expect(onFullReview).toHaveBeenCalledWith("p1", null);
+    click(buttonNamed(mounted.container, "Show changes"));
+    expect(want).toHaveBeenCalledExactlyOnceWith("p1");
+    mounted.rerender(render(new Map([["p1", presentation]])));
+    expect(mounted.container.textContent).toContain("requirements.md");
+    expect(revertibility).toHaveBeenCalledOnce();
+    mounted.unmount();
+  });
+
   it("shows the card with Undo while the chat has not moved on", () => {
     const { mounted } = card(applied(presentationWith({ rows }), false));
     expect(mounted.container.querySelector(".change-card-folded")).toBeNull();
@@ -286,6 +321,7 @@ describe("Refresh on the change card", () => {
       mount(
         h(SuggestionCard, {
           row: reviewRow(shown),
+          latest: true,
           view: { ...review.getSnapshot(), presentations: new Map([["p1", shown]]) },
           review,
           resolution: null,

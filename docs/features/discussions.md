@@ -397,7 +397,8 @@ renderer_protocol` and `preferences`; on screen, `node scripts/e2e/run.mjs discu
 
 Suggested changes keep their review record after the message the core associates with them.
 Accepted and rejected records remain there when the conversation continues; they scroll with
-its transcript, and **Review exact source** still opens the retained version. Missing-message
+its transcript. Older applied changes open as summary records. **Show changes** loads that card's
+file details and Undo availability. **Review exact source** opens the retained version. Missing-message
 records and history beyond the renderer's placement bound remain in the history footer, with
 **More suggestions** when another page is available. Record heights follow wrapping and notices
 without discarding keyboard focus during pane resizing.
@@ -405,8 +406,8 @@ without discarding keyboard focus during pane resizing.
 The exact-source review keeps Close and decision controls outside its scrollable body, including
 when notices are long or the window is short. Focused checks from `desktop/`: `npm test --
 src/features/review/transcriptSlots.test.ts src/features/reader/ContentSurface.test.ts
-src/features/review/SuggestionCard.test.ts`. Check transcript placement and the complete review
-dialog in the rebuilt app as well.
+src/features/review/SuggestionCard.test.ts`. In the rebuilt Windows app, run
+`node scripts/e2e/run.mjs change-card-auto-accept` to check the applied-change summaries, expansion, and Undo.
 
 ## Attachments in the transcript and their preview (desktop)
 

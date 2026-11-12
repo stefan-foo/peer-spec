@@ -22,6 +22,7 @@ export function useTranscriptSuggestions(
 ) {
   const state = useDiscussionReview(conversationId);
   const { review } = state;
+  const latestId = state.rows.at(-1)?.proposal_id;
   const [reviewing, setReviewing] = useState<{ proposalId: string; path: string | null } | null>(null);
   const openReview = useCallback((proposalId: string, path: string | null) => {
     setReviewing({ proposalId, path });
@@ -52,6 +53,7 @@ export function useTranscriptSuggestions(
               <MeasuredSuggestion key={row.proposal_id} id={row.proposal_id} onMeasure={measure}>
                 <SuggestionCard
                   row={row}
+                  latest={row.proposal_id === latestId}
                   view={state}
                   review={review}
                   resolution={resolution}
@@ -80,6 +82,7 @@ export function useTranscriptSuggestions(
             <SuggestionCard
               key={row.proposal_id}
               row={row}
+              latest={row.proposal_id === latestId}
               view={state}
               review={review}
               resolution={resolution}
