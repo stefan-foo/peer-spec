@@ -28,7 +28,9 @@ use crate::agent::extensions::McpServer;
 use crate::agent::limits::LimitBucket;
 use crate::agent::observations;
 use crate::agent::usage::{SessionCost, UsageReport};
-use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
+use crate::agent::work_steps::{
+    DETAIL_LIMIT, PositionedStep, RunWorkStepKind as Kind, StepUpdate, bounded,
+};
 use crate::agent::{
     output::{preview, segments::TextSegments},
     unavailable,
@@ -45,7 +47,7 @@ pub(super) enum Line {
     Init(Init),
     /// The preview changed, or text settled earlier messages as these commentary steps, each
     /// with its position among the turn's work steps (SPEC-034 D5).
-    Preview(Vec<(usize, StepUpdate)>),
+    Preview(Vec<PositionedStep>),
     /// Reported tool invocation metadata, an explicit tool result or streamed thinking (never
     /// redacted thinking).
     WorkSteps(Vec<StepUpdate>),
@@ -479,7 +481,7 @@ impl Stream {
         &mut self,
         event: &Value,
         steps: usize,
-    ) -> Result<(bool, Vec<(usize, StepUpdate)>), WorkbenchError> {
+    ) -> Result<(bool, Vec<PositionedStep>), WorkbenchError> {
         let Some(index) = event["index"].as_u64() else {
             return Ok((false, Vec::new()));
         };
@@ -1158,8 +1160,11 @@ mod tests {
             panic!("the last message changes the preview");
         };
         assert_eq!(steps.len(), 1);
-        let (position, step) = &steps[0];
-        assert_eq!(*position, 0, "the commentary precedes the reasoning step");
+        assert_eq!(
+            steps[0].position, 0,
+            "the commentary precedes the reasoning step"
+        );
+        let step = &steps[0].update;
         assert_eq!(step.kind, Kind::Commentary);
         assert_eq!(step.detail.as_deref(), Some("Now check the variant."));
         assert!(step.started && step.ended);

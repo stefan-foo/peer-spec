@@ -168,6 +168,26 @@ pub(super) struct StepUpdate {
     pub subagents: Option<Vec<RunSubagent>>,
 }
 
+/// Commentary recorded after a later message arrives, with its original place and start time.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PositionedStep {
+    pub position: usize,
+    pub started_at: SystemTime,
+    pub update: StepUpdate,
+}
+
+fn observed_at(time: SystemTime) -> Result<String, WorkbenchError> {
+    let observed = time
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| unavailable("System clock precedes Unix epoch."))?;
+    let (year, month, day, hour, minute, second) =
+        crate::storage::data_directory::utc_fields(observed.as_secs());
+    Ok(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
+        observed.subsec_millis()
+    ))
+}
+
 /// UTF-8 byte bounds include an explicit marker when reported text is shortened.
 pub(super) fn bounded(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -328,14 +348,14 @@ impl TurnWorkSteps {
         &mut self,
         core: &CoreState,
         run_id: &str,
-        placed: Vec<(usize, StepUpdate)>,
+        placed: Vec<PositionedStep>,
     ) -> Result<(), WorkbenchError> {
         self.record_placed(
             core,
             run_id,
             placed
                 .into_iter()
-                .map(|(position, update)| (Some(position), update))
+                .map(|step| (Some((step.position, step.started_at)), step.update))
                 .collect(),
         )
     }
@@ -345,20 +365,12 @@ impl TurnWorkSteps {
         &mut self,
         core: &CoreState,
         run_id: &str,
-        updates: Vec<(Option<usize>, StepUpdate)>,
+        updates: Vec<(Option<(usize, SystemTime)>, StepUpdate)>,
     ) -> Result<(), WorkbenchError> {
         if updates.is_empty() {
             return Ok(());
         }
-        let observed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| unavailable("System clock precedes Unix epoch."))?;
-        let (year, month, day, hour, minute, second) =
-            crate::storage::data_directory::utc_fields(observed.as_secs());
-        let now = format!(
-            "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
-            observed.subsec_millis()
-        );
+        let now = observed_at(SystemTime::now())?;
         let completed = updates.iter().any(|(_, update)| update.ended);
         let steps = &mut self.steps;
         for (position, update) in updates {
@@ -405,10 +417,13 @@ impl TurnWorkSteps {
                 };
                 // The update moves into the step: a commentary detail is the whole message.
                 let id = update.id.clone();
+                if let Some((_, started_at)) = position {
+                    step.started_at = Some(observed_at(started_at)?);
+                }
                 apply(&mut step, update, &now);
                 let record = RecordedStep { id, step };
                 match position {
-                    Some(position) => steps.insert(position.min(steps.len()), record),
+                    Some((position, _)) => steps.insert(position.min(steps.len()), record),
                     None => steps.push(record),
                 }
                 self.dirty = true;
@@ -660,10 +675,22 @@ mod tests {
         };
         assert_eq!(capture.len(), 1);
         capture
-            .insert(&app.core, &fixture.run_id, vec![(0, commentary)])
+            .insert(
+                &app.core,
+                &fixture.run_id,
+                vec![PositionedStep {
+                    position: 0,
+                    started_at: UNIX_EPOCH + Duration::from_millis(1234),
+                    update: commentary,
+                }],
+            )
             .unwrap();
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
         assert_eq!(steps[0].kind, RunWorkStepKind::Commentary);
+        assert_eq!(
+            steps[0].started_at.as_deref(),
+            Some("1970-01-01T00:00:01.234Z")
+        );
         assert_eq!(steps[0].detail.as_deref(), Some(text.as_str()));
         assert_eq!(steps[1].kind, RunWorkStepKind::Command);
         assert!(steps[1].detail.as_ref().unwrap().len() <= DETAIL_LIMIT);

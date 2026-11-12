@@ -8,13 +8,15 @@ import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
 export const name = "default-steering";
-export const description = "Enter and Send steer; Ctrl+Enter and Ctrl+Send queue; shortcuts appear only in the empty field's placeholder, never as draft text or a Tab completion, and delivered steering stays after existing work through completion";
+export const description = "Enter and Send steer. Ctrl+Enter and Ctrl+Send queue. Shortcuts appear only in the empty field's placeholder. Steering separates earlier work from later commentary and commands through completion.";
 
 const COMPOSER = `${PANEL_THREAD} .composer`;
 const SEND = `${COMPOSER} button[aria-label="Send"]`;
 const HINT = `${COMPOSER} .composer-steering-hint`;
 const QUEUED = "Save this for the next turn";
 const STEERED = "Adjust the current work";
+const LATER_COMMENTARY = "I’ll adjust the work as requested.";
+const LATER_COMMAND = "fixture command after steering";
 
 async function typeDraft(window, text) {
   await window.click(FIELD);
@@ -47,15 +49,38 @@ async function assertWorkBeforeSteer(window, text) {
   })()`), { timeout: 30_000 });
 }
 
+async function assertSteeringOrder(window, completed) {
+  await window.waitUntil("work on both sides of the delivered steer", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const rows = [...document.querySelectorAll('.discussion-transcript > article')];
+    const index = (text) => rows.findIndex(row => row.textContent.includes(text));
+    const before = index('fixture reported command');
+    const steer = index(${JSON.stringify(STEERED)});
+    const after = index(${JSON.stringify(LATER_COMMENTARY)});
+    if (before < 0 || !(before < steer && steer < after)) return false;
+    const group = rows[before].querySelector('details.work-group-details');
+    return group?.open === true && rows[after].textContent.includes(${JSON.stringify(LATER_COMMAND)}) &&
+      (${completed} ? rows[after].textContent.includes('Finished the adjusted work.') : rows[after].querySelector('.is-running') !== null);
+  })()`), { timeout: 30_000 });
+}
+
 export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   const specification = await fixtureSpecification(window);
   const release = join(app.runDirectory, "release");
+  const continueAfterSteer = join(app.runDirectory, "continue-after-steer");
   const finish = join(app.runDirectory, "finish");
+  const completedItem = (item) => ({ emit: { method: "item/completed", params: {
+    threadId: "${/params/threadId}", turnId: "fixture-turn", item,
+  } } });
   await installFakeProvider(app, "Finished the adjusted work.", {
     workSteps: true, releaseFile: release,
-    workspaceSteps: [{ read: "frame" }, { respond: { turnId: "fixture-turn" } }, { wait_file: finish }],
+    workspaceSteps: [
+      { read: "frame" }, { respond: { turnId: "fixture-turn" } }, { wait_file: continueAfterSteer },
+      completedItem({ id: "post-steer-comment", type: "agentMessage", phase: "commentary", text: LATER_COMMENTARY }),
+      completedItem({ id: "post-steer-command", type: "commandExecution", command: LATER_COMMAND, exitCode: 0 }),
+      { wait_file: finish },
+    ],
     answers: [{ contains: QUEUED, finalText: "Finished the queued work." }],
   });
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
@@ -93,16 +118,23 @@ export async function run(app) {
   const before = await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 });
   if (before.messages.some(message => message.body === QUEUED)) throw new StepFailure("Ctrl+Enter steered instead of queuing.");
 
+  await window.waitUntil("the initial work disclosure to open", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const group = document.querySelector('details.work-group-details');
+    if (group === null) return false;
+    group.open = true;
+    return group.open;
+  })()`));
   await typeDraft(window, STEERED);
   await window.press("Enter");
   await window.waitUntil("Enter submitted steering", () => window.evaluate(`document.querySelector('ul[aria-label="Follow-ups"]')?.textContent.includes('Sending') || document.querySelector('ul[aria-label="Follow-ups"]')?.textContent.includes('Sent, waiting')`));
   writeFileSync(release, "release");
   await window.waitUntil("the steer posted", async () => (await invoke(window, "message_page", { conversation_id: turn.conversation_id, after: 0 })).messages.some(message => message.body === STEERED), { timeout: 60_000 });
-  await assertWorkBeforeSteer(window, STEERED);
+  writeFileSync(continueAfterSteer, "continue");
+  await assertSteeringOrder(window, false);
   await window.screenshot("03-live-steering-order");
   writeFileSync(finish, "finish");
   await window.waitUntil("the original turn completed", async () => (await runStatus(window, turn.submission_id)) === "Completed", { timeout: 60_000 });
-  await assertWorkBeforeSteer(window, STEERED);
+  await assertSteeringOrder(window, true);
   await window.screenshot("04-completed-steering-order");
   await window.waitUntil("queued work completed", () => window.evaluate(`document.querySelector(${JSON.stringify(`${COMPOSER} button[aria-label="Stop"]`)}) === null && document.querySelector('ul[aria-label="Follow-ups"]') === null`), { timeout: 60_000 });
 
