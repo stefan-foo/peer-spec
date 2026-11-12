@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   type Ref,
   type RefObject,
   useEffect,
@@ -7,17 +8,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-
 import {
   Button,
   Icon,
+  IconButton,
   InlineNotice,
   type MenuAction,
   SearchField,
   useFocusAfterBusy,
 } from "../../components";
-import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { CatalogSnapshot, ProjectRow, RecentBranch, RepositorySnapshot } from "../../generated/bindings";
 import { writeClipboardText } from "../../ipc/clipboard";
 import { describeFailure } from "../../ipc/host";
@@ -51,7 +50,7 @@ import { WorktreeDeletionDialog } from "./WorktreeDeletionDialog";
 
 import "./repositories.css";
 
-/** The sheet shown over the popover, if any. */
+/** The sheet opened by the Git panel, if any. */
 type Overlay =
   | { kind: "checkout"; reference: string }
   | { kind: "blocked"; reference: string; conflicting: string[]; outside: boolean }
@@ -70,21 +69,24 @@ interface CommandFailure {
 }
 
 /** The sidebar asks the owning surface to stop or close, without discarding an active command. */
-export interface RepositoryPopoverHandle {
+export interface RepositoryPanelHandle {
   requestClose: () => void;
+  canSwitchProject: boolean;
 }
 
-export interface RepositoryPopoverProps {
-  ref?: Ref<RepositoryPopoverHandle>;
-  /** The sidebar's Git control, which the popover opens above and returns focus to. */
-  anchor: RefObject<HTMLButtonElement | null>;
+export interface RepositoryPanelProps {
+  ref?: Ref<RepositoryPanelHandle>;
+  /** The sidebar's Git control, which can take focus again after closing. */
+  focusReturn: RefObject<HTMLButtonElement | null>;
+  visible: boolean;
+  moveControl?: ReactNode;
   project: ProjectRow;
   entry: RepositoryEntry;
   /** Reads the repository again on window focus and after every command. */
   onRefresh: () => void;
   /** A command changed the catalog (a switch, a deletion, a stopped create): read it again. */
   onCatalogChanged: () => void;
-  /** A worktree opened as a project: the host selects it and closes this popover. */
+  /** A worktree opened as a project: the host selects it and closes this panel. */
   onWorktreeOpened: (opened: OpenedWorktree) => void;
   /** A worktree was deleted; `catalog` is the catalog without the projects that closed with it. */
   onWorktreeDeleted: (catalog: CatalogSnapshot) => void;
@@ -98,19 +100,21 @@ export interface RepositoryPopoverProps {
  * may need (the worktree sheet, the checkout and deletion confirmations). Reading never writes
  * Git; opening reads local state only.
  */
-export function RepositoryPopover({
+export function RepositoryPanel({
   ref,
   project,
   entry,
-  anchor,
+  focusReturn,
+  visible,
+  moveControl,
   onRefresh,
   onCatalogChanged,
   onWorktreeOpened,
   onWorktreeDeleted,
   onClose,
-}: RepositoryPopoverProps) {
+}: RepositoryPanelProps) {
   const { snapshot } = entry;
-  const popover = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [recent, setRecent] = useState<RecentBranch[]>([]);
   const [recentFailure, setRecentFailure] = useState<string | null>(null);
@@ -125,7 +129,7 @@ export function RepositoryPopover({
   const [previewingDeletion, setPreviewingDeletion] = useState(false);
   const [checkingCheckout, setCheckingCheckout] = useState(false);
   const checkoutCancelled = useRef(false);
-  const restoreAnchorFocus = useRef(false);
+  const restoreFocus = useRef(false);
   const operation = useRepositoryOperation();
   useLayoutEffect(
     () => () => {
@@ -137,23 +141,25 @@ export function RepositoryPopover({
 
   useEffect(
     () => () => {
-      if (restoreAnchorFocus.current && anchor.current?.isConnected === true) {
-        const button = anchor.current;
-        // Child modal cleanup must remove its inert background before the footer can take focus.
-        queueMicrotask(() => {
-          if (button.isConnected) button.focus({ preventScroll: true });
-        });
-      }
+      if (!restoreFocus.current) return;
+      // Child modal cleanup and the dock's layout change settle before focus returns.
+      queueMicrotask(() => {
+        const footer = focusReturn.current;
+        const target = footer?.isConnected && footer.closest("[inert]") === null
+          ? footer
+          : document.querySelector<HTMLElement>('[data-focus-key="git-toggle"]');
+        target?.focus({ preventScroll: true });
+      });
     },
-    [anchor],
+    [focusReturn],
   );
 
   const readable = snapshot !== undefined && snapshot !== null;
   // The popover opens on its search field, and returns to it after the new-branch form. This
   // effect runs again when the repository first arrives.
   useEffect(() => {
-    if (!creating) searchRef.current?.focus();
-  }, [readable, creating]);
+    if (visible && !creating) searchRef.current?.focus();
+  }, [visible, readable, creating]);
   // A sheet that closes takes the focus with it; the popover (and its Escape) must not lose it.
   const overlayWasOpen = useRef(false);
   useEffect(() => {
@@ -176,14 +182,8 @@ export function RepositoryPopover({
     !snapshot.branches.some((branch) => branch.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase());
 
   const working = operation.running !== null || previewingDeletion || checkingCheckout;
-  useDismissOnOutsidePress(
-    overlay === null && !working && !(creating && newBranch !== ""),
-    popover,
-    anchor,
-    onClose,
-  );
-  useAnchoredOverlay(true, popover, anchor, "start", 6);
   useEffect(() => {
+    if (!visible) return;
     const refreshOnFocus = () => {
       onRefresh();
     };
@@ -191,7 +191,7 @@ export function RepositoryPopover({
     return () => {
       window.removeEventListener("focus", refreshOnFocus);
     };
-  }, [onRefresh]);
+  }, [visible, onRefresh]);
   useEffect(() => {
     if (!readable) return;
     let live = true;
@@ -294,7 +294,7 @@ export function RepositoryPopover({
     if (done && carried > 0) {
       setNotice("Your specification changes came along.");
     } else if (done) {
-      restoreAnchorFocus.current = true;
+      restoreFocus.current = true;
       onClose();
     }
     return done;
@@ -353,11 +353,14 @@ export function RepositoryPopover({
     } else if (operation.running !== null) {
       operation.cancel();
     } else if (!previewingDeletion) {
-      restoreAnchorFocus.current = true;
+      restoreFocus.current = true;
       onClose();
     }
   };
-  useImperativeHandle(ref, () => ({ requestClose: closeOrStop }));
+  useImperativeHandle(ref, () => ({
+    requestClose: closeOrStop,
+    canSwitchProject: !working && overlay === null && !(creating && newBranch !== ""),
+  }));
 
   const startNewBranch = (source: string | null, name: string) => {
     setBranchSource(source);
@@ -448,7 +451,7 @@ export function RepositoryPopover({
   };
 
   const focusList = () => {
-    popover.current?.querySelector<HTMLElement>(".repository-row-list [role=listbox]")?.focus();
+    panel.current?.querySelector<HTMLElement>(".repository-row-list [role=listbox]")?.focus();
   };
 
   const busy = entry.loading;
@@ -463,14 +466,11 @@ export function RepositoryPopover({
     });
   };
 
-  const surface = (
+  return (
     <>
       <div
-        ref={popover}
-        className="repository-popover"
-        popover="manual"
-        role="dialog"
-        aria-label="Git"
+        ref={panel}
+        className="repository-panel"
         onKeyDown={(event) => {
           if (
             event.key === "Escape" &&
@@ -483,6 +483,12 @@ export function RepositoryPopover({
           }
         }}
       >
+        <header className="repository-panel-title">
+          <strong>Git</strong>
+          <span title={project.label}>{project.label}</span>
+          {moveControl}
+          <IconButton size="small" variant="borderless" label="Close Git" icon={<Icon name="close" />} onClick={closeOrStop} />
+        </header>
         {readable ? (
           <>
             <CurrentBranchHeader
@@ -676,7 +682,4 @@ export function RepositoryPopover({
       )}
     </>
   );
-  // In the document body, so it stays visible and usable while the navigator that holds the
-  // footer control is hidden or sliding.
-  return createPortal(surface, document.body);
 }

@@ -1,4 +1,4 @@
-// The Git popover, the one surface for branches and worktrees (desktop/DESIGN.md improvement 75):
+// The docked Git panel for branches and worktrees (desktop/DESIGN.md improvement 75):
 // with many linked worktrees every row keeps its own height and the one list scrolls, instead of rows
 // shrinking into each other; the search filters branches and worktrees as you type; the keyboard
 // reaches the list, a row's menu and back; a typed name offers branch creation in place; and the New
@@ -13,7 +13,7 @@ import { StepFailure } from "../window.mjs";
 import { addFixtureProject, FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "repository";
-export const description = "open the Git popover with sixteen linked worktrees and check that it stays inside the window with no separate dialog, its worktree rows do not overlap and the one list scrolls, the search filters worktrees and branches, the keyboard reaches the list, a row's menu and back, a typed name offers branch creation in place, a short window and the light appearance keep it usable, and use the New worktree sheet's Source branch and specification search";
+export const description = "Dock Git and Projects independently. The Git panel scrolls sixteen linked worktrees, filters branches, supports keyboard and branch creation, and opens the New worktree sheet.";
 
 const LINKED = 16;
 const FOOTER_BUTTON = `Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`;
@@ -47,7 +47,7 @@ function commitExtraSpecifications(directory) {
 
 /** The rows' boxes in the list: top, bottom, the name's and the location's clipped text. */
 const rowGeometry = `(() => {
-  const list = document.querySelector('.repository-popover [role="listbox"]');
+  const list = document.querySelector('.repository-panel [role="listbox"]');
   const rows = [...list.querySelectorAll('[role="option"]')];
   return {
     scrollable: list.scrollHeight > list.clientHeight + 1,
@@ -68,28 +68,29 @@ const rowGeometry = `(() => {
   };
 })()`;
 
-/** Where the popover and its footer row are, against the window. */
-const popoverBounds = `(() => {
-  const box = document.querySelector(".repository-popover").getBoundingClientRect();
+/** Where the panel and its footer row are, against the window. */
+const panelBounds = `(() => {
+  const box = document.querySelector(".repository-panel").getBoundingClientRect();
   const footer = document.querySelector(".repository-actions").getBoundingClientRect();
   return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, footerBottom: footer.bottom, width: innerWidth, height: innerHeight };
 })()`;
 
-/** The visible rows of the popover's list. */
-const listedRows = (window) => window.evaluate(`document.querySelectorAll('.repository-popover [role="option"]').length`);
+/** The visible rows of the panel's list. */
+const listedRows = (window) => window.evaluate(`document.querySelectorAll('.repository-panel [role="option"]').length`);
 
-/** Fails unless the popover and its footer row lie inside the window. */
+/** Fails unless the panel and its footer row lie inside the window. */
 async function expectInsideWindow(window, label) {
-  const bounds = await window.evaluate(popoverBounds);
+  await dockSettled(window);
+  const bounds = await window.evaluate(panelBounds);
   if (bounds.left < 0 || bounds.top < 0 || bounds.right > bounds.width + 0.5 || bounds.bottom > bounds.height + 0.5 || bounds.footerBottom > bounds.height + 0.5) {
-    throw new StepFailure(`The Git popover ${label} leaves the window: ${JSON.stringify(bounds)}.`);
+    throw new StepFailure(`The Git panel ${label} leaves the window: ${JSON.stringify(bounds)}.`);
   }
 }
 
 /** Opens the popover from the footer and waits for its search field to take the focus. */
 async function openPopover(window) {
   await window.clickByName(FOOTER_BUTTON, { role: "button" });
-  await window.waitForSelector(".repository-popover");
+  await window.waitForSelector(".repository-panel");
   await window.waitUntil("the Git popover's search to be focused", () =>
     window.evaluate(`document.activeElement?.getAttribute("aria-label") === "Find branch"`),
   );
@@ -99,8 +100,30 @@ async function openPopover(window) {
 async function closePopover(window) {
   await window.press("Escape");
   await window.waitUntil("Escape to close the popover and return the focus to the footer", () =>
-    window.evaluate(`document.querySelector(".repository-popover") === null && document.activeElement?.classList.contains("sidebar-footer-button") === true`),
+    window.evaluate(`document.querySelector(".repository-panel") === null && document.activeElement?.classList.contains("sidebar-footer-button") === true`),
   );
+}
+
+async function dragDock(window, tool, side) {
+  const from = await window.evaluate(`(() => {
+    const rect = document.querySelector('[data-region-move="${tool}"]').getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  const to = { x: side === "left" ? 24 : (await window.evaluate("innerWidth")) - 24, y: from.y };
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+  await window.waitUntil(`the ${side} dock target`, () =>
+    window.evaluate(`document.querySelector('.shell').dataset.dockTarget === '${side}'`));
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+  await window.waitForSelector(`#shell-${tool}[data-side="${side}"][data-state="column"]`);
+  await dockSettled(window);
+}
+
+async function dockSettled(window) {
+  await window.waitUntil("the dock movement to settle", () => window.evaluate(`
+    [...document.querySelectorAll('.shell-main, .shell-panel, .shell-navigator')]
+      .flatMap(region => region.getAnimations()).every(animation => animation.playState !== 'running')
+  `));
 }
 
 export async function run(app) {
@@ -117,7 +140,7 @@ export async function run(app) {
   const surface = await window.evaluate(`({
     dialog: document.querySelector(".repository-dialog") !== null,
     expand: [...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("All branches")),
-    icon: document.querySelector(".repository-popover .ps-search-icon svg") !== null,
+    icon: document.querySelector(".repository-panel .ps-search-icon svg") !== null,
     footer: [...document.querySelectorAll(".repository-actions button")].map((button) => button.textContent),
   })`);
   if (surface.dialog || surface.expand) throw new StepFailure("A second Git dialog or an All branches button is still there.");
@@ -152,15 +175,33 @@ export async function run(app) {
   }
 
   // Scrolled to the last worktree the list still shows whole rows.
-  await window.evaluate(`document.querySelector('.repository-popover [role="listbox"]').scrollTop = 1e6`);
+  await window.evaluate(`document.querySelector('.repository-panel [role="listbox"]').scrollTop = 1e6`);
   await window.screenshot("01-worktrees-scrolled");
-  await window.evaluate(`document.querySelector('.repository-popover [role="listbox"]').scrollTop = 0`);
+  await window.evaluate(`document.querySelector('.repository-panel [role="listbox"]').scrollTop = 0`);
 
   await checkSearch(window);
   await checkKeyboard(window);
   await checkBranchCreation(window);
   await checkCheckoutSheet(window);
   await closePopover(window);
+
+  await window.emulateViewport(1400, 800);
+  await openPopover(window);
+  await window.click('#shell-git [data-region-move="git"]');
+  await window.waitForSelector('#shell-git[data-side="right"]');
+  await dragDock(window, "git", "left");
+  await window.waitUntil("Projects to stay docked on the left behind Git", () =>
+    window.evaluate(`document.querySelector('#shell-navigator').matches('[data-side="left"][data-state="hidden"]')`));
+  await window.click('.titlebar-content [data-focus-key="navigator-toggle"]');
+  await window.waitForSelector('#shell-navigator[data-side="left"][data-state="column"]');
+  await dragDock(window, "navigator", "right");
+  await window.waitForSelector('#shell-git[data-side="left"][data-state="column"]');
+  await window.screenshot("08-git-left-projects-right");
+  await window.clickByName("Close Git", { role: "button" });
+  await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');
+  await window.press("ArrowLeft");
+  await window.waitForSelector('#shell-navigator[data-side="left"][data-state="column"]');
+  await window.emulateViewport(null);
 
   // A short window: the list shrinks and the footer row stays inside it.
   await window.emulateViewport(1280, 600);
@@ -185,7 +226,7 @@ async function checkSearch(window) {
   await window.click(".ps-search-input");
   await window.type("f07");
   await window.waitUntil("the list to filter to one row", async () => (await listedRows(window)) === 1);
-  const marked = await window.evaluate(`document.querySelectorAll('.repository-popover [role="option"] mark').length > 0`);
+  const marked = await window.evaluate(`document.querySelectorAll('.repository-panel [role="option"] mark').length > 0`);
   if (!marked) throw new StepFailure("The matching text of the found row is not marked.");
   await window.screenshot("02-search-filtered");
   await retype(window, "");
@@ -211,7 +252,7 @@ async function checkKeyboard(window) {
   await window.screenshot("03-row-menu");
   await window.press("Escape");
   await window.waitUntil("Escape to close only the menu", () =>
-    window.evaluate(`document.querySelector(".ps-menu-item") === null && document.querySelector(".repository-popover") !== null`),
+    window.evaluate(`document.querySelector(".ps-menu-item") === null && document.querySelector(".repository-panel") !== null`),
   );
   await window.press("ArrowUp");
   await window.waitUntil("ArrowUp on the first row to return to the search", () =>
@@ -229,13 +270,13 @@ async function checkKeyboard(window) {
 /** A typed name that no branch has offers creation as the list's last line; it opens the form in place of the list. */
 async function checkBranchCreation(window) {
   const typed = `feature/${"readable-name-".repeat(12)}`;
-  await window.click(".repository-popover .ps-search-input");
+  await window.click(".repository-panel .ps-search-input");
   await window.type(typed);
   await window.waitForSelector(".repository-create-row");
   const room = await window.evaluate(`(() => {
     const row = document.querySelector('.repository-create-row');
     const box = row.getBoundingClientRect();
-    const popover = row.closest('.repository-popover').getBoundingClientRect();
+    const popover = row.closest('.repository-panel').getBoundingClientRect();
     return box.left >= popover.left && box.right <= popover.right && row.scrollWidth <= row.clientWidth + 1;
   })()`);
   if (!room) throw new StepFailure("The long branch-creation line is clipped or overflows the Git popover.");
@@ -245,7 +286,7 @@ async function checkBranchCreation(window) {
   const form = await window.evaluate(`({
     name: document.querySelector('.repository-new-branch input[aria-label="New branch name"]').value,
     focused: document.activeElement?.getAttribute("aria-label") === "New branch name",
-    list: document.querySelector('.repository-popover [role="listbox"]') !== null,
+    list: document.querySelector('.repository-panel [role="listbox"]') !== null,
     footer: [...document.querySelectorAll(".repository-actions button")].map((button) => button.textContent),
     create: [...document.querySelectorAll(".repository-actions button")].find((button) => button.textContent === "Create and check out")?.disabled,
   })`);
@@ -259,7 +300,7 @@ async function checkBranchCreation(window) {
   // Escape leaves the form and keeps the popover.
   await window.press("Escape");
   await window.waitUntil("Escape to return from the form to the search with its Create branch offer", () =>
-    window.evaluate(`document.querySelector(".repository-new-branch") === null && document.querySelector(".repository-popover") !== null && document.querySelector(".repository-create-row") !== null`),
+    window.evaluate(`document.querySelector(".repository-new-branch") === null && document.querySelector(".repository-panel") !== null && document.querySelector(".repository-create-row") !== null`),
   );
   await window.waitUntil("the search to take the focus again", () =>
     window.evaluate(`document.activeElement?.getAttribute("aria-label") === "Find branch"`),
@@ -336,6 +377,6 @@ async function checkCheckoutSheet(window) {
   await window.press("Escape");
   // Closing the sheet leaves the popover where it was.
   await window.waitUntil("the sheet to close and the popover to stay", () =>
-    window.evaluate(`document.querySelector(".worktree-checkout-dialog") === null && document.querySelector(".repository-popover") !== null`),
+    window.evaluate(`document.querySelector(".worktree-checkout-dialog") === null && document.querySelector(".repository-panel") !== null`),
   );
 }

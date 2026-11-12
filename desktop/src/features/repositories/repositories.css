@@ -1,4 +1,4 @@
-/* The sidebar's Git control, and the Git popover: the one surface for branches and worktrees. */
+/* The Projects footer and the docked Git panel. */
 
 .sidebar-footer-icon {
   display: inline-flex;
@@ -32,30 +32,36 @@
   white-space: nowrap;
 }
 
-/* The popover opens above the footer control: native popover sizing, one list height so the
-   search field does not move while the results change, shrinking with a short window. */
-.repository-popover {
-  position: fixed;
-  inset: auto;
-  box-sizing: border-box;
+.repository-panel {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-3);
-  width: min(360px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  margin: 0;
+  min-width: 0;
+  min-height: 0;
   padding: var(--space-3);
-  overflow: hidden;
+  overflow: auto;
   color: var(--text);
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-popover);
-  box-shadow: var(--elevation-popover);
   font-size: var(--font-size-callout);
 }
 
-.repository-popover > * {
+.repository-panel > * {
   flex: none;
+}
+
+.repository-panel-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.repository-panel-title span {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .repository-header {
@@ -135,11 +141,10 @@
 }
 
 /* The list under the search field. */
-.repository-popover > .repository-list {
+.repository-panel > .repository-list {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  height: 320px;
   min-height: 96px;
   overflow: hidden;
   border: 0.5px solid var(--color-field-border);

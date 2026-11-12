@@ -2,14 +2,14 @@ import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRe
 
 import { sizeAfterDrag, sizeAfterKey } from "../components/splitMath";
 
-import { type RegionSide, type WidthLimits, clampWidth } from "./windowLayout";
+import { type DockRegion, type RegionSide, type WidthLimits, clampWidth } from "./windowLayout";
 
 /** Props of {@link RegionDivider}. */
 export interface RegionDividerProps {
   /** Names the region it resizes, for example "Navigator width". */
   label: string;
   /** The region and the physical side it lies on. */
-  region: "navigator" | "panel";
+  region: DockRegion;
   side: RegionSide;
   /** The region's width now. */
   width: number;

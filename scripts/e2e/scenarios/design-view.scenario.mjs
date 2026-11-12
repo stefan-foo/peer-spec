@@ -286,7 +286,7 @@ async function assertPanelMovesWithoutResizing(window) {
     `));
   };
   await onSide("left");
-  await window.waitForSelector('#shell-navigator[data-side="right"]');
+  await window.waitForSelector('#shell-navigator[data-side="left"]');
   await window.screenshot("03-discussions-left");
   check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Moving Discussions resized the preview.");
 
@@ -297,7 +297,7 @@ async function assertPanelMovesWithoutResizing(window) {
   await onSide("left");
   check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Opening Discussions resized the preview.");
   await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
-  await window.press("Enter");
+  await window.press("ArrowRight");
   await onSide("right");
   await window.evaluate('document.querySelector(".design-surface").focus()');
 }

@@ -10,6 +10,7 @@ const regionSelectors: readonly string[] = [
   ".shell-content .document-bar",
   ".shell-content .document-reader, .shell-content .reader",
   "#shell-panel:not([data-hidden-region])",
+  "#shell-git:not([data-hidden-region])",
   ".titlebar-content",
 ];
 
