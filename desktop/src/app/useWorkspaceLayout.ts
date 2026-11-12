@@ -17,7 +17,6 @@ import {
   type EffectiveLayout,
   type RegionPlacement,
   type RegionSide,
-  type SideRegionChoice,
   activeDockRegions,
   clampWidth,
   effectiveLayout,
@@ -173,25 +172,38 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
   );
 
   const wantsNavigator = navigatorShown || peek;
-  const dockActive = activeDockRegions(dockSides, dockOrder, {
+  const dockOpen = {
     // In design mode a floating tool moves over the preview without changing the navigator column.
     navigator: wantsNavigator && !floatPanel,
     panel: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable && !panelAside,
     git: gitOpen,
-  });
-  const navigatorActive = floatPanel ? wantsNavigator : dockActive[dockSides.navigator] === "navigator";
+  };
+  const preferredDocks = activeDockRegions(dockSides, dockOrder, dockOpen);
+  const navigatorActive = floatPanel ? wantsNavigator : preferredDocks[dockSides.navigator] === "navigator";
+  const fit = (docks: typeof preferredDocks, projects: boolean) =>
+    saved === null
+      ? null
+      : effectiveLayout(
+          width,
+          { open: projects, width: saved.navigator_width },
+          { open: docks[dockSides.panel] === "panel", width: saved.discussions_panel_width },
+          floatPanel,
+          { open: docks[dockSides.git] === "git", width: gitWidthChoice },
+        );
+  const preferredLayout = fit(preferredDocks, navigatorActive);
+  const navigatorPinnedNow = preferredLayout?.navigator.pinned ?? true;
+  const navigatorVisible = navigatorActive && (navigatorPinnedNow ? navigatorShown || peek : peek);
+  // A closed Projects overlay leaves the edge to the next open tool. Retain its sizing decision
+  // so opening Projects again still peeks over the document in a narrow window.
+  const dockActive = navigatorActive && !navigatorVisible && !floatPanel
+    ? activeDockRegions(dockSides, dockOrder, { ...dockOpen, navigator: false })
+    : preferredDocks;
+  const fitted = dockActive === preferredDocks ? preferredLayout : fit(dockActive, false);
+  const effective = fitted !== null && preferredLayout !== null && dockActive !== preferredDocks
+    ? { ...fitted, navigator: preferredLayout.navigator }
+    : fitted;
   const panelActive = dockActive[dockSides.panel] === "panel";
   const gitVisible = dockActive[dockSides.git] === "git";
-  const navigatorChoice: SideRegionChoice | null =
-    saved === null ? null : { open: navigatorActive, width: saved.navigator_width };
-  const panelChoice: SideRegionChoice | null =
-    saved === null ? null : { open: panelActive, width: saved.discussions_panel_width };
-  const effective =
-    navigatorChoice === null || panelChoice === null
-      ? null
-      : effectiveLayout(width, navigatorChoice, panelChoice, floatPanel, { open: gitVisible, width: gitWidthChoice });
-  const navigatorPinnedNow = effective?.navigator.pinned ?? true;
-  const navigatorVisible = navigatorActive && (navigatorPinnedNow ? navigatorShown || peek : peek);
   // An overlay closes when the navigator fits beside the document again, so it is not open behind the column.
   if (navigatorPinnedNow && peek) setPeek(false);
   if (!panelAvailable && expanded) setExpandedState(false);

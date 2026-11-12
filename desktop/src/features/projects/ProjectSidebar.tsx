@@ -116,9 +116,11 @@ interface ProjectSidebarProps {
   repositoryDock: {
     host: HTMLElement | null;
     visible: boolean;
+    enabled: boolean;
     show: () => void;
     close: () => void;
     reportAvailable: (available: boolean) => void;
+    toggle: RefObject<(() => void) | null>;
     moveControl: ReactNode;
   };
 }
@@ -355,47 +357,64 @@ export function ProjectSidebar({
 
   const repositoryPanel = useRef<RepositoryPanelHandle>(null);
   const repositoryButton = useRef<HTMLButtonElement>(null);
-  const [repositoryProjectId, setRepositoryProjectId] = useState<string | null>(null);
+  const [heldRepositoryProject, setHeldRepositoryProject] = useState<ProjectRow | null>(null);
+  const repositoryProjectId = heldRepositoryProject?.id;
   const repositories = useRepositories(selectedProject?.id);
   const recoveryBlockers = useRecovery().blockers;
   const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
   const selectedRepository =
     selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
-  const repositoryProject = presentation?.projects.find((project) => project.id === repositoryProjectId);
+  const unfilteredProjects = catalog.presentationFiltered ? undefined : presentation?.projects;
+  const currentRepositoryProject = unfilteredProjects?.find((project) => project.id === repositoryProjectId);
+  const repositoryProject = currentRepositoryProject ?? heldRepositoryProject ?? undefined;
   const canOpenSelectedRepository = ready && selectedProject !== undefined && selectedRepository?.snapshot !== null;
   const gitAvailable = canOpenSelectedRepository || repositoryProject !== undefined;
-  const { reportAvailable, close: closeDock } = repositoryDock;
+  const { reportAvailable, close: closeDock, toggle: toggleDock } = repositoryDock;
   useEffect(() => { reportAvailable(gitAvailable); }, [reportAvailable, gitAvailable]);
   const closeRepository = () => {
-    setRepositoryProjectId(null);
+    setHeldRepositoryProject(null);
     closeDock();
   };
   useEffect(() => {
-    if (presentation !== null && repositoryProjectId !== null && repositoryProject === undefined) {
-      setRepositoryProjectId(null);
+    if (unfilteredProjects === undefined || heldRepositoryProject === null) return;
+    if (currentRepositoryProject === undefined) {
+      setHeldRepositoryProject(null);
       closeDock();
+    } else if (currentRepositoryProject !== heldRepositoryProject) {
+      setHeldRepositoryProject(currentRepositoryProject);
     }
-  }, [closeDock, presentation, repositoryProjectId, repositoryProject]);
+  }, [closeDock, unfilteredProjects, heldRepositoryProject, currentRepositoryProject]);
+  const { refresh: refreshRepository } = repositories;
+  const refreshOpenRepository = useCallback(() => {
+    if (repositoryProjectId !== undefined) refreshRepository(repositoryProjectId);
+  }, [repositoryProjectId, refreshRepository]);
   const showRepository = (project: ProjectRow) => {
+    if (!repositoryDock.enabled) return;
     if (repositoryProjectId !== project.id && repositoryPanel.current?.canSwitchProject === false) {
       repositoryDock.show();
       return;
     }
     if (repositoryProjectId !== project.id) {
-      repositories.refresh(project.id);
-      setRepositoryProjectId(project.id);
+      setHeldRepositoryProject(project);
+    } else if (repositoryDock.visible) {
+      repositoryPanel.current?.focusSearch();
     }
     repositoryDock.show();
   };
-  const toggleRepository = () => {
-    if (repositoryDock.visible && (selectedProject === undefined || selectedProject.id === repositoryProjectId)) {
-      repositoryPanel.current?.requestClose();
-    } else if (selectedProject !== undefined && canOpenSelectedRepository) {
-      showRepository(selectedProject);
-    } else if (repositoryProject !== undefined) {
-      repositoryDock.show();
-    }
+  const openSelectedRepository = () => {
+    if (!repositoryDock.enabled) return;
+    const project = canOpenSelectedRepository ? selectedProject : repositoryProject;
+    if (project !== undefined) showRepository(project);
   };
+  const toggleRepository = () => {
+    if (repositoryDock.visible && (!canOpenSelectedRepository || selectedProject.id === repositoryProjectId)) {
+      repositoryPanel.current?.requestClose();
+    } else openSelectedRepository();
+  };
+  useEffect(() => {
+    toggleDock.current = toggleRepository;
+    return () => { toggleDock.current = null; };
+  }, [toggleDock, toggleRepository]);
 
   const setBusy = (projectId: string, busy: boolean) => {
     setBusyProjects((current) => toggled(current, projectId, busy));
@@ -523,7 +542,7 @@ export function ProjectSidebar({
         label: "Git branches and worktrees…",
         separated: true,
         // A folder outside Git has nothing to browse (the footer is absent for it too).
-        disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
+        disabled: busy || !repositoryDock.enabled || repositories.entries.get(project.id)?.snapshot === null,
         onSelect: () => {
           if (project.id !== selectedProject?.id) onSelectionChange({ kind: "project", id: project.id });
           showRepository(project);
@@ -801,7 +820,7 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
-  useAppCommand("show_repositories", toggleRepository, gitAvailable);
+  useAppCommand("show_repositories", openSelectedRepository, gitAvailable && repositoryDock.enabled);
   useAppCommand(
     "rename_project",
     () => {
@@ -1119,6 +1138,7 @@ export function ProjectSidebar({
             <RepositoryFooter
               project={selectedProject}
               entry={selectedRepository}
+              disabled={!repositoryDock.enabled}
               open={repositoryDock.visible && repositoryProjectId === selectedProject.id}
               buttonRef={repositoryButton}
               onOpen={toggleRepository}
@@ -1222,9 +1242,7 @@ export function ProjectSidebar({
               failure: null,
             }
           }
-          onRefresh={() => {
-            repositories.refresh(repositoryProject.id);
-          }}
+          onRefresh={refreshOpenRepository}
           onCatalogChanged={catalog.reload}
           onWorktreeOpened={worktreeOpened}
           onWorktreeDeleted={worktreeDeleted}
