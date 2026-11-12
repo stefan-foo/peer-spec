@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { Icon, IconButton } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
@@ -157,6 +157,8 @@ interface TitleBarProps {
   chrome: WindowChrome;
   navigatorSide: RegionSide;
   panelSide: RegionSide;
+  gitSide: RegionSide;
+  gitControl: ReactNode;
   navigatorOpen: boolean;
   /** Draws the navigator toggle in this bar: the navigator is hidden, so its own column holds none. */
   showNavigatorToggle: boolean;
@@ -201,6 +203,8 @@ export function TitleBar({
   chrome,
   navigatorSide,
   panelSide,
+  gitSide,
+  gitControl,
   navigatorOpen,
   showNavigatorToggle,
   onToggleSidebar,
@@ -252,6 +256,7 @@ export function TitleBar({
         <div className="toolbar-start">
           {navigatorSide === "left" && navigatorToggle}
           {panelSide === "left" && panelToggle}
+          {gitSide === "left" && gitControl}
           <Breadcrumb
             home={home}
             selected={selected}
@@ -269,6 +274,7 @@ export function TitleBar({
           <UpdateTitleButton />
           <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
           {panelSide === "right" && panelToggle}
+          {gitSide === "right" && gitControl}
           {navigatorSide === "right" && navigatorToggle}
         </div>
       </div>

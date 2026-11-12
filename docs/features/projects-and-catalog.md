@@ -4,11 +4,11 @@ Projects, specification discovery, catalog search, sorting, renaming and the spe
 
 ## Workspace placement
 
-Projects and Discussions can swap sides. Use either panel's move control, activate it with the keyboard,
-or drag it to the other side. The two panels stay on opposite edges, and the choice lasts for the current
-window. Moving them preserves open discussions, drafts and reading positions. Width handles work from
-the new edge; narrow windows still show panels over the content when there is not enough room beside it.
-Focused real-window checks: `node scripts/e2e/run.mjs discussions-panel design-view side-chat` after
+Drag the grip in **Projects**, **Git**, or **Discussions** to the other edge of the workspace. With the
+grip focused, Left and Right also dock that tool. Dropping on an occupied edge brings the moved tool
+forward. Use the toolbar controls to switch between tools on the same edge. Positions last for the
+current window. Width handles work from either edge, and tools can float over the content in narrow windows.
+Focused real-window checks: `node scripts/e2e/run.mjs repository discussions-panel design-view` after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`.
 
 ## Desktop document navigation

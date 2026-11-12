@@ -40,12 +40,12 @@
   --caption-controls-width: calc(3 * var(--size-caption-button));
 }
 
-.shell[data-chrome="custom"]:not([data-navigator="column"][data-panel-side="left"]) .titlebar-content::after {
+.shell[data-chrome="custom"]:not([data-navigator="column"][data-navigator-side="right"]) .titlebar-content::after {
   flex: 0 0 var(--caption-controls-width);
   content: "";
 }
 
-.shell[data-chrome="custom"][data-navigator="column"][data-panel-side="left"] .titlebar-sidebar {
+.shell[data-chrome="custom"][data-navigator="column"][data-navigator-side="right"] .titlebar-sidebar {
   padding-right: var(--caption-controls-width);
 }
 
@@ -62,7 +62,7 @@
 }
 
 /* The physical left title bar reserves space for the macOS window buttons. */
-.shell[data-chrome="overlay"]:not([data-navigator="column"][data-panel-side="right"]) .toolbar {
+.shell[data-chrome="overlay"]:not([data-navigator="column"][data-navigator-side="left"]) .toolbar {
   padding-left: var(--size-traffic-lights);
 }
 
@@ -426,7 +426,7 @@
   border-bottom: 1px solid var(--color-separator);
 }
 
-.shell[data-navigator="column"][data-panel-side="left"] > .window-controls {
+.shell[data-navigator="column"][data-navigator-side="right"] > .window-controls {
   background: var(--color-sidebar);
   border-bottom: 0;
 }

@@ -55,11 +55,11 @@ body {
   grid-template-columns: var(--navigator-width) minmax(0, 1fr);
 }
 
-.shell[data-panel-side="left"] {
+.shell[data-navigator-side="right"] {
   grid-template-columns: minmax(0, 1fr) 0;
 }
 
-.shell[data-panel-side="left"][data-navigator="column"] {
+.shell[data-navigator-side="right"][data-navigator="column"] {
   grid-template-columns: minmax(0, 1fr) var(--navigator-width);
 }
 
@@ -123,7 +123,7 @@ body {
   width: var(--space-3);
 }
 
-.shell[data-panel-side="left"] .shell-navigator-edge {
+.shell[data-navigator-side="right"] .shell-navigator-edge {
   top: var(--size-toolbar-height);
   right: 0;
   left: auto;
@@ -137,7 +137,7 @@ body {
   min-height: 0;
 }
 
-.shell[data-panel-side="left"] .shell-main {
+.shell[data-navigator-side="right"] .shell-main {
   grid-column: 1;
 }
 
@@ -146,23 +146,29 @@ body {
 }
 
 .shell-body {
+  --left-dock-width: 0px;
+  --right-dock-width: 0px;
   position: relative;
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: minmax(0, 1fr) 0;
+  grid-template-columns: var(--left-dock-width) minmax(0, 1fr) var(--right-dock-width);
   min-height: 0;
 }
 
-.shell[data-panel="column"] .shell-body {
-  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+.shell[data-panel="column"][data-panel-side="right"] .shell-body {
+  --right-dock-width: var(--panel-width);
 }
 
-.shell[data-panel-side="left"] .shell-body {
-  grid-template-columns: 0 minmax(0, 1fr);
+.shell[data-panel="column"][data-panel-side="left"] .shell-body {
+  --left-dock-width: var(--panel-width);
 }
 
-.shell[data-panel-side="left"][data-panel="column"] .shell-body {
-  grid-template-columns: var(--panel-width) minmax(0, 1fr);
+.shell[data-git="column"][data-git-side="left"] .shell-body {
+  --left-dock-width: var(--git-width);
+}
+
+.shell[data-git="column"][data-git-side="right"] .shell-body {
+  --right-dock-width: var(--git-width);
 }
 
 /* Keep drag input in the app even when it crosses an embedded frame. */
@@ -173,6 +179,21 @@ body {
   content: "";
   cursor: grabbing;
 }
+
+.shell[data-dock-target]::after {
+  position: absolute;
+  z-index: calc(var(--z-panel-overlay) + 3);
+  inset-block: var(--size-toolbar-height) var(--space-2);
+  width: var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-medium);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+  pointer-events: none;
+  content: "";
+}
+
+.shell[data-dock-target="left"]::after { left: var(--space-2); }
+.shell[data-dock-target="right"]::after { right: var(--space-2); }
 
 .shell :is(.shell-navigator, .shell-panel)[data-dragging-region] {
   z-index: calc(var(--z-panel-overlay) + 2);
@@ -191,7 +212,7 @@ body {
 .shell-content {
   display: flex;
   flex-direction: column;
-  grid-column: 1;
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
   container: content / inline-size;
@@ -200,26 +221,25 @@ body {
   transition: opacity var(--dur-slow) var(--ease-move);
 }
 
-.shell[data-panel-side="left"] .shell-content {
-  grid-column: 2;
-}
-
 /* An expanded thread takes the document area: the document stays laid out, faded and inert. */
 .shell[data-expanded] .shell-content {
   opacity: 0;
 }
 
 .shell-panel {
+  --dock-width: var(--panel-width);
   position: absolute;
   inset-block: 0;
   right: 0;
   z-index: var(--z-panel-overlay);
   display: flex;
   flex-direction: column;
-  width: var(--panel-width);
+  width: var(--dock-width);
   min-height: 0;
   background: var(--color-sidebar);
 }
+
+.shell-git { --dock-width: var(--git-width); }
 
 .shell-panel[data-state="column"] {
   z-index: auto;
@@ -240,7 +260,7 @@ body {
 /* Design mode (SPEC-024 REQ-178.6): the floated panel starts below the document bar and the design bar. */
 .shell[data-design-mode] .shell-panel[data-state="overlay"] {
   inset-block-start: calc(2 * var(--size-document-bar-height) + var(--space-2));
-  width: min(var(--panel-width), max(300px, 48%));
+  width: min(var(--dock-width), max(300px, 48%));
 }
 
 .shell-panel[data-side="left"] {
@@ -275,7 +295,7 @@ body {
   transform: translateX(calc(-100% - var(--space-5)));
 }
 
-.shell[data-expanded] .shell-panel {
+.shell[data-expanded] #shell-panel {
   inset-inline: 0;
   width: auto;
   max-width: none;
@@ -310,6 +330,10 @@ body {
   --divider-offset: calc(var(--panel-width) - var(--size-divider-hit));
 }
 
+.region-divider[data-region="git"] {
+  --divider-offset: calc(var(--git-width) - var(--size-divider-hit));
+}
+
 .region-divider[data-side="left"] {
   left: var(--divider-offset);
 }
@@ -318,12 +342,12 @@ body {
   right: var(--divider-offset);
 }
 
-.region-divider[data-region="panel"][data-side="right"]:focus-visible::after,
+.region-divider:is([data-region="panel"], [data-region="git"])[data-side="right"]:focus-visible::after,
 .shell:has(iframe[data-viewer-capture]) > .region-divider[data-region="navigator"][data-side="right"]:focus-visible::after {
   left: -1px;
 }
 
-.region-divider[data-region="panel"][data-side="left"]:focus-visible::after {
+.region-divider:is([data-region="panel"], [data-region="git"])[data-side="left"]:focus-visible::after {
   right: -1px;
   left: auto;
 }

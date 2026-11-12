@@ -92,6 +92,7 @@ const shieldOutline = "M8 1.8 13.2 3.6v4c0 3-2.1 5.3-5.2 6.6C4.9 12.9 2.8 10.6 2
 
 const drawn = {
   attach: "M10.6 4.6 5.4 9.8a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.4 7.8a4.2 4.2 0 0 0 6 6l4.4-4.4", // paperclip
+  dockGrip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
   interact:
     "M6.2 8.8V3.7a1.2 1.2 0 0 1 2.4 0V7.2l3-.5a1.1 1.1 0 0 1 1.2 1.1l-.4 3.4a3 3 0 0 1-3 2.6H8a3 3 0 0 1-2.3-1.1L3.6 9.9a1.1 1.1 0 0 1 1.5-1.4Z", // hand.point.up: use the design as it runs
   select: "M3.4 2.4 13 6.6 8.8 8.2 7.2 12.4Z", // cursorarrow
