@@ -7,7 +7,7 @@ interface RepositoryFooterProps {
   project: ProjectRow;
   entry: RepositoryEntry;
   open: boolean;
-  /** The button itself: the Git popover opens above it and returns focus to it. */
+  /** The button itself, which can take focus again after closing Git. */
   buttonRef: RefObject<HTMLButtonElement | null>;
   onOpen: () => void;
 }
@@ -15,7 +15,7 @@ interface RepositoryFooterProps {
 /**
  * The sidebar's Git control for the current project (prototype `.nav-foot .br`): the branch icon,
  * the checkout and an orange dot for local changes, with the theme menu right after it. It opens
- * the Git popover. Absent outside Git; unavailable Git is explained when opened.
+ * the Git panel. Absent outside Git; unavailable Git is explained when opened.
  */
 export function RepositoryFooter({ project, entry, open, buttonRef, onOpen }: RepositoryFooterProps) {
   const title = footerTitle(entry);
@@ -31,7 +31,7 @@ export function RepositoryFooter({ project, entry, open, buttonRef, onOpen }: Re
       className="sidebar-footer-button"
       title={tooltip}
       aria-label={`Git branches and worktrees for ${project.label}, ${title}`}
-      aria-haspopup="dialog"
+      aria-controls="shell-git"
       aria-expanded={open}
       onClick={onOpen}
     >

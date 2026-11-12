@@ -1,6 +1,5 @@
 /**
- * The window's three regions (SPEC-015 DD-01): the navigator and Discussions panel on either
- * side of the document. Each side region is beside the document
+ * The window's docked tools around the document (SPEC-015 DD-01). Each side region is beside the document
  * (it takes layout width) or over it (it opens over the content), and open or closed. The person
  * chooses whether a region is open and how wide it is; this file decides, from the window's width,
  * whether it sits beside the document or over it (REQ-086.3, SPEC-035 N7) and never changes the choices.
@@ -22,6 +21,8 @@ export const navigatorWidth: WidthLimits = { minimum: 200, maximum: 360, default
 
 /** The Discussions panel's width limits and default, as the core keeps them (`DISCUSSIONS_PANEL_WIDTH`). */
 export const panelWidth: WidthLimits = { minimum: 300, maximum: 520, default: 360 };
+/** Git's dock uses the same width range as Discussions. */
+export const gitWidth = panelWidth;
 
 /** What the person chose for one side region. */
 export interface SideRegionChoice {
@@ -42,10 +43,26 @@ export interface SideRegion {
 export interface EffectiveLayout {
   navigator: SideRegion;
   panel: SideRegion;
+  git: SideRegion;
 }
 
 /** The physical edge occupied by a side region in this window. */
 export type RegionSide = "left" | "right";
+
+/** The independently dockable workspace tools. */
+export type DockRegion = "navigator" | "panel" | "git";
+
+/** Picks the first open tool at each edge in the order they were brought forward. */
+export function activeDockRegions(
+  sides: Readonly<Record<DockRegion, RegionSide>>,
+  order: readonly DockRegion[],
+  open: Readonly<Record<DockRegion, boolean>>,
+): Record<RegionSide, DockRegion | undefined> {
+  return {
+    left: order.find((region) => open[region] && sides[region] === "left"),
+    right: order.find((region) => open[region] && sides[region] === "right"),
+  };
+}
 
 export function oppositeSide(side: RegionSide): RegionSide {
   return side === "left" ? "right" : "left";
@@ -75,39 +92,37 @@ export function effectiveLayout(
   navigatorChoice: SideRegionChoice,
   panelChoice: SideRegionChoice,
   floatPanel = false,
+  gitChoice: SideRegionChoice = { open: false, width: gitWidth.default },
 ): EffectiveLayout {
-  const navigator: SideRegion = {
-    pinned: true,
-    width: navigatorChoice.width,
-  };
-  const panel: SideRegion = {
-    pinned: !floatPanel,
-    width: panelChoice.width,
-  };
-  const navigatorRoom = (): number => (navigator.pinned && navigatorChoice.open ? navigator.width : 0);
-  const panelRoom = (): number => (panel.pinned && panelChoice.open ? panel.width : 0);
-  const excess = (): number => navigatorRoom() + panelRoom() + documentMinimum - windowWidth;
-
-  if (excess() > 0 && panelRoom() > 0) {
-    panel.width = Math.max(panelWidth.minimum, panel.width - excess());
+  const navigator = { pinned: true, width: navigatorChoice.width };
+  const panel = { pinned: !floatPanel, width: panelChoice.width };
+  const git = { pinned: !floatPanel, width: gitChoice.width };
+  const regions = [
+    { state: panel, choice: panelChoice, limits: panelWidth },
+    { state: git, choice: gitChoice, limits: gitWidth },
+    { state: navigator, choice: navigatorChoice, limits: navigatorWidth },
+  ].filter(({ state, choice }) => state.pinned && choice.open);
+  let remaining = windowWidth - documentMinimum - regions.reduce((width, { state }) => width + state.width, 0);
+  for (const { state, limits } of regions) {
+    if (remaining >= 0) break;
+    const reclaimed = Math.min(state.width - limits.minimum, -remaining);
+    state.width -= reclaimed;
+    remaining += reclaimed;
   }
-  if (excess() > 0 && navigatorRoom() > 0) {
-    navigator.width = Math.max(navigatorWidth.minimum, navigator.width - excess());
+  regions.reverse();
+  for (const { state, choice } of regions) {
+    if (remaining >= 0) break;
+    remaining += state.width;
+    state.pinned = false;
+    state.width = choice.width;
   }
-  if (excess() > 0 && navigatorRoom() > 0) {
-    // Opened over the content, the navigator has the width the person gave it.
-    navigator.pinned = false;
-    navigator.width = navigatorChoice.width;
-    // The room the navigator gave up goes back to the panel, up to the width the person gave it.
-    if (panelRoom() > 0) {
-      panel.width = Math.min(panelChoice.width, Math.max(panelWidth.minimum, windowWidth - documentMinimum));
-    }
+  for (const { state, choice } of regions) {
+    if (!state.pinned || remaining <= 0) continue;
+    const restored = Math.min(choice.width - state.width, remaining);
+    state.width += restored;
+    remaining -= restored;
   }
-  if (excess() > 0 && panelRoom() > 0) {
-    panel.pinned = false;
-    panel.width = panelChoice.width;
-  }
-  return { navigator, panel };
+  return { navigator, panel, git };
 }
 
 /**

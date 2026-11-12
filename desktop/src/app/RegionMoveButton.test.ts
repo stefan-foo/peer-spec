@@ -8,7 +8,7 @@ import { RegionMoveButton } from "./RegionMoveButton";
 it("lets the new layout measure the region at the drop before clearing the drag", () => {
   const releases: { side: string; left: number }[] = [];
   const view = mount(
-    h("div", { className: "shell-body" },
+    h("div", { className: "shell" },
       h("aside", { id: "shell-panel" }, h(RegionMoveButton, {
         region: "panel",
         side: "right",
@@ -20,7 +20,7 @@ it("lets the new layout measure the region at the drop before clearing the drag"
     ),
   );
   try {
-    const body = query(view.container, ".shell-body");
+    const body = query(view.container, ".shell");
     const panel = query(body, "#shell-panel");
     const button = query(panel, "button");
     vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 600));
@@ -35,7 +35,17 @@ it("lets the new layout measure the region at the drop before clearing the drag"
     };
 
     pointer("pointerdown", 950);
+    pointer("pointerup", 950);
+    expect(releases).toEqual([]);
+
+    pointer("pointerdown", 950);
+    pointer("pointermove", 450);
+    pointer("pointerup", 450);
+    expect(releases).toEqual([]);
+
+    pointer("pointerdown", 950);
     pointer("pointermove", 100);
+    expect(body.getAttribute("data-dock-target")).toBe("left");
     expect(panel.getBoundingClientRect().left).toBe(0);
     pointer("pointerup", 100);
 

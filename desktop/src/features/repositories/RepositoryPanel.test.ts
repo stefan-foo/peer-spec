@@ -5,7 +5,7 @@ import { WorkbenchDataProvider } from "../../app/workbenchData";
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
 import type { ProjectRow, RepositorySnapshot } from "../../generated/bindings";
 import * as repositories from "../../ipc/repositories";
-import { RepositoryPopover, type RepositoryPopoverHandle } from "./RepositoryPopover";
+import { RepositoryPanel, type RepositoryPanelHandle } from "./RepositoryPanel";
 
 vi.mock("../../ipc/repositories", () => ({
   repositoryBranchPreview: vi.fn(),
@@ -78,18 +78,19 @@ const settleChain = async () => {
 };
 function open() {
   const handlers = callbacks();
-  const handle = createRef<RepositoryPopoverHandle>();
+  const handle = createRef<RepositoryPanelHandle>();
   const anchor = document.createElement("button");
   document.body.append(anchor);
   view = mount(
     h(
       WorkbenchDataProvider,
       null,
-      h(RepositoryPopover, {
+      h(RepositoryPanel, {
         ref: handle,
         project,
         entry: { snapshot, loading: false, failure: null },
-        anchor: { current: anchor },
+        focusReturn: { current: anchor },
+        visible: true,
         ...handlers,
       }),
     ),
@@ -116,7 +117,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("Git popover", () => {
+describe("Git panel", () => {
   it("opens on its search field with a passive read and lists a held branch once, as its worktree", async () => {
     const handlers = open();
     await settle();
@@ -196,7 +197,7 @@ describe("Git popover", () => {
       handlers.handle.current?.requestClose();
     });
     expect(handlers.onClose).not.toHaveBeenCalled();
-    expect(document.body.querySelector(".repository-popover")).not.toBeNull();
+    expect(document.body.querySelector(".repository-panel")).not.toBeNull();
     await act(async () => {
       release({ outside_changes: false, conflicting: [], carried: 0 });
       await Promise.resolve();

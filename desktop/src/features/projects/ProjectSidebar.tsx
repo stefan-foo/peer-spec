@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
@@ -36,7 +37,7 @@ import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
-import { RepositoryPopover, type RepositoryPopoverHandle } from "../repositories/RepositoryPopover";
+import { RepositoryPanel, type RepositoryPanelHandle } from "../repositories/RepositoryPanel";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { JoinRequestDot } from "../collaboration/JoinRequestDot";
 import { useJoinRequests } from "../collaboration/JoinRequests";
@@ -111,6 +112,15 @@ interface ProjectSidebarProps {
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;
+  /** The shell owns Git's dock. The sidebar supplies the project and its commands. */
+  repositoryDock: {
+    host: HTMLElement | null;
+    visible: boolean;
+    show: () => void;
+    close: () => void;
+    reportAvailable: (available: boolean) => void;
+    moveControl: ReactNode;
+  };
 }
 
 type OpenDialog =
@@ -121,7 +131,6 @@ type OpenDialog =
   | { kind: "locations"; project: ProjectRow }
   | { kind: "new_specification"; projectId: string }
   | { kind: "visibility"; project: ProjectRow }
-  | { kind: "repository"; projectId: string }
   | null;
 
 function toggled(set: ReadonlySet<string>, id: string, member: boolean): ReadonlySet<string> {
@@ -161,6 +170,7 @@ export function ProjectSidebar({
   headerTrailing,
   footerTrailing,
   projectActionsRef,
+  repositoryDock,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -343,17 +353,49 @@ export function ProjectSidebar({
     );
   }, [presentation, selection]);
 
-  const repositoryPopover = useRef<RepositoryPopoverHandle>(null);
+  const repositoryPanel = useRef<RepositoryPanelHandle>(null);
   const repositoryButton = useRef<HTMLButtonElement>(null);
+  const [repositoryProjectId, setRepositoryProjectId] = useState<string | null>(null);
   const repositories = useRepositories(selectedProject?.id);
   const recoveryBlockers = useRecovery().blockers;
   const needsRecovery = useMemo(() => placesNeedingRecovery(recoveryBlockers), [recoveryBlockers]);
   const selectedRepository =
     selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
-  const repositoryProject =
-    dialog?.kind === "repository"
-      ? presentation?.projects.find((project) => project.id === dialog.projectId)
-      : undefined;
+  const repositoryProject = presentation?.projects.find((project) => project.id === repositoryProjectId);
+  const canOpenSelectedRepository = ready && selectedProject !== undefined && selectedRepository?.snapshot !== null;
+  const gitAvailable = canOpenSelectedRepository || repositoryProject !== undefined;
+  const { reportAvailable, close: closeDock } = repositoryDock;
+  useEffect(() => { reportAvailable(gitAvailable); }, [reportAvailable, gitAvailable]);
+  const closeRepository = () => {
+    setRepositoryProjectId(null);
+    closeDock();
+  };
+  useEffect(() => {
+    if (presentation !== null && repositoryProjectId !== null && repositoryProject === undefined) {
+      setRepositoryProjectId(null);
+      closeDock();
+    }
+  }, [closeDock, presentation, repositoryProjectId, repositoryProject]);
+  const showRepository = (project: ProjectRow) => {
+    if (repositoryProjectId !== project.id && repositoryPanel.current?.canSwitchProject === false) {
+      repositoryDock.show();
+      return;
+    }
+    if (repositoryProjectId !== project.id) {
+      repositories.refresh(project.id);
+      setRepositoryProjectId(project.id);
+    }
+    repositoryDock.show();
+  };
+  const toggleRepository = () => {
+    if (repositoryDock.visible && (selectedProject === undefined || selectedProject.id === repositoryProjectId)) {
+      repositoryPanel.current?.requestClose();
+    } else if (selectedProject !== undefined && canOpenSelectedRepository) {
+      showRepository(selectedProject);
+    } else if (repositoryProject !== undefined) {
+      repositoryDock.show();
+    }
+  };
 
   const setBusy = (projectId: string, busy: boolean) => {
     setBusyProjects((current) => toggled(current, projectId, busy));
@@ -483,10 +525,8 @@ export function ProjectSidebar({
         // A folder outside Git has nothing to browse (the footer is absent for it too).
         disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
         onSelect: () => {
-          // The popover opens above the footer, which shows the selected project.
           if (project.id !== selectedProject?.id) onSelectionChange({ kind: "project", id: project.id });
-          repositories.refresh(project.id);
-          setDialog({ kind: "repository", projectId: project.id });
+          showRepository(project);
         },
       },
       {
@@ -761,14 +801,7 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
-  // The shortcut and the palette open the selected project's Git popover; a folder outside Git has none.
-  useAppCommand(
-    "show_repositories",
-    () => {
-      if (selectedProject !== undefined) setDialog({ kind: "repository", projectId: selectedProject.id });
-    },
-    ready && selectedProject !== undefined && selectedRepository?.snapshot !== null,
-  );
+  useAppCommand("show_repositories", toggleRepository, gitAvailable);
   useAppCommand(
     "rename_project",
     () => {
@@ -822,6 +855,7 @@ export function ProjectSidebar({
         : { kind: "specification", id: chosen.id },
     );
     setDialog(chooseVisibility && opened !== undefined ? { kind: "visibility", project: opened } : null);
+    closeRepository();
     repositories.refresh(result.project_id);
     if (repositoryProject !== undefined) {
       repositories.refresh(repositoryProject.id);
@@ -1085,15 +1119,9 @@ export function ProjectSidebar({
             <RepositoryFooter
               project={selectedProject}
               entry={selectedRepository}
-              open={dialog?.kind === "repository" && dialog.projectId === selectedProject.id}
+              open={repositoryDock.visible && repositoryProjectId === selectedProject.id}
               buttonRef={repositoryButton}
-              onOpen={() => {
-                if (dialog?.kind === "repository") repositoryPopover.current?.requestClose();
-                else {
-                  repositories.refresh(selectedProject.id);
-                  setDialog({ kind: "repository", projectId: selectedProject.id });
-                }
-              }}
+              onOpen={toggleRepository}
             />
           )}
           {footerTrailing !== undefined && <span className="sidebar-footer-trailing">{footerTrailing}</span>}
@@ -1179,10 +1207,13 @@ export function ProjectSidebar({
           }}
         />
       )}
-      {dialog?.kind === "repository" && repositoryProject !== undefined && (
-        <RepositoryPopover
-          ref={repositoryPopover}
-          anchor={repositoryButton}
+      {repositoryProject !== undefined && repositoryDock.host !== null && createPortal(
+        <RepositoryPanel
+          key={repositoryProject.id}
+          ref={repositoryPanel}
+          focusReturn={repositoryButton}
+          visible={repositoryDock.visible}
+          moveControl={repositoryDock.moveControl}
           project={repositoryProject}
           entry={
             repositories.entries.get(repositoryProject.id) ?? {
@@ -1197,10 +1228,9 @@ export function ProjectSidebar({
           onCatalogChanged={catalog.reload}
           onWorktreeOpened={worktreeOpened}
           onWorktreeDeleted={worktreeDeleted}
-          onClose={() => {
-            setDialog(null);
-          }}
-        />
+          onClose={closeRepository}
+        />,
+        repositoryDock.host,
       )}
       {dialog?.kind === "archive" && presentation !== null && (
         <SpecificationArchiveDialog

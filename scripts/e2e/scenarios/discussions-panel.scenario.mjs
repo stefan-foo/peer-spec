@@ -62,8 +62,14 @@ async function postSpecificationComment(window, text) {
 }
 
 /** The same panel controls move their regions in a regular document and preserve the open thread. */
-async function swapPanelSides(window) {
-  await window.click(`${PANEL_THREAD} [data-region-move="panel"]`);
+async function movePanelSides(window) {
+  await window.evaluate(`document.querySelector('${PANEL_THREAD} [data-region-move="panel"]').focus()`);
+  await window.press("ArrowLeft");
+  await window.waitForSelector('#shell-panel[data-side="left"][data-state="column"]');
+  await window.click('.titlebar-content [data-focus-key="navigator-toggle"]');
+  await window.waitForSelector('#shell-navigator[data-side="left"][data-state="column"]');
+  await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');
+  await window.press("ArrowRight");
   await window.waitForSelector('#shell-panel[data-side="left"][data-state="column"]');
   await settled(window);
   const placement = await window.evaluate(`(() => {
@@ -77,7 +83,7 @@ async function swapPanelSides(window) {
     };
   })()`);
   if (!placement.opposite || !placement.captionAtRight) {
-    throw new StepFailure(`Swapped columns or caption controls are out of place: ${JSON.stringify(placement)}.`);
+    throw new StepFailure(`The docked columns or caption controls are out of place: ${JSON.stringify(placement)}.`);
   }
   await window.waitUntil("the same thread to remain open", () =>
     window.evaluateInFrame(`${PANEL_THREAD} iframe.content-surface-frame`, 'document.body.innerText.includes("E2E panel comment")'),
@@ -104,7 +110,10 @@ async function swapPanelSides(window) {
   await viewport(window, 1200, 800);
   await window.waitForSelector('#shell-navigator[data-side="right"][data-state="column"]');
   await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');
-  await window.press("Enter");
+  await window.press("ArrowLeft");
+  await window.click('.titlebar-content [data-focus-key="panel-toggle"]');
+  await window.evaluate(`document.querySelector('${PANEL_THREAD} [data-region-move="panel"]').focus()`);
+  await window.press("ArrowRight");
   await window.waitForSelector('#shell-panel[data-side="right"][data-state="column"]');
   await settled(window);
 }
@@ -128,7 +137,7 @@ export async function run(app) {
     }
     if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
     await window.screenshot("01-thread-beside-document");
-    await swapPanelSides(window);
+    await movePanelSides(window);
 
     // Expand discussion: the thread takes the document area, which is inert, with the list at its right end.
     await window.clickByName("Expand discussion", { role: "button" });

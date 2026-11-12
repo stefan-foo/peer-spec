@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   type SideRegionChoice,
+  activeDockRegions,
   clampWidth,
   documentMinimum,
   draggableMaximum,
@@ -84,4 +85,12 @@ describe("width priority", () => {
     expect(clampWidth(480, navigatorWidth)).toBe(360);
     expect(clampWidth(720, panelWidth)).toBe(520);
   });
+});
+
+it("docks Git beside Projects without moving Projects, then reveals Git when Projects moves away", () => {
+  const open = { navigator: true, panel: true, git: true };
+  expect(activeDockRegions({ navigator: "left", panel: "right", git: "left" }, ["git", "navigator", "panel"], open))
+    .toEqual({ left: "git", right: "panel" });
+  expect(activeDockRegions({ navigator: "right", panel: "right", git: "left" }, ["navigator", "git", "panel"], open))
+    .toEqual({ left: "git", right: "navigator" });
 });

@@ -13,14 +13,16 @@ import { describeFailure, hasHost } from "../ipc/host";
 import { type MoveDuration, type RegionPositions, first, play } from "./panelMotion";
 import { usePresentationPreferences } from "./usePresentationPreferences";
 import {
+  type DockRegion,
   type EffectiveLayout,
   type RegionPlacement,
   type RegionSide,
   type SideRegionChoice,
+  activeDockRegions,
   clampWidth,
   effectiveLayout,
+  gitWidth,
   navigatorWidth,
-  oppositeSide,
   panelWidth,
 } from "./windowLayout";
 
@@ -56,19 +58,23 @@ export interface LayoutRegions {
   navigator: RefObject<HTMLDivElement | null>;
   main: RefObject<HTMLDivElement | null>;
   panel: RefObject<HTMLElement | null>;
+  git: RefObject<HTMLElement | null>;
 }
 
 /** The window's layout state and what changes it (SPEC-015 DD-01). */
 export interface WorkspaceLayout {
   /** The side regions this window's width allows; `null` until the saved layout was read. */
   effective: EffectiveLayout | null;
-  /** The opposite edges occupied by the side regions in this window. */
+  /** The edges occupied by the docked tools in this window. */
   navigatorPlacement: RegionPlacement;
   panelPlacement: RegionPlacement;
+  gitPlacement: RegionPlacement;
   /** The navigator is shown: beside the document and open, or opened over the content. */
   navigatorVisible: boolean;
   /** The Discussions panel is open (saved) and not set aside for now ({@link setPanelAside}). */
   panelOpen: boolean;
+  /** Git is the active tool at its edge. */
+  gitVisible: boolean;
   /** The open thread takes the document area (REQ-086.4). */
   expanded: boolean;
   /** The window shows a specification, so it has a panel. */
@@ -88,6 +94,8 @@ export interface WorkspaceLayout {
   /** Opens the panel, or shows a panel set aside for now again, without saving. */
   openPanel: () => void;
   closePanel: () => void;
+  showGit: () => void;
+  closeGit: () => void;
   /**
    * Sets an open panel aside for now, or shows it again: it is hidden without saving and without
    * collapsing an expanded thread (a viewer in full screen). Opening or toggling it shows it again;
@@ -99,6 +107,7 @@ export interface WorkspaceLayout {
   /** Takes a width a divider settled on: shown at once, saved after a pause. */
   commitNavigatorWidth: (width: number) => void;
   commitPanelWidth: (width: number) => void;
+  commitGitWidth: (width: number) => void;
 }
 
 /**
@@ -116,7 +125,10 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
   const [saved, setSaved] = useState<SavedLayout | null>(hasHost() ? null : defaultLayout);
   const [failure, setFailure] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(true);
-  const [panelSide, setPanelSide] = useState<RegionSide>("right");
+  const [dockSides, setDockSides] = useState<Record<DockRegion, RegionSide>>({ navigator: "left", panel: "right", git: "right" });
+  const [dockOrder, setDockOrder] = useState<readonly DockRegion[]>(["navigator", "panel", "git"]);
+  const [gitOpen, setGitOpen] = useState(false);
+  const [gitWidthChoice, setGitWidthChoice] = useState(gitWidth.default);
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
   // The panel is hidden for now (`panelAside`), and closing it only hides it for now (`panelHeld`).
@@ -127,7 +139,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     setPanelAsideNow(aside);
   }, []);
   const width = useSyncExternalStore(subscribeToResize, windowWidth);
-  const { navigator: navigatorRegion, main: mainRegion, panel: panelRegion } = regions;
+  const { navigator: navigatorRegion, main: mainRegion, panel: panelRegion, git: gitRegion } = regions;
   const pendingMove = useRef<{
     positions: RegionPositions;
     duration: MoveDuration;
@@ -160,21 +172,26 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     [],
   );
 
+  const wantsNavigator = navigatorShown || peek;
+  const dockActive = activeDockRegions(dockSides, dockOrder, {
+    // In design mode a floating tool moves over the preview without changing the navigator column.
+    navigator: wantsNavigator && !floatPanel,
+    panel: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable && !panelAside,
+    git: gitOpen,
+  });
+  const navigatorActive = floatPanel ? wantsNavigator : dockActive[dockSides.navigator] === "navigator";
+  const panelActive = dockActive[dockSides.panel] === "panel";
+  const gitVisible = dockActive[dockSides.git] === "git";
   const navigatorChoice: SideRegionChoice | null =
-    saved === null ? null : { open: navigatorShown, width: saved.navigator_width };
+    saved === null ? null : { open: navigatorActive, width: saved.navigator_width };
   const panelChoice: SideRegionChoice | null =
-    saved === null
-      ? null
-      : {
-          open: saved.inline_chat_rail_expanded && panelAvailable,
-          width: saved.discussions_panel_width,
-        };
+    saved === null ? null : { open: panelActive, width: saved.discussions_panel_width };
   const effective =
     navigatorChoice === null || panelChoice === null
       ? null
-      : effectiveLayout(width, navigatorChoice, panelChoice, floatPanel);
+      : effectiveLayout(width, navigatorChoice, panelChoice, floatPanel, { open: gitVisible, width: gitWidthChoice });
   const navigatorPinnedNow = effective?.navigator.pinned ?? true;
-  const navigatorVisible = navigatorPinnedNow ? navigatorShown : peek;
+  const navigatorVisible = navigatorActive && (navigatorPinnedNow ? navigatorShown || peek : peek);
   // An overlay closes when the navigator fits beside the document again, so it is not open behind the column.
   if (navigatorPinnedNow && peek) setPeek(false);
   if (!panelAvailable && expanded) setExpandedState(false);
@@ -185,12 +202,12 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
       const active = document.activeElement;
       const focusKey = active instanceof HTMLElement ? (active.dataset["focusKey"] ?? null) : null;
       pendingMove.current = {
-        positions: first([navigatorRegion.current, mainRegion.current, panelRegion.current]),
+        positions: first([navigatorRegion.current, mainRegion.current, panelRegion.current, gitRegion.current]),
         duration,
         focusKey,
       };
     },
-    [navigatorRegion, mainRegion, panelRegion],
+    [navigatorRegion, mainRegion, panelRegion, gitRegion],
   );
   useLayoutEffect(() => {
     const pending = pendingMove.current;
@@ -212,25 +229,43 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     }
   });
 
-  const movePanel = useCallback((side: RegionSide) => {
-    if (side === panelSide) return;
+  const bringForward = useCallback((region: DockRegion) => {
+    setDockOrder((order) => order[0] === region ? order : [region, ...order.filter((tool) => tool !== region)]);
+  }, []);
+  const moveDock = (region: DockRegion, side: RegionSide) => {
+    if (side === dockSides[region]) return;
     move();
-    setPanelSide(side);
-  }, [move, panelSide]);
-  const moveNavigator = useCallback((side: RegionSide) => {
-    movePanel(oppositeSide(side));
-  }, [movePanel]);
+    if (region === "navigator") setPeek(true);
+    setDockSides((sides) => ({ ...sides, [region]: side }));
+    bringForward(region);
+  };
+  const showGit = useCallback(() => {
+    if (gitVisible) return;
+    move();
+    setGitOpen(true);
+    bringForward("git");
+  }, [gitVisible, move, bringForward]);
+  const closeGit = useCallback(() => {
+    if (!gitOpen) return;
+    move();
+    setGitOpen(false);
+  }, [gitOpen, move]);
 
   const toggleNavigator = useCallback(() => {
     move();
-    if (navigatorPinnedNow) setNavigatorShown((shown) => !shown);
+    if (!navigatorActive) {
+      setNavigatorShown(true);
+      setPeek(true);
+      bringForward("navigator");
+    } else if (navigatorPinnedNow) setNavigatorShown(false);
     else setPeek((open) => !open);
-  }, [move, navigatorPinnedNow]);
+  }, [move, navigatorActive, navigatorPinnedNow, bringForward]);
   const peekNavigator = useCallback(() => {
     if (navigatorPinnedNow) return;
     move();
     setPeek(true);
-  }, [move, navigatorPinnedNow]);
+    bringForward("navigator");
+  }, [move, navigatorPinnedNow, bringForward]);
   const closeNavigatorPeek = useCallback(() => {
     move();
     setPeek(false);
@@ -247,8 +282,9 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
         setPanelAsideNow(true);
         return;
       }
-      if (savedOpen === open && !(open && panelAside)) return;
+      if (savedOpen === open && !(open && (panelAside || !panelActive))) return;
       move();
+      if (open) bringForward("panel");
       setPanelAsideNow(false);
       // Showing a panel set aside again is not a new choice to save.
       if (savedOpen === open) return;
@@ -256,11 +292,11 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
       if (!open) setExpandedState(false);
       save({ inline_chat_rail_expanded: open });
     },
-    [saved, panelAside, panelHeld, move, save],
+    [saved, panelAside, panelHeld, panelActive, move, save, bringForward],
   );
   const togglePanel = useCallback(() => {
-    if (saved !== null) setPanelOpen(!saved.inline_chat_rail_expanded || panelAside);
-  }, [saved, panelAside, setPanelOpen]);
+    if (saved !== null) setPanelOpen(!panelActive);
+  }, [saved, panelActive, setPanelOpen]);
   const openPanel = useCallback(() => {
     setPanelOpen(true);
   }, [setPanelOpen]);
@@ -313,10 +349,12 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
 
   return {
     effective,
-    navigatorPlacement: { side: oppositeSide(panelSide), onMove: moveNavigator },
-    panelPlacement: { side: panelSide, onMove: movePanel },
+    navigatorPlacement: { side: dockSides.navigator, onMove: (side) => moveDock("navigator", side) },
+    panelPlacement: { side: dockSides.panel, onMove: (side) => moveDock("panel", side) },
+    gitPlacement: { side: dockSides.git, onMove: (side) => moveDock("git", side) },
     navigatorVisible,
-    panelOpen: (saved?.inline_chat_rail_expanded ?? false) && panelAvailable && !panelAside,
+    panelOpen: panelActive,
+    gitVisible,
     expanded,
     panelAvailable,
     failure,
@@ -328,10 +366,13 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     togglePanel,
     openPanel,
     closePanel,
+    showGit,
+    closeGit,
     setPanelAside,
     toggleExpanded,
     setExpanded,
     commitNavigatorWidth,
     commitPanelWidth,
+    commitGitWidth: setGitWidthChoice,
   };
 }

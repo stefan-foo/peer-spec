@@ -40,9 +40,9 @@ import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
 import { WindowControls } from "./WindowControls";
 import { windowChromeFor } from "./windowChrome";
-import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
+import { commandShortcutLabel, runAppCommand, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
-import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
+import { draggableMaximum, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -123,10 +123,12 @@ function Workspace({
   const navigatorRegion = useRef<HTMLDivElement>(null);
   const mainRegion = useRef<HTMLDivElement>(null);
   const panelRegion = useRef<HTMLElement>(null);
+  const gitRegion = useRef<HTMLElement>(null);
   const layout = useWorkspaceLayout(shownEntry?.kind === "specification", designMode, {
     navigator: navigatorRegion,
     main: mainRegion,
     panel: panelRegion,
+    git: gitRegion,
   });
   // A link in the shown document selects the document it points to, like a click in the sidebar.
   const openDocument = useCallback((specificationId: string, path: string) => {
@@ -171,6 +173,7 @@ function Workspace({
                   navigatorRegion={navigatorRegion}
                   mainRegion={mainRegion}
                   panelRegion={panelRegion}
+                  gitRegion={gitRegion}
                   selection={selection}
                   onSelectionChange={setSelection}
                   onSelectedEntryChange={setSelectedEntry}
@@ -202,6 +205,7 @@ function Workbench({
   navigatorRegion,
   mainRegion,
   panelRegion,
+  gitRegion,
   selection,
   onSelectionChange,
   onSelectedEntryChange,
@@ -213,6 +217,7 @@ function Workbench({
   navigatorRegion: RefObject<HTMLDivElement | null>;
   mainRegion: RefObject<HTMLDivElement | null>;
   panelRegion: RefObject<HTMLElement | null>;
+  gitRegion: RefObject<HTMLElement | null>;
   selection: CatalogSelection | null;
   onSelectionChange: (selection: CatalogSelection | null) => void;
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
@@ -221,6 +226,12 @@ function Workbench({
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [gitHost, setGitHost] = useState<HTMLElement | null>(null);
+  const [gitAvailable, setGitAvailable] = useState(false);
+  const attachGit = useCallback((node: HTMLElement | null) => {
+    gitRegion.current = node;
+    setGitHost(node);
+  }, [gitRegion]);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const shell = useRef<HTMLDivElement>(null);
   useRegionCycling(shell);
@@ -249,6 +260,7 @@ function Workbench({
     effective,
     navigatorPlacement,
     panelPlacement,
+    gitPlacement,
     navigatorVisible,
     panelAvailable,
     panelOpen,
@@ -281,6 +293,9 @@ function Workbench({
     setPanelAside(viewerFullScreen);
   }, [viewerFullScreen, setPanelAside]);
   const threadExpanded = expanded && !designMode && panelState !== "hidden";
+  const gitState: RegionState = fullScreen || threadExpanded || !layout.gitVisible
+    ? "hidden"
+    : effective?.git.pinned === true ? "column" : "overlay";
 
   // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
   // the controls that registered them from the keyboard and the host menu.
@@ -419,9 +434,11 @@ function Workbench({
 
   const navigatorRoom = navigatorState === "column" ? effective.navigator.width : 0;
   const panelRoom = panelState === "column" ? effective.panel.width : 0;
+  const gitRoom = gitState === "column" ? effective.git.width : 0;
   const shellStyle = {
     "--navigator-width": `${String(effective.navigator.width)}px`,
     "--panel-width": `${String(effective.panel.width)}px`,
+    "--git-width": `${String(effective.git.width)}px`,
   } as CSSProperties;
   const shownPath =
     shownEntry?.kind === "specification" ? (shownEntry.document?.relative_path ?? null) : null;
@@ -432,8 +449,11 @@ function Workbench({
       className="shell"
       data-chrome={chrome}
       data-navigator={navigatorState}
+      data-navigator-side={navigatorPlacement.side}
       data-panel={panelState}
       data-panel-side={panelPlacement.side}
+      data-git={gitState}
+      data-git-side={gitPlacement.side}
       data-design-mode={designMode || undefined}
       data-expanded={threadExpanded || undefined}
       style={shellStyle}
@@ -466,6 +486,14 @@ function Workbench({
           onOpenSpecificationDocument={onSelectionChange}
           onSelectedEntryChange={onSelectedEntryChange}
           projectActionsRef={projectActionsRef}
+          repositoryDock={{
+            host: gitHost,
+            visible: gitState !== "hidden",
+            show: layout.showGit,
+            close: layout.closeGit,
+            reportAvailable: setGitAvailable,
+            moveControl: <RegionMoveButton region="git" {...gitPlacement} />,
+          }}
           headerTrailing={<RegionMoveButton region="navigator" {...navigatorPlacement} />}
           footerTrailing={
             <IconButton
@@ -485,7 +513,7 @@ function Workbench({
           side={navigatorPlacement.side}
           width={effective.navigator.width}
           limits={navigatorWidth}
-          maximum={draggableMaximum(layout.windowWidth, panelRoom, navigatorWidth)}
+          maximum={draggableMaximum(layout.windowWidth, panelRoom + gitRoom, navigatorWidth)}
           property="--navigator-width"
           target={shell}
           onCommit={layout.commitNavigatorWidth}
@@ -518,6 +546,19 @@ function Workbench({
           needsYou={needsYou}
           panelOpen={panelState !== "hidden"}
           onTogglePanel={togglePanel}
+          gitControl={gitAvailable && !fullScreen && !threadExpanded && (
+            <IconButton
+              variant="toolbar"
+              label="Git"
+              aria-pressed={gitState !== "hidden"}
+              aria-controls="shell-git"
+              data-focus-key="git-toggle"
+              shortcut={commandShortcutLabel("show_repositories")}
+              icon={<Icon name="branch" />}
+              onClick={() => runAppCommand("show_repositories")}
+            />
+          )}
+          gitSide={gitPlacement.side}
           onSelectSpecification={selectSpecification}
           onShowProject={showProject}
           onOpenAgentDiscussion={openWaiting}
@@ -562,7 +603,7 @@ function Workbench({
               side={panelPlacement.side}
               width={effective.panel.width}
               limits={panelWidth}
-              maximum={draggableMaximum(layout.windowWidth, navigatorRoom, panelWidth)}
+              maximum={draggableMaximum(layout.windowWidth, navigatorRoom + gitRoom, panelWidth)}
               property="--panel-width"
               target={shell}
               onCommit={layout.commitPanelWidth}
@@ -595,6 +636,29 @@ function Workbench({
               />
             )}
           </aside>
+          {gitState === "column" && (
+            <RegionDivider
+              label="Git panel width"
+              region="git"
+              side={gitPlacement.side}
+              width={effective.git.width}
+              limits={gitWidth}
+              maximum={draggableMaximum(layout.windowWidth, navigatorRoom + panelRoom, gitWidth)}
+              property="--git-width"
+              target={shell}
+              onCommit={layout.commitGitWidth}
+            />
+          )}
+          <aside
+            ref={attachGit}
+            id="shell-git"
+            className="shell-panel shell-git"
+            aria-label="Git panel"
+            data-state={gitState}
+            data-side={gitPlacement.side}
+            data-hidden-region={gitState === "hidden" || undefined}
+            inert={gitState === "hidden"}
+          />
           {/* Only a panel beside the reader is tethered to it; one floating over it is not. */}
           <DiscussionTetherLayer
             beside={panelState === "column" && !threadExpanded}
