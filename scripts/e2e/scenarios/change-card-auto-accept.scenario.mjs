@@ -91,9 +91,15 @@ export async function run(app) {
 
   await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((button) => button.textContent.trim() === "Undo")?.click()`);
   await window.waitUntil("design.md to come back", () => existsSync(designFile) && readFileSync(designFile, "utf8") === design, { timeout: 30_000 });
-  // The change reads Undone; the Undo itself is a second card of the thread, accepted, with its own Undo.
-  await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[1].header.includes("Accepted"), "the first card to read Undone beside the Undo's own card");
+  // The older change is a summary; the Undo itself is a second card with its own details.
+  await waitForCards(window, 2, (cards) => cards[0].buttons.includes("Show changes") && cards[1].header.includes("Accepted"), "the older summary beside the Undo's own card");
+  await window.waitUntil("the older change to read Undone without loading evidence", () => window.evaluate(`(() => {
+    const card = document.querySelector(${JSON.stringify(CARD)});
+    return card.querySelector('.proposal-secondary')?.textContent === 'Undone' && !card.innerText.includes('Loading suggestion');
+  })()`));
   await window.screenshot("05-undone");
+  await window.clickByName("Show changes", { role: "button" });
+  await waitForCards(window, 2, (cards) => cards[0].header.includes("Undone") && cards[0].files === 1, "the older change to load its file when opened");
 
   // Elsewhere: a file the agent wrote outside the specification folder is a plain row of the turn change's card, after
   // the specification's files: its name and the Added mark, no lines, no Undo of its own, no helper text.

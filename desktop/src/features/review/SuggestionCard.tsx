@@ -65,11 +65,14 @@ export function SuggestionNotices({
  */
 export function SuggestionCard({
   row,
+  latest,
   view,
   review,
   onFullReview,
 }: {
   row: ProposalRow;
+  /** Only the latest accepted card loads its full evidence automatically. */
+  latest: boolean;
   view: ReviewView;
   review: DiscussionReview;
   resolution: SuggestionResolution | null;
@@ -80,9 +83,13 @@ export function SuggestionCard({
   const presentation = view.presentations.get(id);
   const navigation = useReviewNavigation();
   const record = useRef<HTMLElement>(null);
+  // The user's own fold or unfold wins over the core's default.
+  const [foldedByUser, setFoldedByUser] = useState<boolean | null>(null);
+  const accepted = row.status === "Accepted";
+  const wantsDetails = row.is_outstanding || (accepted && (latest || foldedByUser === false));
   useEffect(() => {
-    review.want(id);
-  }, [review, id]);
+    if (wantsDetails) review.want(id);
+  }, [review, id, wantsDetails]);
   const request = navigation?.discussion;
   useEffect(() => {
     if (request?.proposalId === id && request.conversationId === row.conversation_id) {
@@ -91,11 +98,10 @@ export function SuggestionCard({
     }
   }, [request, id, row.conversation_id]);
   const failure = view.failure?.proposalId === id ? view.failure.message : null;
-  // The user's own fold or unfold wins over the core's default (folded once the chat moved on).
-  const [foldedByUser, setFoldedByUser] = useState<boolean | null>(null);
+  const showCard = row.is_outstanding || (accepted && (latest || foldedByUser !== null));
   const model = useMemo(
-    () => (presentation?.transcript.shows_card === true ? changeCardModel(presentation) : null),
-    [presentation],
+    () => (showCard && presentation?.transcript.shows_card === true ? changeCardModel(presentation) : null),
+    [presentation, showCard],
   );
   const folded = foldedByUser ?? presentation?.transcript.starts_collapsed === true;
   // Only an applied change folds; a card that waits for a decision stays open.
@@ -141,7 +147,18 @@ export function SuggestionCard({
           >
             Review exact source
           </Button>
-          {canOfferRevert(row) && (
+          {accepted && !latest && foldedByUser !== false && (
+            <Button
+              variant="borderless"
+              aria-expanded={false}
+              onClick={() => {
+                setFoldedByUser(false);
+              }}
+            >
+              Show changes
+            </Button>
+          )}
+          {wantsDetails && presentation !== undefined && canOfferRevert(row) && (
             <RevertButton summary={row} review={review} busy={view.deciding !== null} />
           )}
         </div>
@@ -149,7 +166,7 @@ export function SuggestionCard({
       {presentation?.may_contain_rejected != null && (
         <p className="proposal-caption">May still contain changes from the rejected suggestion</p>
       )}
-      {presentation === undefined && (
+      {wantsDetails && presentation === undefined && (
         <SuggestionUnavailable
           proposalId={id}
           review={review}
