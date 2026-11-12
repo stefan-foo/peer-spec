@@ -266,7 +266,12 @@ function runningSummary(model: WorkLineModel): string {
  * same place, "Stopped after 41s", with the partial
  * answer it kept muted below; it is not a failure.
  */
-function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFailureAction[] = []): string {
+function workMarkup(
+  runId: string,
+  model: WorkLineModel,
+  actions: readonly RunFailureAction[] = [],
+  afterSteer?: string,
+): string {
   if (!model.visible) return "";
   const failed = model.failure !== null;
   const stopped = model.stopped !== null;
@@ -309,7 +314,8 @@ function workMarkup(runId: string, model: WorkLineModel, actions: readonly RunFa
         ? " is-stopped"
         : "";
   const failure = model.failure === null ? "" : failureMarkup(model.failure, actions);
-  return `<div class="discussion-work${state}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${workStepsMarkup(model.steps, model.active)}${failure}</ol></div>${interim}`;
+  const section = afterSteer === undefined ? "" : ` work-after-${escapeText(afterSteer)}`;
+  return `<div class="discussion-work${state}${section}" id="work-${escapeText(runId)}">${summary}${status}<ol class="discussion-work-steps">${workStepsMarkup(model.steps, model.active)}${failure}</ol></div>${interim}`;
 }
 
 /** Active work has a stable placeholder; its changing content is sent separately to the renderer. */
@@ -317,24 +323,58 @@ function staticWorkMarkup(
   runId: string,
   model: WorkLineModel,
   actions: readonly RunFailureAction[] = [],
+  afterSteer?: string,
 ): string {
   return workMarkup(
     runId,
     model.active ? { ...model, steps: [], startedAt: null, interim: null, interimHtml: null } : model,
     actions,
+    model.active ? afterSteer : undefined,
   );
+}
+
+/** Steers are placed in message order, using the posted time and the retained order of work. */
+function workSections(
+  steps: WorkLineModel["steps"],
+  messages: readonly Message[],
+  steeredIds: readonly string[],
+) {
+  let from = 0;
+  const before = messages
+    .filter((message) => steeredIds.includes(message.id))
+    .map((message) => {
+      const at = Date.parse(message.recorded_at);
+      // Keep the observed prefix together, including commentary inserted before a previously logged
+      // step. A start wins over a completion so an in-flight command stays where it began.
+      let end = steps.length;
+      while (end > from) {
+        const observedAt = steps[end - 1]?.observedAt;
+        if (observedAt != null && observedAt < at) break;
+        end -= 1;
+      }
+      const section = { steer: message.id, steps: steps.slice(from, end) };
+      from = end;
+      return section;
+    });
+  return { before, tail: steps.slice(from) };
 }
 
 /** The latest active work bodies, updated without replacing messages or their inline change cards. */
 export function transcriptWorkUpdates(
   work: ReadonlyMap<string, WorkLineModel> | undefined,
   working: TranscriptMarkers["working"],
+  messages: readonly Message[] = [],
+  steeredMessages?: TranscriptMarkers["steeredMessages"],
 ): readonly { runId: string; markup: string }[] {
   const updates = [...(work ?? [])].flatMap(([runId, model]) =>
     model.active ? [{ runId, markup: workMarkup(runId, model) }] : [],
   );
-  if (working?.work.active === true)
-    updates.push({ runId: working.runId, markup: workMarkup(working.runId, working.work) });
+  if (working?.work.active === true) {
+    const { runId, work: model } = working;
+    const steers = steeredMessages?.get(runId);
+    const steps = steers?.length ? workSections(model.steps, messages, steers).tail : model.steps;
+    updates.push({ runId, markup: workMarkup(runId, { ...model, steps }) });
+  }
   return updates;
 }
 
@@ -375,7 +415,7 @@ export interface TranscriptMarkers {
    * REQ-113.3). Another person's answers have none until the message carries it.
    */
   reasoning?: ReadonlyMap<string, string> | undefined;
-  /** Confirmed in-turn messages by run, which keep the run's work before its first steering message. */
+  /** Confirmed in-turn messages by run, interleaved with the run's observed work. */
   steeredMessages?: ReadonlyMap<string, readonly string[]> | undefined;
   /** Submitted question forms keyed by their human message, read from retained run evidence. */
   questionAnswers?: ReadonlyMap<string, readonly AgentQuestionAnswer[]> | undefined;
@@ -665,7 +705,7 @@ function messageMarkup(
   checkouts: ReadonlyMap<string, string> | undefined,
   modelNames: ReadonlyMap<string, string> | undefined,
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
-  separateWork: boolean,
+  remainingWork: WorkLineModel | undefined,
 ): string {
   // Peer Spec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
@@ -742,7 +782,7 @@ function messageMarkup(
   // The quote cards follow an agent's work (which the renderer expects first) and lead the text; the links to
   // side chats end the body.
   const body =
-    `<div class="discussion-message-body">${agent && !separateWork ? staticWorkMarkup(message.id, agentWork) : ""}` +
+    `<div class="discussion-message-body">${agent ? staticWorkMarkup(message.id, remainingWork ?? agentWork) : ""}` +
     `${viewerContextsMarkup(message.viewer_contexts)}${excerptRepliesMarkup(message.excerpt_replies)}${messageBody}${sideChatsMarkup(message.id, message.side_chats)}</div>`;
   const open = `<article id="message-${escapeText(message.id)}" class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
   // Agent answers are unboxed under their name; people's messages are bubbles with the avatar beside.
@@ -758,12 +798,28 @@ function workingMarkup(
   runId: string,
   work: WorkLineModel,
   actions: readonly RunFailureAction[] | undefined,
+  afterSteer?: string,
 ): string {
   const meta = work.active || work.failure !== null || work.stopped !== null ? "" : workMeta("Work", work);
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
     `<header><strong>${escapeText(agentLabel)}</strong>${meta}</header>` +
-    `<div class="discussion-message-body">${staticWorkMarkup(runId, work, actions)}</div></div></article>`
+    `<div class="discussion-message-body">${staticWorkMarkup(runId, work, actions, afterSteer)}</div></div></article>`
+  );
+}
+
+/** Earlier steps use a separate article at the steering boundary. */
+function priorWorkMarkup(
+  runId: string,
+  steer: string,
+  steps: WorkLineModel["steps"],
+  active: boolean,
+): string {
+  return (
+    `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
+    `<header><strong>${escapeText(agentLabel)}</strong></header>` +
+    `<div class="discussion-message-body"><div class="discussion-work" id="work-${escapeText(runId)}:${escapeText(steer)}">` +
+    `<ol class="discussion-work-steps">${workStepsMarkup(steps, active)}</ol></div></div></div></article>`
   );
 }
 
@@ -787,7 +843,7 @@ function peerTurnMarkup(turn: PeerAgentTurn): string {
 
 /**
  * The transcript of `messages` in their given (submission) order, with the agents' `work` by message.
- * A run with confirmed steering keeps its work before the first such message, also after completion.
+ * Confirmed steering separates the same run's work, also after completion.
  * `shared` says the specification is shared or
  * joined. Saved messages from other people retain the same colours, avatars, grouping and reply labels
  * after sharing ends.
@@ -803,17 +859,26 @@ export function transcriptMarkup(
   const showPeople = shared || hasOtherParticipants(messages);
   const byId = new Map(messages.map((message) => [message.id, message]));
   const workBefore = new Map<string, string[]>();
-  const separateWork = new Set<string>();
+  const remainingWork = new Map<string, WorkLineModel>();
+  let liveAfterSteer: string | undefined;
   for (const [runId, steeredMessages] of markers.steeredMessages ?? []) {
-    if (byId.get(runId)?.person.is_self === false) continue;
-    const firstSteer = messages.find((message) => steeredMessages.includes(message.id));
+    if (steeredMessages.length === 0 || byId.get(runId)?.person.is_self === false) continue;
     const live = markers.working?.runId === runId ? markers.working : null;
     const model = live?.work ?? work.get(runId);
-    if (firstSteer === undefined || model?.visible !== true) continue;
-    const articles = workBefore.get(firstSteer.id) ?? [];
-    articles.push(workingMarkup(runId, model, live?.actions));
-    workBefore.set(firstSteer.id, articles);
-    separateWork.add(runId);
+    if (model?.visible !== true) continue;
+    const { before, tail } = workSections(model.steps, messages, steeredMessages);
+    if (before.length === 0) continue;
+    for (const { steer, steps } of before) {
+      const articles = workBefore.get(steer) ?? [];
+      if (steps.length > 0) articles.push(priorWorkMarkup(runId, steer, steps, model.active));
+      workBefore.set(steer, articles);
+    }
+    if (live !== null) liveAfterSteer = before.at(-1)?.steer;
+    remainingWork.set(runId, {
+      ...model,
+      steps: tail,
+      visible: live !== null || tail.length > 0,
+    });
   }
   const articles = messages
     .map(
@@ -831,14 +896,15 @@ export function transcriptMarkup(
           markers.checkouts,
           markers.modelNames,
           markers.questionAnswers?.get(message.id),
-          separateWork.has(message.id),
+          remainingWork.get(message.id),
         ),
     )
     .join("");
   const peers = (markers.peerTurns ?? []).map(peerTurnMarkup).join("");
+  const live = markers.working;
   const working =
-    markers.working === null || separateWork.has(markers.working.runId)
+    live === null
       ? ""
-      : workingMarkup(markers.working.runId, markers.working.work, markers.working.actions);
+      : workingMarkup(live.runId, remainingWork.get(live.runId) ?? live.work, live.actions, liveAfterSteer);
   return `<section class="discussion-transcript">${articles}${peers}${working}</section>`;
 }

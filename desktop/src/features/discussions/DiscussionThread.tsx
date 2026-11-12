@@ -406,6 +406,7 @@ export function DiscussionThread({
   const peerTurns = usePeerAgentTurns(shared ? specificationId : null, selectedId, sharing);
   const workLines = work?.work;
   const reasoning = work?.reasoning;
+  const steeredMessages = work?.steeredMessages;
   // Answers store the model's id ("haiku" or the full "claude-haiku-5-5"); the transcript names it as
   // the picker does ("Haiku 5.5").
   const { setup, pickable } = useAgentModels();
@@ -427,7 +428,7 @@ export function DiscussionThread({
       : transcriptMarkup(messages, workLines, messageSpans, shared, {
           working,
           reasoning,
-          steeredMessages: work?.steeredMessages,
+          steeredMessages,
           questionAnswers: work?.questionAnswers,
           ownPin,
           checkouts,
@@ -439,7 +440,10 @@ export function DiscussionThread({
     () => (selectedId === null || markup === null ? null : { document: transcriptKey(selectedId), markup }),
     [selectedId, markup],
   );
-  const workUpdates = useMemo(() => transcriptWorkUpdates(workLines, working), [workLines, working]);
+  const workUpdates = useMemo(
+    () => transcriptWorkUpdates(workLines, working, messages, steeredMessages),
+    [workLines, working, messages, steeredMessages],
+  );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
   const [retrying, setRetrying] = useState<string | null>(null);

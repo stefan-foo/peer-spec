@@ -50,6 +50,8 @@ export interface WorkLineModel {
   steps: readonly {
     id: string | null;
     kind: RunWorkStepKind;
+    /** The first available observation of this step, for placing it among transcript messages. */
+    observedAt: number | null;
     /** The verb column of the step list ("Thought", "Read", "Searched", "Ran", "Edited"); empty for a notice and commentary. */
     verb: string;
     label: string;
@@ -271,6 +273,7 @@ export function workLineModel(
     steps: reported.map((step, index) => ({
       id: step.id ?? null,
       kind: step.kind,
+      observedAt: instant(step.started_at) ?? instant(step.ended_at),
       verb: stepVerb(step, active),
       label: step.label,
       detail:

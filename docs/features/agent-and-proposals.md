@@ -603,7 +603,7 @@ Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::proj
 
 ## Follow-ups: send after this turn
 
-Steering messages stay after the run's existing work article while it runs, after completion and when reopening the discussion. The final answer keeps its recorded position after the steering messages. The work article remains one consolidated disclosure; individual streaming chunks are not split around messages.
+Each confirmed steering message separates earlier agent activity from later activity in the same run. Commentary and command groups keep their observed order while the run is active, after completion and when reopening the discussion. The current work status and streamed answer appear below the latest steer, followed by the posted answer when the run finishes. A command that spans a steer stays where it began.
 
 Focused steering validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- steering follow_ups capture::attachments steer`; from `desktop/`, `npx vitest run src/features/composer src/features/discussions/transcriptMarkup.test.ts src/features/discussions/useTranscriptWork.test.ts`; rebuilt Windows app: `node scripts/e2e/run.mjs default-steering composer-attachments-send steer-now stop-turn`.
 

@@ -6,8 +6,9 @@
 //! among the turn's other work steps.
 use super::{FINAL_LIMIT, preview::text as preview_text};
 use crate::WorkbenchError;
-use crate::agent::work_steps::{RunWorkStepKind, StepUpdate};
+use crate::agent::work_steps::{PositionedStep, RunWorkStepKind, StepUpdate};
 use crate::agent::{ProviderKind, unavailable};
+use std::time::SystemTime;
 
 /// One turn's text messages. A message that is only whitespace is neither an answer nor
 /// commentary.
@@ -24,6 +25,7 @@ struct Part {
     /// recorded when the message began, plus the commentary steps of earlier messages inserted
     /// since. It settles only after the work that followed it was recorded.
     position: usize,
+    started_at: SystemTime,
     /// The text changed since it was last recorded as commentary (or never was).
     unrecorded: bool,
     /// Its commentary step is among the work steps, so a change updates it where it is.
@@ -49,7 +51,7 @@ impl TextSegments {
         key: &str,
         delta: &str,
         steps: usize,
-    ) -> Result<Vec<(usize, StepUpdate)>, WorkbenchError> {
+    ) -> Result<Vec<PositionedStep>, WorkbenchError> {
         if delta.is_empty() {
             return Ok(Vec::new());
         }
@@ -69,7 +71,7 @@ impl TextSegments {
         key: &str,
         text: &str,
         steps: usize,
-    ) -> Result<Vec<(usize, StepUpdate)>, WorkbenchError> {
+    ) -> Result<Vec<PositionedStep>, WorkbenchError> {
         let part = self.part(key, steps);
         let previous = part.text.len();
         if part.text != text {
@@ -101,6 +103,7 @@ impl TextSegments {
                     key: key.to_owned(),
                     text: String::new(),
                     position: steps,
+                    started_at: SystemTime::now(),
                     unrecorded: false,
                     inserted: false,
                 });
@@ -128,7 +131,7 @@ impl TextSegments {
 
     /// Commentary steps for the changed messages before the last one with text, with their
     /// positions. App metadata is supplied independently through a tool.
-    fn commentary(&mut self) -> Vec<(usize, StepUpdate)> {
+    fn commentary(&mut self) -> Vec<PositionedStep> {
         let Some(last) = self.last() else {
             return Vec::new();
         };
@@ -140,10 +143,14 @@ impl TextSegments {
             }
             part.unrecorded = false;
             let id = format!("{}-text-{}", self.provider.id(), part.key);
-            let Some(step) = commentary_step(id, &part.text) else {
+            let Some(update) = commentary_step(id, &part.text) else {
                 continue;
             };
-            steps.push((part.position, step));
+            steps.push(PositionedStep {
+                position: part.position,
+                started_at: part.started_at,
+                update,
+            });
             if !std::mem::replace(&mut part.inserted, true) {
                 // The new step moves every later message's place by one.
                 for later in &mut self.parts[index + 1..] {
@@ -176,10 +183,10 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
 mod tests {
     use super::*;
 
-    fn details(steps: &[(usize, StepUpdate)]) -> Vec<&str> {
+    fn details(steps: &[PositionedStep]) -> Vec<&str> {
         steps
             .iter()
-            .map(|(_, step)| step.detail.as_deref().unwrap())
+            .map(|step| step.update.detail.as_deref().unwrap())
             .collect()
     }
 
@@ -196,9 +203,9 @@ mod tests {
         assert!(text.append("2", "\n ", 1).unwrap().is_empty());
         let steps = text.append("3", "I refined", 2).unwrap();
         assert_eq!(details(&steps), ["Now check the variant."]);
-        assert_eq!(steps[0].1.id, "opencode-text-1");
-        assert_eq!(steps[0].1.kind, RunWorkStepKind::Commentary);
-        assert!(steps[0].1.started && steps[0].1.ended);
+        assert_eq!(steps[0].update.id, "opencode-text-1");
+        assert_eq!(steps[0].update.kind, RunWorkStepKind::Commentary);
+        assert!(steps[0].update.started && steps[0].update.ended);
         assert!(text.append("3", " the room.", 2).unwrap().is_empty());
         // Earlier messages are retained as commentary; only the newest remains provisional.
         assert_eq!(text.answer(), "I refined the room.");
@@ -212,17 +219,17 @@ mod tests {
         text.append("1", "Reading the plan.", 0).unwrap();
         // One step (a read) was recorded before the second message began: [read].
         let steps = text.append("2", "Then the room.", 1).unwrap();
-        assert_eq!(steps[0].0, 0);
+        assert_eq!(steps[0].position, 0);
         // [first, read]; two more steps follow before the third message begins:
         // [first, read, x, y]. The second message goes in after the read, before x.
         let steps = text.append("3", "Done.", 4).unwrap();
         assert_eq!(details(&steps), ["Then the room."]);
-        assert_eq!(steps[0].0, 2);
+        assert_eq!(steps[0].position, 2);
         // An update of an inserted step keeps its place: [first, read, second, x, y].
         let steps = text.replace("1", "Reading the plan first.", 5).unwrap();
         assert_eq!(details(&steps), ["Reading the plan first."]);
-        assert_eq!(steps[0].0, 0);
-        assert_eq!(text.append("4", "More.", 5).unwrap()[0].0, 5);
+        assert_eq!(steps[0].position, 0);
+        assert_eq!(text.append("4", "More.", 5).unwrap()[0].position, 5);
     }
 
     #[test]
@@ -248,7 +255,7 @@ mod tests {
         );
         let steps = text.replace("a", "Reading it first.", 1).unwrap();
         assert_eq!(details(&steps), ["Reading it first."]);
-        assert_eq!(steps[0].1.id, "opencode-text-a");
+        assert_eq!(steps[0].update.id, "opencode-text-a");
         assert!(text.answer().starts_with("Answer\n<!-- peer-spec"));
     }
 
