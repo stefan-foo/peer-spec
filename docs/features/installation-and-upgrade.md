@@ -39,6 +39,60 @@ An installed build checks its **update feed** for a newer version and installs i
 
 You can still update without the updater: install a newer release over the existing one. Close Peer Spec first, or let the installer close it.
 
+### Background reinstall on Windows
+
+The repository's `$install` skill defaults to reinstalling the app only. It reuses a verified current
+installer when possible; extensions are included when requested. Routine reinstalls use native
+NSIS silent mode, so you can continue working in other applications without mouse or keyboard
+automation. Quit Peer Spec normally first and do not reopen it until the command finishes. The
+script refuses a running Peer Spec process or another installer; it never force-quits either.
+NSIS itself can close a process started during installation, which is why Peer Spec must stay closed.
+
+After verifying the installer and its source, run:
+
+```powershell
+pwsh scripts/install-windows.ps1 -Installer $verifiedInstaller -InstallerSha256 $verifiedSha256 -InstallDirectory $existingInstallDirectory
+```
+
+The checksum must identify an already trusted artifact, not establish trust by itself. The script
+requires the existing installation directory, keeps shortcuts, creates and verifies a unique backup
+under `.build/application-backups/`, and compares the installed executable, probe, CEF library and
+notices with the actual installer contents. It leaves the app closed to avoid taking focus. Its JSON
+receipt records the artifact, destination, backup and installed extensions. A file check does not
+verify app startup; launch from the existing shortcut when convenient.
+
+For requested extensions, build their packages as described in [Extensions](extensions.md), then
+build the small headless installer with the existing Windows environment and caches:
+
+```powershell
+$ToolName = 'build-extension-installer'
+. ./scripts/windows-build-environment.ps1
+Initialize-WindowsBuildEnvironment
+cargo build --release --locked -p peer-spec-core --features specta --bin peer-spec-install-extensions
+```
+
+Pass the resulting executable as `-ExtensionInstaller`, the existing `-DataDirectory`, and matching
+`-PluginPackage` / `-PluginSha256` arrays to `install-windows.ps1`. The headless tool uses the core's
+normal non-waiting data-directory lock, package validation and replacement behavior. A new usable
+extension starts enabled; a replacement retains its disabled preference. All packages are checked
+before the first install, but the batch is not one transaction. Normal workbench startup recovery
+and migrations can run; the script backs up the database and extension state first.
+
+If the app was already upgraded, the tool can install just the requested extensions:
+
+```powershell
+& $extensionInstaller --data-directory $existingDataDirectory --package $approvedPackage $approvedSha256
+```
+
+Use only explicitly approved packages and retain a data backup before this direct invocation.
+An in-use data directory is refused. No GUI, debugging port or network listener is needed, and the
+tool never edits the extension registry directly.
+
+Focused validation: `python scripts/test-install-windows.py` and
+`pwsh scripts/test-core.ps1 -p peer-spec-core --bin peer-spec-install-extensions`.
+The preflight checks do not execute a live installer; verify actual silent replacement separately
+when no other installer or Peer Spec process is running.
+
 ## Uninstall
 
 Open Windows **Settings → Apps → Installed apps**, find **Peer Spec** and choose **Uninstall**, or run `uninstall.exe` in the installation folder (`/S` runs it silently). It needs no administrator rights and removes the program files, the Start menu shortcut and the installer's registry entries.

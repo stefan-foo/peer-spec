@@ -1,13 +1,77 @@
 # Windows
 
-Read `scripts/package-windows.ps1`, `crates/peer-spec-desktop/tauri.package-windows.conf.json` and the Windows sections of `docs/features/installation-and-upgrade.md`.
+Read `scripts/install-windows.ps1`, `scripts/package-windows.ps1`,
+`crates/peer-spec-desktop/tauri.package-windows.conf.json`, and the Windows installation guide.
 
-Use a verified current NSIS installer, or build once from the repository root with `pwsh scripts/package-windows.ps1`. `-SkipFrontend` is appropriate only when `desktop/dist` is known current. The script prints the exact output path, normally `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\Peer Spec_<version>_x64-unsigned-internal-setup.exe`. Do not substitute the debug executable from `run-desktop.ps1` for the installer. Existing approved pinned packaging inputs may be fetched by this script; do not introduce new dependencies.
+## Prepare once
 
-Discover the actual installed location and launch options from the existing shortcut, running executable or per-user uninstall registration. The default is `%LOCALAPPDATA%\Peer Spec`, but the user can choose another directory. Preserve that choice; do not uninstall first or assume the default is the current target.
+Discover the actual destination and launch arguments from the existing shortcut, executable or
+per-user uninstall registration. Preserve the data-directory choice from arguments or `PEERSPEC_HOME`.
+Do not infer the installation destination from a sandbox-redirected `LOCALAPPDATA` value.
 
-Before upgrade, verify the installer with the documented dependency gate and available archive inspection: `python scripts/test-dependency-gate.py`, then `7z l <installer>`. Confirm the containment probe, CEF runtime and third-party notices are present and WebView2 is absent. If required inspection tooling is missing, report it rather than installing a tool without approval.
+Use a current verified NSIS artifact, or build once with `pwsh scripts/package-windows.ps1`.
+`-SkipFrontend` is only for a frontend already known current. Do not substitute a debug executable.
+Record the successful source/build evidence and artifact SHA-256 so later reinstalls can reuse it.
+Approved pinned inputs may be fetched by the script; add no dependencies.
 
-Close the existing app through its normal UI, retaining unfinished work. Copy the existing program directory to a unique `.build/application-backups/` subdirectory and verify that copy before running the installer. Upgrade over the existing installation using its per-user flow, retaining its directory and preferences. Use computer-use tooling for installer UI decisions; do not allow an installer to force-close active work. Do not use the uninstaller or select data deletion.
+Before the first use of a new build, run `python scripts/test-dependency-gate.py` and inspect it with
+`7z l <installer>`: app, probe, CEF and third-party notices must be present, WebView2 absent. Verify
+the generated updater signature when available. Reuse this evidence for unchanged bytes rather
+than repeating the checks. Do not install inspection tools without approval.
 
-Installation replaces program files only. Keep `~/.peerspec`, any `PEERSPEC_HOME` or `--data-directory` override, and app settings intact. Check successful installer completion and the installed executable, probe, CEF and notices, then launch the installed executable or verified existing shortcut and inspect the real app window. Retain the backup; recovering program files does not reverse database migrations on launch.
+## Background reinstall (default)
+
+Peer Spec and any existing installer must be closed. Do not reopen Peer Spec until replacement ends;
+NSIS itself can close a process started during installation. Other applications can remain in use.
+Never force-close active work, use the uninstaller, or choose data deletion.
+
+Run from the repository, with the existing destination and the checksum of the verified artifact:
+
+```powershell
+pwsh scripts/install-windows.ps1 -Installer $verifiedInstaller -InstallerSha256 $verifiedSha256 -InstallDirectory $existingInstallDirectory
+```
+
+The script backs up and verifies the program files, uses NSIS `/S /UPDATE /NS` with the existing
+directory, verifies installed files against the packaged files, and writes a JSON receipt in the
+backup directory. Do not compare with the raw Cargo executable: Tauri patches the packaged copy.
+It does not launch the app or take mouse/keyboard focus. Preserve any previous shortcut arguments.
+
+## Plugins (only when requested)
+
+Obtain the requested extension package from its publisher.
+
+Build the headless tool with the existing environment and shared target directory:
+
+```powershell
+$ToolName = 'build-extension-installer'
+. ./scripts/windows-build-environment.ps1
+Initialize-WindowsBuildEnvironment
+cargo build --release --locked -p peer-spec-core --features specta --bin peer-spec-install-extensions
+```
+
+The result is `$env:CARGO_TARGET_DIR/release/peer-spec-install-extensions.exe`. `specta` matches
+the desktop core's feature set so its compilation can be reused. It introduces no dependency.
+
+Add `-DataDirectory`, matching `-PluginPackage` and `-PluginSha256` arrays, and `-ExtensionInstaller`
+to `install-windows.ps1`. Supply only packages explicitly requested and approved by the user,
+with checksums from the verified build; a checksum alone does not establish publisher trust.
+The script backs up extension state and the database. The core validates all packages first and
+installs them under its exclusive data-directory lock. A new usable plugin starts enabled;
+replacements preserve disabled preferences. Check each returned `problem` and `enabled` value.
+
+When the app was already replaced, keep the existing verified backup and invoke only the tool:
+
+```powershell
+& $extensionInstaller --data-directory $existingDataDirectory --package $approvedPackage $approvedSha256
+```
+
+Repeat `--package <path> <sha256>` for more packages. Preserve a database/extension backup first.
+The normal workbench startup can perform recovery and schema upgrades. An in-use directory is
+refused; do not work around it, alter the registry manually, or expose a debug port.
+
+## Finish
+
+Report receipt, artifact, destination, backup and plugin state. Default to leaving the app closed
+while the user works. Verify startup from the installed location with the original launch choices
+when requested or when the user resumes a paused UI check; report it as unverified otherwise.
+Do not claim an extension viewer works solely from a successful package install.
