@@ -7,21 +7,23 @@
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeOpenCode2, invoke, OPENCODE2_CHOICE } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
-import { fixtureSpecification, openDiscussionRow, queueFollowUp, runStatus, transcriptShows } from "./conversation-steps.mjs";
+import { fixtureSpecification, openDiscussionRow, queueFollowUp, runStatus, TRANSCRIPT } from "./conversation-steps.mjs";
 
 export const name = "opencode2-steer";
 export const description =
   "Steer now on a follow-up queued during a held fake OpenCode 2.x turn posts the message while the turn still runs (early acknowledgement on delivery) and the turn then finishes with the answer it gives after taking it";
 
 const STEER = `${PANEL_THREAD} button[aria-label^='Steer with follow-up']`;
+const EARLIER = "Looking at the requirements.";
 const FOLLOW_UP = "Also look at the design document";
+const ANSWER = "Then the design document.";
 
 export async function run(app) {
   await addFixtureProject(app);
   // The turn waits for a steer; after taking it, it works for 5 seconds before answering.
   const requests = await installFakeOpenCode2(app, {
-    turns: [[{ text: "Looking at the requirements." }, { wait_steer: true }]],
-    steer_steps: [{ sleep: 5000 }, { text: "Then the design document." }],
+    turns: [[{ text: EARLIER }, { wait_steer: true }]],
+    steer_steps: [{ sleep: 5000 }, { text: ANSWER }],
   });
   await app.restart();
   const { window } = app;
@@ -49,7 +51,14 @@ export async function run(app) {
   const steer = requests().find((request) => request.path.endsWith("/prompt") && request.body.delivery === "steer");
   if (steer?.body?.text !== FOLLOW_UP) throw new StepFailure(`The fake OpenCode received the steer ${JSON.stringify(steer)}.`);
 
-  await transcriptShows(window, "Then the design document.");
+  await window.waitUntil("earlier commentary, steer and posted answer in order", () => window.evaluateInFrame(TRANSCRIPT, `(() => {
+    const rows = [...document.querySelectorAll('.discussion-transcript > article')];
+    const index = (text) => rows.findIndex(row => row.textContent.includes(text));
+    const earlier = index(${JSON.stringify(EARLIER)});
+    const steer = index(${JSON.stringify(FOLLOW_UP)});
+    const answer = index(${JSON.stringify(ANSWER)});
+    return earlier >= 0 && earlier < steer && steer < answer && rows[answer].id.startsWith('message-');
+  })()`), { timeout: 30_000 });
   await window.waitUntil("the steered row to leave the list", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .pending-request`)}) === null`),
   { timeout: 30_000 });

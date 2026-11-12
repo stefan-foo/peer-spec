@@ -1405,12 +1405,14 @@
   // A settling turn can briefly leave the DOM while its posted answer and evidence load separately.
   // Keep per-command choices for this document, even across that gap.
   function retainWorkDisclosures(stage) {
+    // Sections before a steer suffix the work id with the steering message's id.
+    const disclosureKey = (work, step) => `${work.id.split(":", 1)[0]}\n${workStepIdentity(step)}`;
     let focusedKey = null;
     documentRoot.querySelectorAll("article.is-agent.is-own .discussion-work").forEach(work => {
       work.querySelectorAll("li").forEach(step => {
         const details = step.querySelector(":scope > .work-tool, :scope > .work-group-details");
         if (!details) return;
-        const key = `${work.id}\n${workStepIdentity(step)}`;
+        const key = disclosureKey(work, step);
         if (details.open) openedWorkDisclosures.add(key);
         else openedWorkDisclosures.delete(key);
         if (document.activeElement === details.querySelector(":scope > summary")) focusedKey = key;
@@ -1421,7 +1423,7 @@
       work.querySelectorAll("li").forEach(step => {
         const details = step.querySelector(":scope > .work-tool, :scope > .work-group-details");
         if (!details) return;
-        const key = `${work.id}\n${workStepIdentity(step)}`;
+        const key = disclosureKey(work, step);
         details.open = openedWorkDisclosures.has(key);
         if (focusedKey === key) focused = details.querySelector(":scope > summary");
       });
@@ -1463,10 +1465,12 @@
   // A structural transcript refresh keeps live evidence until the host replays its latest update.
   // A settled answer has no .is-running wrapper and follows the normal full-render path instead.
   function carryRunningWork(stage) {
+    const afterSteer = work => Array.from(work.classList).find(name => name.startsWith("work-after-"));
     stage.querySelectorAll(".discussion-work.is-running[id^='work-']").forEach(work => {
       const runID = work.id.slice("work-".length);
       const previous = document.getElementById(work.id);
       if (!ownRunningWork(work, stage, runID) || !ownRunningWork(previous, documentRoot, runID)) return;
+      if (afterSteer(work) !== afterSteer(previous)) return;
       const steps = pendingWorkSteps.get(previous) ?? previous.querySelector(":scope > .discussion-work-steps");
       if (steps) pendingWorkSteps.set(work, steps.cloneNode(true));
       updateWorkClock(work, previous);

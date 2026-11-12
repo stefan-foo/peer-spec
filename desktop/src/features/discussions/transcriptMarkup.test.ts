@@ -92,7 +92,7 @@ describe("transcriptMarkup", () => {
     expect(markup).not.toContain("box=");
     expect(markup).not.toContain("start_utf16");
   });
-  it("keeps ongoing work before its confirmed steering messages without regrouping them with the prompt", () => {
+  it("keeps early steering separate from the prompt and puts the running status after it", () => {
     const markup = transcriptMarkup(
       [
         message({ id: "prompt" }),
@@ -112,26 +112,38 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain('<div class="discussion-message-body"><p>Check rollback too</p></div>');
     expect(markup).not.toContain("is-steering");
     expect(markup).not.toContain("Steered the agent");
-    expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="work-live"'));
-    expect(markup.indexOf('id="work-live"')).toBeLessThan(markup.indexOf('id="message-steer"'));
+    expect(markup.indexOf('id="message-prompt"')).toBeLessThan(markup.indexOf('id="message-steer"'));
     expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="message-steer-2"'));
+    expect(markup.indexOf('id="message-steer-2"')).toBeLessThan(markup.indexOf('id="work-live"'));
     expect(markup.match(/id="work-live"/g)).toHaveLength(1);
     expect(markup).toContain('<article id="message-steer" class="discussion-message is-own person-');
     expect(markup).not.toMatch(/<article id="message-steer"[^>]*is-continued/);
   });
 
-  it("preserves the work position through updates, completion and a reloaded transcript", () => {
+  it("places commentary and commands around successive steers live and in saved history", () => {
+    const at = (seconds: string) => `2026-10-05T10:00:${seconds}.000Z`;
+    const step = (kind: "Commentary" | "Command", label: string, start: string | null, end: string) => ({
+      id: label,
+      kind,
+      label,
+      detail: null,
+      started_at: start === null ? null : at(start),
+      ended_at: at(end),
+    });
     const steps = [
-      {
-        kind: "ReasoningSummary" as const,
-        label: "Thinking",
-        detail: "Checked the original request.",
-        started_at: "2026-10-05T10:00:00.000Z",
-        ended_at: "2026-10-05T10:00:03.000Z",
-      },
+      step("Commentary", "Original progress", "01", "02"),
+      step("Command", "first-command", "03", "07"), // Still running when the first steer arrives.
+      step("Commentary", "Progress after first steer", "08", "09"),
+      step("Command", "second-command", null, "10"), // Completion-only evidence.
+      step("Commentary", "Progress after second steer", "13", "14"),
+      step("Command", "third-command", "15", "16"),
     ];
-    const messages = [message({ id: "prompt" }), message({ id: "steer" })];
-    const steeredMessages = new Map([["run", ["steer"]]]);
+    const messages = [
+      message({ id: "prompt", recorded_at: at("00") }),
+      message({ id: "steer", recorded_at: at("06") }),
+      message({ id: "steer-2", recorded_at: at("12") }),
+    ];
+    const steeredMessages = new Map([["run", ["steer-2", "steer"]]]);
     const working = { runId: "run", work: workLineModel("Running", steps, Date.now(), "Earlier progress") };
     const active = transcriptMarkup(messages, new Map(), new Map(), false, { working, steeredMessages });
     expect(
@@ -140,6 +152,30 @@ describe("transcriptMarkup", () => {
         steeredMessages,
       }),
     ).toBe(active);
+    expect(active).not.toContain("third-command");
+    const [update] = transcriptWorkUpdates(new Map(), working, messages, steeredMessages);
+    expect(update?.markup).toContain("Progress after second steer");
+    expect(update?.markup).toContain("third-command");
+    expect(update?.markup).not.toContain("first-command");
+    expect(update?.markup).not.toContain("second-command");
+    const order = (markup: string, ...items: string[]) => {
+      let previous = -1;
+      for (const item of items) {
+        const position = markup.indexOf(item);
+        expect(position, item).toBeGreaterThan(previous);
+        previous = position;
+      }
+    };
+    const prior = [
+      'id="message-prompt"',
+      "Original progress",
+      "first-command",
+      'id="message-steer"',
+      "Progress after first steer",
+      "second-command",
+      'id="message-steer-2"',
+    ];
+    order(active, ...prior, 'id="work-run"', "The agent is cooking");
     const completedMessages = [
       ...messages,
       message({
@@ -157,19 +193,21 @@ describe("transcriptMarkup", () => {
         { working: null, steeredMessages },
       );
     const completed = renderCompleted();
-    expect(completed.indexOf('id="message-prompt"')).toBeLessThan(completed.indexOf('id="work-run"'));
-    expect(completed.indexOf('id="work-run"')).toBeLessThan(completed.indexOf('id="message-steer"'));
-    expect(completed.indexOf('id="message-steer"')).toBeLessThan(completed.indexOf('id="message-run"'));
+    order(
+      completed,
+      ...prior,
+      'id="message-run"',
+      "Progress after second steer",
+      "third-command",
+      "Final answer",
+    );
     expect(completed.match(/id="work-run"/g)).toHaveLength(1);
-    expect(completed).toContain('<span class="discussion-message-meta">Work · Worked for 3s</span>');
     const answer = completed.slice(completed.indexOf('<article id="message-run"'));
-    expect(answer).toContain('<span class="discussion-message-meta">fixture · Worked for 3s</span>');
-    expect(answer).toContain("<p>Final answer</p>");
+    expect(answer).toContain('<span class="discussion-message-meta">fixture · Worked for 15s</span>');
     expect(answer).not.toContain("discussion-work-status");
-    expect(answer).not.toContain('id="work-run"');
   });
 
-  it.each(["Failed", "Stopped"] as const)("keeps %s work above steering and retains its state", (status) => {
+  it.each(["Failed", "Stopped"] as const)("shows the %s state after steering", (status) => {
     const markup = transcriptMarkup(
       [message({ id: "prompt" }), message({ id: "steer" })],
       new Map(),
@@ -184,7 +222,7 @@ describe("transcriptMarkup", () => {
         steeredMessages: new Map([["run", ["steer"]]]),
       },
     );
-    expect(markup.indexOf('id="work-run"')).toBeLessThan(markup.indexOf('id="message-steer"'));
+    expect(markup.indexOf('id="message-steer"')).toBeLessThan(markup.indexOf('id="work-run"'));
     expect(markup.match(/id="work-run"/g)).toHaveLength(1);
     expect(markup).toContain(status === "Failed" ? "action-retry" : "is-stopped");
   });
@@ -693,7 +731,7 @@ describe("transcriptMarkup in a shared specification", () => {
 
 describe("transcriptMarkup in a specification that is not shared", () => {
   it("keeps another person's avatar and author grouping after sharing ends", () => {
-    const person = { id: "example-user", label: "example-user", is_self: false, pin: "ab".repeat(32) };
+    const person = { id: "Blair", label: "Blair", is_self: false, pin: "ab".repeat(32) };
     const markup = transcriptMarkup([
       message({ id: "mine" }),
       message({ id: "peer", person, recorded_at: "2026-10-05T10:43:00.000Z" }),
@@ -702,7 +740,7 @@ describe("transcriptMarkup in a specification that is not shared", () => {
     expect(markup).toContain('<span class="discussion-avatar" aria-hidden="true">B</span>');
     expect(markup).toContain(`is-person person-${String(personColor(person.pin))}`);
     expect(markup).toContain("is-continued");
-    expect(markup).toContain("<strong>example-user</strong>");
+    expect(markup).toContain("<strong>Blair</strong>");
   });
 
   it("shows your messages and the agent's without avatars, colours or grouping, SCN-342", () => {
