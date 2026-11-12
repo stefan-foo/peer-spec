@@ -71,6 +71,7 @@ interface CommandFailure {
 /** The sidebar asks the owning surface to stop or close, without discarding an active command. */
 export interface RepositoryPanelHandle {
   requestClose: () => void;
+  focusSearch: () => void;
   canSwitchProject: boolean;
 }
 
@@ -184,6 +185,7 @@ export function RepositoryPanel({
   const working = operation.running !== null || previewingDeletion || checkingCheckout;
   useEffect(() => {
     if (!visible) return;
+    onRefresh();
     const refreshOnFocus = () => {
       onRefresh();
     };
@@ -359,6 +361,7 @@ export function RepositoryPanel({
   };
   useImperativeHandle(ref, () => ({
     requestClose: closeOrStop,
+    focusSearch: () => searchRef.current?.focus(),
     canSwitchProject: !working && overlay === null && !(creating && newBranch !== ""),
   }));
 

@@ -29,6 +29,8 @@ export interface CatalogModel {
   preferencesFailure: string | null;
   /** The latest presentation; kept while a newer one loads. */
   presentation: CatalogPresentation | null;
+  /** Whether the displayed result was filtered, including while a replacement is loading. */
+  presentationFiltered: boolean;
   /** Why the latest presentation request failed. */
   catalogFailure: string | null;
   loading: boolean;
@@ -50,7 +52,7 @@ export function useCatalog(query: string): CatalogModel {
   const { cache, ready } = useWorkbenchData();
   const [preferences, setPreferences] = useState<PresentationPreferences | null>(null);
   const [preferencesFailure, setPreferencesFailure] = useState<string | null>(null);
-  const [presentation, setPresentation] = useState<CatalogPresentation | null>(null);
+  const [result, setResult] = useState<{ presentation: CatalogPresentation; filtered: boolean } | null>(null);
   const [catalogFailure, setCatalogFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [reloads, setReloads] = useState(0);
@@ -113,7 +115,7 @@ export function useCatalog(query: string): CatalogModel {
           .then((loaded) => {
             cache.store(entityKeys.catalog, loaded, loaded.catalog_generation, token);
             if (request === latestRequest.current) {
-              setPresentation(loaded);
+              setResult({ presentation: loaded, filtered: searching });
               setCatalogFailure(null);
             }
             // A notice announced a newer catalog while this one loaded.
@@ -180,7 +182,8 @@ export function useCatalog(query: string): CatalogModel {
   return {
     preferences,
     preferencesFailure,
-    presentation,
+    presentation: result?.presentation ?? null,
+    presentationFiltered: result?.filtered ?? false,
     catalogFailure,
     loading,
     reload,

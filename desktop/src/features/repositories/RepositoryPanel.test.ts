@@ -121,6 +121,7 @@ describe("Git panel", () => {
   it("opens on its search field with a passive read and lists a held branch once, as its worktree", async () => {
     const handlers = open();
     await settle();
+    expect(handlers.onRefresh).toHaveBeenCalledOnce();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Find branch");
     expect(document.body.textContent).toContain("origin/main");
     expect(document.body.querySelector('[data-row-id="refs/heads/topic"]')).not.toBeNull();

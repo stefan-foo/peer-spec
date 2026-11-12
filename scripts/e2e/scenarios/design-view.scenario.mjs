@@ -290,6 +290,25 @@ async function assertPanelMovesWithoutResizing(window) {
   await window.screenshot("03-discussions-left");
   check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Moving Discussions resized the preview.");
 
+  const navigatorDivider = '[aria-label="Navigator width"]';
+  await window.evaluate(`document.querySelector(${JSON.stringify(navigatorDivider)}).focus()`);
+  await window.press("End");
+  await window.emulateViewport(900);
+  await window.clickByName("Git", { role: "button" });
+  await window.waitForSelector('#shell-git[data-state="overlay"]');
+  await window.waitUntil("both design dock headers to have room", () => window.evaluate(`(() => {
+    const discussions = document.querySelector('#shell-panel');
+    const git = document.querySelector('#shell-git');
+    return discussions.dataset.state === 'overlay' && discussions.getBoundingClientRect().right < git.getBoundingClientRect().left
+      && git.getAnimations().every(animation => animation.playState !== 'running');
+  })()`));
+  await window.screenshot("03a-design-docks-at-900");
+  await window.clickByName("Close Git", { role: "button" });
+  await window.emulateViewport(null);
+  await window.evaluate(`document.querySelector(${JSON.stringify(navigatorDivider)}).focus()`);
+  await window.press("Enter");
+  await onSide("left");
+
   await window.click(PANEL_TOGGLE);
   await window.waitUntil("Discussions to close", async () => (await panelState(window)) === "hidden");
   check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Closing Discussions resized the preview.");

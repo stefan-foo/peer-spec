@@ -151,7 +151,8 @@ export function SuggestionCard({
             <Button
               variant="borderless"
               aria-expanded={false}
-              onClick={() => {
+              onClick={(event) => {
+                if (document.activeElement === event.currentTarget) record.current?.focus({ preventScroll: true });
                 setFoldedByUser(false);
               }}
             >

@@ -40,7 +40,7 @@ import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
 import { WindowControls } from "./WindowControls";
 import { windowChromeFor } from "./windowChrome";
-import { commandShortcutLabel, runAppCommand, useAppCommand, useAppCommandSources } from "./appCommands";
+import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
 import { draggableMaximum, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
@@ -228,6 +228,7 @@ function Workbench({
   const [joinOpen, setJoinOpen] = useState(false);
   const [gitHost, setGitHost] = useState<HTMLElement | null>(null);
   const [gitAvailable, setGitAvailable] = useState(false);
+  const toggleGit = useRef<(() => void) | null>(null);
   const attachGit = useCallback((node: HTMLElement | null) => {
     gitRegion.current = node;
     setGitHost(node);
@@ -296,6 +297,9 @@ function Workbench({
   const gitState: RegionState = fullScreen || threadExpanded || !layout.gitVisible
     ? "hidden"
     : effective?.git.pinned === true ? "column" : "overlay";
+  const navigatorEdgeOccupied =
+    (panelState !== "hidden" && panelPlacement.side === navigatorPlacement.side) ||
+    (gitState !== "hidden" && gitPlacement.side === navigatorPlacement.side);
 
   // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
   // the controls that registered them from the keyboard and the host menu.
@@ -489,9 +493,11 @@ function Workbench({
           repositoryDock={{
             host: gitHost,
             visible: gitState !== "hidden",
+            enabled: !fullScreen && !threadExpanded,
             show: layout.showGit,
             close: layout.closeGit,
             reportAvailable: setGitAvailable,
+            toggle: toggleGit,
             moveControl: <RegionMoveButton region="git" {...gitPlacement} />,
           }}
           headerTrailing={<RegionMoveButton region="navigator" {...navigatorPlacement} />}
@@ -519,7 +525,7 @@ function Workbench({
           onCommit={layout.commitNavigatorWidth}
         />
       )}
-      {!navigatorPinned && navigatorState === "hidden" && !fullScreen && (
+      {!navigatorPinned && navigatorState === "hidden" && !fullScreen && !navigatorEdgeOccupied && (
         <div
           className="shell-navigator-edge"
           aria-hidden="true"
@@ -555,7 +561,7 @@ function Workbench({
               data-focus-key="git-toggle"
               shortcut={commandShortcutLabel("show_repositories")}
               icon={<Icon name="branch" />}
-              onClick={() => runAppCommand("show_repositories")}
+              onClick={() => toggleGit.current?.()}
             />
           )}
           gitSide={gitPlacement.side}
