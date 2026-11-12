@@ -67,6 +67,13 @@ test = false
 doc = false
 bench = false
 
+# Explicitly installs caller-approved extension packages into an existing workbench.
+[[bin]]
+name = "peer-spec-install-extensions"
+path = "../../tools/install-extensions/main.rs"
+doc = false
+bench = false
+
 # OS bindings are used only inside `src/platform/` (ADR-006).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
