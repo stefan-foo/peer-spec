@@ -12,6 +12,21 @@ Peer Spec is a desktop application for authoring and reviewing implementation sp
 - Report validation honestly: what ran, what was skipped and why, and the exact command still to run.
 - Do not modify the parent workspace or sibling projects.
 
+## Dependency and tool supply-chain safety
+
+- Before adding or updating dependencies, vendored code, build tools or downloaded executables/scripts, verify the exact package name, publisher and upstream repository against official project documentation. Check maintenance activity, relevant security advisories, license, install/build scripts and newly introduced transitive dependencies. Do not treat popularity or registry presence alone as proof of trust.
+- Prefer established, actively maintained dependencies with a small dependency footprint. Avoid obscure, abandoned, suspicious or unnecessarily risky packages; explain any necessary exception and obtain approval before installation or execution. Existing dependency-approval requirements still apply.
+- Download only from official upstream HTTPS endpoints or trusted registries linked by the project. Verify redirects and publisher identity; avoid unofficial mirrors, repackaged binaries, shortened links and lookalike package names. Never pipe a remote download directly into a shell; download, inspect and verify it first.
+- Pin exact resolved versions and retain lockfiles and integrity metadata. For downloaded or vendored artifacts, verify SHA-256 or stronger hashes against trusted upstream checksums when available, and verify publisher signatures or provenance attestations when provided and supported. A locally computed hash without a trusted expected value is not authenticity verification.
+- Never bypass integrity or signature failures. Stop on mismatches or suspicious provenance. If verification is unavailable, explicitly report what could not be checked and the remaining risk; obtain approval before proceeding when source authenticity cannot be established or material risk remains.
+- Record the source URL, version, license and verification evidence in the project's existing dependency/vendor records when present, otherwise in the task report. Use existing approved audit tooling where available; do not download an unverified tool to perform verification. Report checks actually performed and their limitations; do not claim an artifact is safe solely because an audit reports no known vulnerabilities.
+
+## Worktrees and coordination
+
+- Prefer a task-owned worktree for substantial feature implementation. Small, isolated changes may use the primary worktree when they preserve unrelated work; worktree overhead should fit the task.
+- When delegating independent features or coherent implementation slices, prefer a separate branch and worktree for each worker. Agree on interfaces and shared-file ownership first; sequence tightly coupled changes instead of creating avoidable merge conflicts.
+- One coordinator owns integration and expensive validation. Combine worker changes on a task integration branch, review and validate the combined result, then merge to `main` when authorized. Worker checks do not replace validation of the integrated result. Worktree use alone never authorizes a merge or push.
+
 ## Specifications
 
 - Specifications live in `.specs/<ID>/` (`requirements.md`, `design.md`, `tasks.md`, `adrs/`, `gwt.yaml`, `evidence/`).
@@ -74,6 +89,9 @@ On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64
 - Script- or documentation-only changes need no product suites.
 - Keep `.build` caches. Do not clean them or rebuild dependencies as routine validation.
 - Builds are slow. Rebuild as few times as possible: finish all edits first, then build and validate once at the end. Do not rebuild after each small edit or to confirm a change you can verify by reading. Rebuild again only after a failure or a relevant change.
+- Treat build and E2E capacity as machine-wide across agents and worktrees. The coordinator schedules expensive commands; workers must obtain a slot before starting them. Run only one heavy build or compilation-bearing test command at a time, including Cargo tests, and do not overlap it with E2E runs. Do not create private target directories merely to bypass this limit or shared-target locking.
+- Keep E2E serial by default. When useful, use one runner with `--jobs 2`, counting active scenarios rather than runner processes; permit a third simultaneous scenario only when the user explicitly allows it, and never exceed three. Respect exclusive scenarios across all runners. Inspect known active runs and coordinate before launching; do not stop another session's work to free capacity. See `scripts/e2e/README.md`.
+- With multiple implementation workers, normally wait for their changes to be integrated before building and running E2E from the integration checkout. Use the executable built from that combined revision and keep it unchanged during the run. Schedule earlier focused checks only when needed to unblock work. Investigate failures, confirm suspected contention failures serially, fix locally or delegate a bounded correction, then integrate and rerun affected checks; report initial failures and rerun outcomes.
 - Never claim a UI, security or recovery property from a mockup, schema field or lint result.
 
 ## Definition of done
