@@ -192,10 +192,23 @@ export async function run(app) {
   await dragDock(window, "git", "left");
   await window.waitUntil("Projects to stay docked on the left behind Git", () =>
     window.evaluate(`document.querySelector('#shell-navigator').matches('[data-side="left"][data-state="hidden"]')`));
+  await window.emulateViewport(700, 800);
+  await window.waitForSelector('#shell-git[data-state="overlay"]');
   await window.click('.titlebar-content [data-focus-key="navigator-toggle"]');
+  await window.waitForSelector('#shell-navigator[data-state="overlay"]');
+  await window.evaluate(`document.querySelector('#shell-navigator [data-region-move="navigator"]').focus()`);
+  await window.press("Escape");
+  await window.waitForSelector('#shell-git[data-state="overlay"]');
+  await window.emulateViewport(1400, 800);
   await window.waitForSelector('#shell-navigator[data-side="left"][data-state="column"]');
   await dragDock(window, "navigator", "right");
   await window.waitForSelector('#shell-git[data-side="left"][data-state="column"]');
+  await window.clickByName("Search projects and specifications", { role: "button" });
+  await window.type("no-matching-project-for-git-dock");
+  await window.waitForText("No matches");
+  await window.waitForSelector('#shell-git .repository-row-list');
+  await window.press("Escape");
+  await window.waitForText(FIXTURE_PROJECT_NAME);
   await window.screenshot("08-git-left-projects-right");
   await window.clickByName("Close Git", { role: "button" });
   await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');

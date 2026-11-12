@@ -7,6 +7,7 @@ interface RepositoryFooterProps {
   project: ProjectRow;
   entry: RepositoryEntry;
   open: boolean;
+  disabled: boolean;
   /** The button itself, which can take focus again after closing Git. */
   buttonRef: RefObject<HTMLButtonElement | null>;
   onOpen: () => void;
@@ -17,7 +18,7 @@ interface RepositoryFooterProps {
  * the checkout and an orange dot for local changes, with the theme menu right after it. It opens
  * the Git panel. Absent outside Git; unavailable Git is explained when opened.
  */
-export function RepositoryFooter({ project, entry, open, buttonRef, onOpen }: RepositoryFooterProps) {
+export function RepositoryFooter({ project, entry, open, disabled, buttonRef, onOpen }: RepositoryFooterProps) {
   const title = footerTitle(entry);
   if (title === null) {
     return null;
@@ -33,6 +34,7 @@ export function RepositoryFooter({ project, entry, open, buttonRef, onOpen }: Re
       aria-label={`Git branches and worktrees for ${project.label}, ${title}`}
       aria-controls="shell-git"
       aria-expanded={open}
+      disabled={disabled}
       onClick={onOpen}
     >
       <span className="sidebar-footer-icon">

@@ -263,6 +263,10 @@ body {
   width: min(var(--dock-width), max(300px, 48%));
 }
 
+.shell[data-panel="overlay"][data-git="overlay"] .shell-panel[data-state="overlay"] {
+  width: min(var(--dock-width), calc(50% - 2 * var(--space-3)));
+}
+
 .shell-panel[data-side="left"] {
   right: auto;
   left: 0;

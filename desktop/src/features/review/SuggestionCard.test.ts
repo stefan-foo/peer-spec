@@ -242,7 +242,10 @@ describe("an applied change", () => {
     expect(revertibility).not.toHaveBeenCalled();
     click(buttonNamed(mounted.container, "Review exact source"));
     expect(onFullReview).toHaveBeenCalledWith("p1", null);
-    click(buttonNamed(mounted.container, "Show changes"));
+    const show = buttonNamed(mounted.container, "Show changes");
+    show.focus();
+    click(show);
+    expect(document.activeElement).toBe(query(mounted.container, ".proposal-card"));
     expect(want).toHaveBeenCalledExactlyOnceWith("p1");
     mounted.rerender(render(new Map([["p1", presentation]])));
     expect(mounted.container.textContent).toContain("requirements.md");
