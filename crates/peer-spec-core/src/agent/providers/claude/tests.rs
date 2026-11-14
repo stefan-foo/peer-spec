@@ -756,7 +756,7 @@ fn real_claude_commands_write_only_the_workspace() {
         Some(&workspace),
         &scratch,
         [&repository, &capture],
-        crate::agent::Access::REVIEW,
+        crate::agent::Access::ASK,
     );
     let mut child = Invocation {
         executable: &executable,
@@ -1614,7 +1614,7 @@ fn a_legacy_claude_full_access_session_is_replaced() {
 
     claude
         .app
-        .save_default_access(crate::agent::Access::REVIEW)
+        .save_default_access(crate::agent::Access::ASK)
         .unwrap();
     let ask = claude.finished(AgentActionIntent::Answer);
     assert_eq!(ask.status, AgentRunStatus::Completed, "{:?}", ask.error);

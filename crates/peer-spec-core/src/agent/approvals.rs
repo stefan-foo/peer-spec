@@ -268,17 +268,11 @@ mod tests {
         let decide = |access, another_persons_request| {
             automatic_decision(&db, "c", access, another_persons_request, true).unwrap()
         };
-        assert_eq!(
-            decide(Access::APPLY_DIRECTLY, false),
-            Some(ApprovalDecision::Allow)
-        );
-        assert_eq!(decide(Access::APPLY_DIRECTLY, true), None);
-        assert_eq!(decide(Access::REVIEW, true), None);
+        assert_eq!(decide(Access::ASK, false), Some(ApprovalDecision::Allow));
+        assert_eq!(decide(Access::ASK, true), None);
+        assert_eq!(decide(Access::ASK, true), None);
         assert_eq!(decide(Access::FULL, true), Some(ApprovalDecision::Allow));
-        let auto_review = Access::new(
-            crate::agent::AgentMode::AutoReview,
-            crate::agent::SpecificationChanges::Review,
-        );
+        let auto_review = Access::new(crate::agent::AgentMode::AutoReview);
         assert_eq!(decide(auto_review, false), Some(ApprovalDecision::Allow));
         assert_eq!(decide(auto_review, true), None);
         assert_eq!(
@@ -295,22 +289,13 @@ mod tests {
     /// specification changes stay. Full access always applies specification changes directly.
     #[test]
     fn another_persons_request_asks_and_keeps_the_specification_changes() {
-        use crate::agent::{AgentMode, SpecificationChanges};
-        assert_eq!(
-            Access::new(AgentMode::FullAccess, SpecificationChanges::Review),
-            Access::FULL
-        );
+        use crate::agent::AgentMode;
+        assert_eq!(Access::new(AgentMode::FullAccess), Access::FULL);
         for (access, capped) in [
-            (Access::FULL, Access::APPLY_DIRECTLY),
-            (
-                Access::new(AgentMode::AutoReview, SpecificationChanges::Review),
-                Access::REVIEW,
-            ),
-            (
-                Access::new(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly),
-                Access::APPLY_DIRECTLY,
-            ),
-            (Access::REVIEW, Access::REVIEW),
+            (Access::FULL, Access::ASK),
+            (Access::new(AgentMode::AutoReview), Access::ASK),
+            (Access::new(AgentMode::AutoReview), Access::ASK),
+            (Access::ASK, Access::ASK),
         ] {
             assert_eq!(access.for_another_persons_request(), capped, "{access:?}");
         }

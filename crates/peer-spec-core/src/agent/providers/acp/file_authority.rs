@@ -232,7 +232,7 @@ mod tests {
                 access,
             )
         };
-        let review = authority(Access::REVIEW);
+        let review = authority(Access::ASK);
         let call = |p: &Path| json!({"locations":[{"path":p}]});
         let elsewhere = root.parent().unwrap().join("elsewhere");
         assert!(review.allows(&call(&workspace.join("new/f.md")), true));
@@ -293,7 +293,7 @@ mod tests {
             vec![workspace.clone()],
             vec![repository.clone()],
             &policy,
-            Access::REVIEW,
+            Access::ASK,
         );
         assert!(!authority.allows(
             &json!({"locations":[{"path":workspace.join("escape/f.md")}]}),

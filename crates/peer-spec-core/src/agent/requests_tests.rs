@@ -308,7 +308,13 @@ fn an_approved_request_runs_in_ask_instead_of_full_access() {
             .unwrap()
     );
 
-    let own_turn = reply(&app, &conversation, "Explain it", ComposerRecipient::OwnAgent).unwrap();
+    let own_turn = reply(
+        &app,
+        &conversation,
+        "Explain it",
+        ComposerRecipient::OwnAgent,
+    )
+    .unwrap();
     let SubmitAction::TurnStarted { run_id } = own_turn.action else {
         panic!("the owner's message starts a turn: {own_turn:?}");
     };
@@ -790,7 +796,11 @@ fn a_request_kept_as_a_follow_up_runs_in_ask_instead_of_full_access() {
     run.status = AgentRunStatus::Completed;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
     drop(turn);
-    let version = app.list_follow_ups(&fixture.conversation_id).unwrap().follow_ups[0].version;
+    let version = app
+        .list_follow_ups(&fixture.conversation_id)
+        .unwrap()
+        .follow_ups[0]
+        .version;
     let delivery = app.send_follow_up_now(&follow_up_id, version).unwrap();
     let SubmitAction::TurnStarted { run_id } = delivery.action.clone() else {
         panic!("the follow-up starts a turn: {delivery:?}");
@@ -827,11 +837,7 @@ fn steering_a_turn_that_does_not_ask_keeps_the_message_as_a_follow_up() {
         let app = fixture.app();
         let ana = ana(&app);
         let _turn = cooking(&app, &fixture);
-        frozen_at(
-            &app,
-            &fixture.run_id,
-            crate::agent::Access::new(mode, crate::agent::SpecificationChanges::Review),
-        );
+        frozen_at(&app, &fixture.run_id, crate::agent::Access::new(mode));
         let message = received(&app, &fixture.conversation_id, &ana, "Also check 51", None);
         let result = app.steer_agent_with_message(&message).unwrap();
         let SteerWithMessage::AddedToFollowUps {

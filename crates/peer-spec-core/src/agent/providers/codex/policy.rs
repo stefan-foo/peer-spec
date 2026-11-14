@@ -1321,26 +1321,12 @@ mod tests {
         );
         // Ask lets the person decide and auto review Codex's reviewer, whatever happens to the
         // specification's changes; full access asks no one.
-        use crate::agent::{Access, AgentMode, SpecificationChanges};
-        let turn = |mode, changes| Approvals::for_turn(Access::new(mode, changes));
-        assert_eq!(
-            turn(AgentMode::FullAccess, SpecificationChanges::Review),
-            Approvals::Never
-        );
+        use crate::agent::{Access, AgentMode};
+        let turn = |mode| Approvals::for_turn(Access::new(mode));
+        assert_eq!(turn(AgentMode::FullAccess), Approvals::Never);
         for (approvals, reviewer) in [
-            (turn(AgentMode::Ask, SpecificationChanges::Review), "user"),
-            (
-                turn(AgentMode::Ask, SpecificationChanges::ApplyDirectly),
-                "user",
-            ),
-            (
-                turn(AgentMode::AutoReview, SpecificationChanges::Review),
-                "auto_review",
-            ),
-            (
-                turn(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly),
-                "auto_review",
-            ),
+            (turn(AgentMode::Ask), "user"),
+            (turn(AgentMode::AutoReview), "auto_review"),
         ] {
             assert_eq!(
                 value(base_overrides(approvals), "approval_policy").as_deref(),

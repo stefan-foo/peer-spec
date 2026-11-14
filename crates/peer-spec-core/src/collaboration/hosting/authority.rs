@@ -1199,9 +1199,7 @@ impl SessionAuthority for ShareAuthority {
         if !lock(&self.view).objects.contains(&digest) {
             return None;
         }
-        let path = crate::storage::object_path(&self.objects_directory, &digest).ok()?;
-        let bytes = std::fs::read(path).ok()?;
-        (files::digest(&bytes) == digest).then_some(bytes)
+        crate::storage::read_object(&self.objects_directory, &digest).ok()
     }
 
     fn agent_notes(&self, records: &[EventRecord]) -> Vec<AgentNote> {

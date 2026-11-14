@@ -36,7 +36,7 @@ export async function run(app) {
       (await invoke(guest, "read_document", { specification_id: joined.id, relative_path: "requirements.md" })).source;
 
     await part("the host's in-place change and its Undo reach the guest", async () => {
-      await invoke(host, "save_default_specification_changes", { specification_changes: "apply_directly" });
+
       await installFakeProvider(app, "Added a line.\n\nAdded a line in place.", {
         fileName: "provider-in-place",
         workspaceSteps: [{ write: { path: "requirements.md", contents: original.replace(BULLET, `${BULLET}\n${HOST_LINE}`) } }],
@@ -65,7 +65,7 @@ export async function run(app) {
         fileName: "guest-provider",
         workspaceSteps: [{ write: { path: "requirements.md", contents: original.replace(BULLET, `${BULLET}\n${GUEST_LINE}`) } }],
       });
-      await invoke(guest, "save_default_specification_changes", { specification_changes: "apply_directly" });
+
       const { runId } = await beginEditRequest(guest, joined.id, "Suggest a line for the bullet list.", "Anna in place");
       await guest.waitUntil("the guest's turn to end", async () => {
         const run = await invoke(guest, "agent_run", { run_id: runId });

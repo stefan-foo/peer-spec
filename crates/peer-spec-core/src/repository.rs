@@ -1,6 +1,7 @@
 //! Local Git inspection and explicit checkout commands. Rust owns subprocesses and file authority;
 //! native clients receive snapshots and explicitly choose which worktrees to open in the catalog.
 mod checkout;
+pub(crate) mod checkpoints;
 mod deletion;
 mod locks;
 mod policy;

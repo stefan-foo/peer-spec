@@ -213,6 +213,9 @@ pub struct OutstandingProposals {
 pub struct ProposalFile {
     pub relative_path: String,
     pub kind: EntryKind,
+    /// Whether bounded textual before/after source is available. Otherwise the retained bytes
+    /// are still included and undoable as a whole file.
+    pub text_diff_available: bool,
     pub before_source: Option<String>,
     pub after_source: Option<String>,
     pub after_html: Option<String>,
@@ -227,6 +230,9 @@ impl ProposalFile {
     /// The lines this file adds and removes: a modified file's changed rows, every line of an
     /// added or deleted file, none for a rename's added half (a rename changes no line).
     pub(super) fn line_changes(&self) -> LineChanges {
+        if !self.text_diff_available {
+            return LineChanges::default();
+        }
         match self.kind {
             EntryKind::Modified => {
                 LineChanges::of_rows(self.blocks.iter().flat_map(|block| &block.rows))

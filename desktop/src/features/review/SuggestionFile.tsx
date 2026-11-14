@@ -83,6 +83,9 @@ export function SuggestionFile({
   /** The block the keyboard stepped to, or `null`. */
   activeBlockId: string | null;
 }): ReactElement | null {
+  if (!entry.file.text_diff_available) {
+    return <p className="proposal-caption">No text diff available for this file.</p>;
+  }
   if (entry.kind === "Modified") {
     return (
       <ChangeDiff

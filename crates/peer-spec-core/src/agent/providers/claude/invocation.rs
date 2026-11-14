@@ -919,7 +919,7 @@ mod tests {
             Some(folder),
             scratch,
             readable,
-            crate::agent::Access::REVIEW,
+            crate::agent::Access::ASK,
         );
         let project = argv_with(grant, Some(folder));
         assert_eq!(
@@ -1067,7 +1067,7 @@ mod tests {
                 Some(workspace),
                 scratch,
                 readable,
-                crate::agent::Access::REVIEW
+                crate::agent::Access::ASK
             ),
             Grant::Commands {
                 workspace,
@@ -1076,7 +1076,7 @@ mod tests {
             }
         );
         assert_eq!(
-            Grant::for_turn(None, scratch, readable, crate::agent::Access::REVIEW),
+            Grant::for_turn(None, scratch, readable, crate::agent::Access::ASK),
             Grant::ScratchOnly { scratch }
         );
     }
@@ -1118,21 +1118,13 @@ mod tests {
                 .collect()
         };
         let edit = Grant::EditTools { workspace, scratch };
-        use crate::agent::{Access, AgentMode, SpecificationChanges};
+        use crate::agent::{Access, AgentMode};
         for (mode, expected) in [
             (AgentMode::Ask, PermissionMode::Default),
             (AgentMode::AutoReview, PermissionMode::Auto),
             (AgentMode::FullAccess, PermissionMode::Bypass),
         ] {
-            for changes in [
-                SpecificationChanges::Review,
-                SpecificationChanges::ApplyDirectly,
-            ] {
-                assert_eq!(
-                    PermissionMode::for_turn(Access::new(mode, changes)),
-                    expected
-                );
-            }
+            assert_eq!(PermissionMode::for_turn(Access::new(mode)), expected);
         }
         let auto = argv(invocation(edit, false, PermissionMode::Auto));
         assert_eq!(after(&auto, "--permission-mode"), "auto");

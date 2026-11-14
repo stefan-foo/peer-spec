@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::{AgentMode, SpecificationChanges};
+use crate::{Cancellation, agent::AgentMode};
 
 /// A disposable data directory removed on drop.
 struct Scratch(PathBuf);
@@ -22,6 +22,167 @@ impl Drop for Scratch {
 
 fn database(directory: &Path) -> Connection {
     Connection::open(directory.join(DATABASE_FILE)).unwrap()
+}
+
+#[test]
+fn direct_edit_upgrade_preserves_modes_drafts_and_immutable_evidence() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE conversations(id TEXT, composer_preferences TEXT);
+         CREATE TABLE drafts(id TEXT, composer_preferences TEXT);
+         CREATE TABLE design_drafts(id TEXT, preferences TEXT);
+         CREATE TABLE agent_contexts(id TEXT, closed_reason TEXT);
+         CREATE TABLE editing_specs(worker_context_id TEXT, worker_provider_thread_id TEXT);
+         CREATE TABLE agent_captures(manifest TEXT);
+         CREATE TABLE proposals(evidence TEXT);
+         INSERT INTO agent_contexts VALUES('active',NULL),('closed','StartedFresh');
+         INSERT INTO editing_specs VALUES('active','provider-thread');
+         INSERT INTO agent_captures VALUES('immutable capture');
+         INSERT INTO proposals VALUES('immutable proposal');",
+    )
+    .unwrap();
+    let preferences = r#"{"to":{"kind":"own_agent"},"mode":"ask","commands_allowed":true,"model":null,"specification_changes":"review","draft_body":"keep me"}"#;
+    for (table, _column) in [
+        ("conversations", "composer_preferences"),
+        ("drafts", "composer_preferences"),
+        ("design_drafts", "preferences"),
+    ] {
+        db.execute(
+            &format!("INSERT INTO {table} VALUES('one',?1)"),
+            [preferences],
+        )
+        .unwrap();
+        db.execute(
+            &format!("INSERT INTO {table} VALUES('invalid','invalid JSON')"),
+            [],
+        )
+        .unwrap();
+    }
+    let transaction = db.transaction().unwrap();
+    upgrade_to_54(&transaction).unwrap();
+    transaction.commit().unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(preferences).unwrap();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .remove("specification_changes");
+    for (table, column) in [
+        ("conversations", "composer_preferences"),
+        ("drafts", "composer_preferences"),
+        ("design_drafts", "preferences"),
+    ] {
+        let value: String = db
+            .query_row(
+                &format!("SELECT {column} FROM {table} WHERE id='one'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&value).unwrap(),
+            expected
+        );
+        let invalid: String = db
+            .query_row(
+                &format!("SELECT {column} FROM {table} WHERE id='invalid'"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(invalid, "invalid JSON");
+    }
+    assert_eq!(
+        db.query_row(
+            "SELECT closed_reason FROM agent_contexts WHERE id='active'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "PolicyUpgrade"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT closed_reason FROM agent_contexts WHERE id='closed'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "StartedFresh"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT worker_context_id,worker_provider_thread_id FROM editing_specs",
+            [],
+            |row| Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?
+            ))
+        )
+        .unwrap(),
+        (None, None)
+    );
+    assert_eq!(
+        db.query_row("SELECT manifest FROM agent_captures", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "immutable capture"
+    );
+    assert_eq!(
+        db.query_row("SELECT evidence FROM proposals", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "immutable proposal"
+    );
+}
+
+#[test]
+fn git_checkpoint_installs_are_serialized_and_orphans_are_reclaimed() {
+    let scratch = Scratch::new("git-content");
+    let store = scratch.open().unwrap();
+    let bytes = b"\0checkpoint\xff\r\n";
+    let digest = files::digest(bytes);
+    let objects = store.objects();
+    std::thread::scope(|scope| {
+        let one = scope.spawn(|| objects.install_checkpoint(&digest, bytes, &Cancellation::new()));
+        let two = scope.spawn(|| objects.install_checkpoint(&digest, bytes, &Cancellation::new()));
+        one.join().unwrap().unwrap();
+        two.join().unwrap().unwrap();
+    });
+    assert_eq!(read_object(&scratch.0, &digest).unwrap(), bytes);
+    assert!(!object_path(&scratch.0, &digest).unwrap().exists());
+    let checkpoints =
+        crate::repository::checkpoints::Checkpoints::open(&scratch.0, &Cancellation::new())
+            .unwrap();
+    let objects = checkpoints.content().unwrap();
+    let blob = &objects[&digest].0;
+    let old = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    crate::platform::set_modified_time(
+        &scratch
+            .0
+            .join(crate::repository::checkpoints::DIRECTORY)
+            .join("objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+        old,
+    )
+    .unwrap();
+    let before = crate::repository::checkpoints::usage(&scratch.0, &Cancellation::new()).unwrap();
+    store
+        .objects()
+        .remove_unreferenced(
+            &digest,
+            std::time::SystemTime::now() + Duration::from_secs(1),
+        )
+        .unwrap();
+    store
+        .objects()
+        .prune_checkpoints(&Cancellation::new())
+        .unwrap();
+    assert!(!contains_object(&scratch.0, &digest).unwrap());
+    assert!(read_object(&scratch.0, &digest).is_err());
+    assert!(
+        crate::repository::checkpoints::usage(&scratch.0, &Cancellation::new()).unwrap() < before
+    );
 }
 
 #[test]
@@ -2983,7 +3144,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "agent",
             r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
             Some(
-                r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask","specification_changes":"apply_directly"}"#,
+                r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask"}"#,
             ),
         ),
         (
@@ -2997,7 +3158,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
             "current",
             r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
             Some(
-                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask","specification_changes":"review"}"#,
+                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask"}"#,
             ),
         ),
     ];
@@ -3551,13 +3712,7 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
     for (table, prefix) in [("conversations", "c"), ("drafts", "u")] {
         let id = |name: &str| format!("{prefix}-{name}");
         // Schema 50 then makes the access the discussion's own Ask and specification changes.
-        for (name, changes) in [
-            ("own-true", SpecificationChanges::ApplyDirectly),
-            ("own-false", SpecificationChanges::Review),
-            // Without its own approval, the specification's carries over.
-            ("own-null", SpecificationChanges::ApplyDirectly),
-            ("absent", SpecificationChanges::ApplyDirectly),
-        ] {
+        for name in ["own-true", "own-false", "own-null", "absent"] {
             let text = stored(table, &id(name));
             assert!(
                 !text.contains("automatically_apply_edits"),
@@ -3565,11 +3720,7 @@ fn schema_47_upgrade_carries_edit_approval_into_access_and_drops_reconciliation(
             );
             let preferences: crate::conversations::ComposerPreferences =
                 serde_json::from_str(&text).unwrap();
-            assert_eq!(
-                (preferences.mode, preferences.specification_changes),
-                (Some(AgentMode::Ask), Some(changes)),
-                "{table} {name}"
-            );
+            assert_eq!(preferences.mode, Some(AgentMode::Ask), "{table} {name}");
             assert!(!preferences.commands_allowed, "{table} {name}");
         }
         // A choice that already named an access keeps its own approval member.
@@ -3790,38 +3941,19 @@ fn schema_50_upgrade_separates_the_mode_from_the_specification_changes() {
             )
             .unwrap()
         };
-        for (name, mode, changes, commands_allowed) in [
-            (
-                "review",
-                Some(AgentMode::Ask),
-                Some(SpecificationChanges::Review),
-                true,
-            ),
-            (
-                "edit",
-                Some(AgentMode::Ask),
-                Some(SpecificationChanges::ApplyDirectly),
-                false,
-            ),
-            (
-                "full",
-                Some(AgentMode::FullAccess),
-                Some(SpecificationChanges::ApplyDirectly),
-                false,
-            ),
-            ("null", None, None, false),
+        for (name, mode, commands_allowed) in [
+            ("review", Some(AgentMode::Ask), true),
+            ("edit", Some(AgentMode::Ask), false),
+            ("full", Some(AgentMode::FullAccess), false),
+            ("null", None, false),
         ] {
             let text = stored(name);
             assert!(!text.contains("\"access\""), "{table} {name}: {text}");
             let preferences: crate::conversations::ComposerPreferences =
                 serde_json::from_str(&text).unwrap();
             assert_eq!(
-                (
-                    preferences.mode,
-                    preferences.specification_changes,
-                    preferences.commands_allowed
-                ),
-                (mode, changes, commands_allowed),
+                (preferences.mode, preferences.commands_allowed),
+                (mode, commands_allowed),
                 "{table} {name}"
             );
         }

@@ -108,16 +108,14 @@ With **Apply agent edits automatically** off it waits in the host's review. Only
 the host reverts an applied suggestion; a joined specification offers no Undo. Both sides need
 this version of Peer Spec.
 
-**Apply directly in a shared specification.** The host's agent with Apply directly (or at Full
-access) edits the specification in place; when its turn ends every guest gets the changed files at
+**Agent edits in a shared specification.** The host's agent edits the specification in place. When its turn ends every guest gets the changed files at
 once, and the host's Undo reaches them the same way. A guest's agent never edits a joined
-specification in place: it works in its own copy, and with Apply directly (or at Full access) its
-change is sent to the host as soon as the turn ends, without a review on the guest's side; then the
+specification in place. It works in its own copy and sends its change to the host at the end of the turn. The
 host's **Apply agent edits automatically** and the checks above decide it. Edits the host's app
 writes while the host's agent works (a guest's edit, an accepted suggestion, the host's own typing)
 stay out of that agent's change and its Undo, unless the agent had already changed the same file. A request from a guest that the host's agent takes
 always runs in Ask on the host's computer, whatever the discussion's mode (Full access or Auto review),
-so the host answers its commands; its specification changes stay as the discussion has them. Focused validation: `node scripts/e2e/run.mjs people-in-place`.
+so the host answers its commands. Focused validation: `node scripts/e2e/run.mjs people-in-place`.
 
 **Same workspace for everyone's agents.** The specification files are the host's, so they are the same
 for everyone; each person's agents read their own workspace. The host shares

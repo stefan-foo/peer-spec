@@ -123,7 +123,6 @@ fn saved_discussion_choice_precedes_the_settings_default() {
                 reasoning_effort: "medium".into(),
             }),
             mode: None,
-            specification_changes: None,
             commands_allowed: false,
             app_screenshots_allowed: false,
         },

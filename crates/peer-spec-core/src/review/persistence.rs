@@ -4,7 +4,6 @@
 use super::{types::*, *};
 use crate::{WorkbenchError, files, storage::Store};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::io::Read;
 use std::path::Path;
 
 pub(crate) const SCHEMA: &str = "
@@ -348,7 +347,10 @@ fn reverted_by(connection: &Connection, id: &str) -> Result<Option<String>, Work
 
 /// The files of turn change `id` that accepted Undos (`Revert` proposals of it that were not
 /// themselves reverted) changed back, sorted.
-pub(super) fn undone_paths(connection: &Connection, id: &str) -> Result<Vec<String>, WorkbenchError> {
+pub(super) fn undone_paths(
+    connection: &Connection,
+    id: &str,
+) -> Result<Vec<String>, WorkbenchError> {
     let accepted = serde_json::to_string(&ProposalStatus::Accepted)?;
     let paths = connection
         .prepare(
@@ -452,21 +454,7 @@ pub(super) fn set_status_on(
 
 /// Reads and verifies one retained object of the data directory `directory`.
 pub(crate) fn object(directory: &Path, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
-    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Invalid source object reference.".into(),
-        ));
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(crate::storage::object_path(directory, digest)?)?
-        .take(files::ASSET_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > files::ASSET_LIMIT || files::digest(&bytes) != digest {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Retained source bytes failed verification.".into(),
-        ));
-    }
-    Ok(bytes)
+    crate::storage::read_object(directory, digest)
 }
 
 /// The database inputs of a proposal detail, read before any object file is opened.
@@ -512,19 +500,48 @@ pub(super) fn detail(
         accepted_block_count,
         conflict,
     } = records;
-    let source = |digest: &str| {
-        String::from_utf8(object(directory, digest)?).map_err(|_| {
-            WorkbenchError::RecoveryRequired("Retained proposal source is not UTF-8.".into())
-        })
-    };
     let pairs = super::blocks::rename_pairs(&proposal.entries);
+    let mut text_budget = 4 * 1024 * 1024_usize;
     let files = proposal
         .entries
         .iter()
         .enumerate()
         .map(|(index, entry)| {
-            let before_source = entry.before_digest.as_deref().map(source).transpose()?;
-            let after_source = entry.after_digest.as_deref().map(source).transpose()?;
+            let before = entry
+                .before_digest
+                .as_deref()
+                .map(|digest| object(directory, digest))
+                .transpose()?;
+            let after = entry
+                .after_digest
+                .as_deref()
+                .map(|digest| object(directory, digest))
+                .transpose()?;
+            let text_bytes = before.iter().chain(&after).map(Vec::len).sum::<usize>();
+            let text_diff_available = text_bytes <= text_budget
+                && before
+                    .iter()
+                    .chain(&after)
+                    .all(|bytes| files::review_text(bytes).is_some());
+            if text_diff_available {
+                text_budget -= text_bytes;
+            }
+            let before_source = if !text_diff_available {
+                None
+            } else {
+                before
+                    .as_deref()
+                    .and_then(files::review_text)
+                    .map(str::to_owned)
+            };
+            let after_source = if !text_diff_available {
+                None
+            } else {
+                after
+                    .as_deref()
+                    .and_then(files::review_text)
+                    .map(str::to_owned)
+            };
             let after_html = after_source.as_deref().and_then(|after| {
                 matches!(
                     files::kind(&entry.relative_path),
@@ -553,6 +570,7 @@ pub(super) fn detail(
                 .find(|(_, added)| *added == index)
                 .map(|(deleted, _)| proposal.entries[*deleted].relative_path.clone());
             Ok(ProposalFile {
+                text_diff_available,
                 relative_path: entry.relative_path.clone(),
                 kind: entry.kind,
                 before_source,

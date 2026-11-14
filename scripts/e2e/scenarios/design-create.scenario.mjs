@@ -156,16 +156,16 @@ export async function run(app) {
   check(guide?.kind === "application", `The turn holds no design guide: ${JSON.stringify(Object.keys(contexts[0]))}.`);
   check(guide.value.includes("self-contained .html file") && guide.value.includes("JSON Canvas 1.0"), "The guide does not describe a new screen.");
   check(contexts[0].peerspec_design_request === undefined, "The turn holds a design request although it names no place.");
-  const [card] = await waitForCards(window, 1, (cards) => cards[0].buttons.includes("Accept"), "the change card with Accept");
+  const [card] = await waitForCards(window, 1, (cards) => cards[0].buttons.includes("Review"), "the applied change card");
   // The card's controls are laid out again (briefly absent) whenever the transcript renders anew,
   // so its text is read once it is there again.
   const text = await window.waitUntil("the change card's text", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .proposal-card`)})?.innerText ?? null`));
   check(text.includes("settings.html"), `The change card does not list the added file: ${JSON.stringify(card)} ${JSON.stringify(text)}.`);
-  check(!existsSync(join(folder, DESIGN)), "The design exists before Accept.");
+  check(existsSync(join(folder, DESIGN)) && readFileSync(join(folder, DESIGN), "utf8") === SETTINGS, "The turn did not write the design directly.");
   // SCN-484, REQ-186: the new design previews in the review, after side only, with its elements outlined.
   await window.click(`${PANEL_THREAD} .change-card-file-row`);
-  await window.waitForName("Suggested changes", { role: "dialog" });
+  await window.waitForName("Agent change", { role: "dialog" });
   const renderedCard = await window.waitUntil("the new design previewed in the review", () =>
     window.evaluate(`(() => {
       const root = document.querySelector("dialog[open] .rendered-review");
@@ -180,10 +180,6 @@ export async function run(app) {
   await shot(window, "03-review-preview");
   await window.press("Escape");
   await window.waitUntil("the review to close", () => window.evaluate(`document.querySelector("dialog[open]") === null`));
-  await window.waitUntil("Accept on the change card", () =>
-    window.evaluate(`(() => { const accept = [...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .proposal-card button`)})].find((button) => button.textContent.trim() === "Accept"); accept?.click(); return accept !== undefined; })()`));
-  await window.waitUntil("the design on disk", () => existsSync(join(folder, DESIGN)), { timeout: 30_000 });
-  check(readFileSync(join(folder, DESIGN), "utf8") === SETTINGS, "The accepted design differs from the agent's file.");
 
   // REQ-187.3: the Documents pop-up now lists the designs folder, finds the design by its path, and it opens rendered.
   await window.waitUntil("the designs folder", async () => {

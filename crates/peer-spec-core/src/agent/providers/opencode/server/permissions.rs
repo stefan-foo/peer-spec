@@ -224,7 +224,7 @@ mod tests {
                 )
             };
             Self {
-                authority: authority(Access::REVIEW),
+                authority: authority(Access::ASK),
                 full_access: authority(Access::FULL),
                 root,
                 workspace,

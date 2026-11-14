@@ -1,5 +1,5 @@
 import type { IconName } from "../../components";
-import type { AgentMode, SpecificationChanges } from "../../generated/bindings";
+import type { AgentMode } from "../../generated/bindings";
 
 /** One choice of the composer's Access menu and of Settings, with its icon and tooltip. */
 interface AccessOption<V extends string> {
@@ -35,25 +35,6 @@ export const modeChoices: ReadonlyArray<AccessOption<AgentMode>> = [
   },
 ];
 
-/**
- * What happens to the agent's changes of a specification, in the order the Access menu and
- * Settings › Agent offer them.
- */
-export const specificationChangesChoices: ReadonlyArray<AccessOption<SpecificationChanges>> = [
-  {
-    value: "review",
-    label: "Review first",
-    icon: "accessReview",
-    title: "The agent edits a private copy. You accept or reject its proposal.",
-  },
-  {
-    value: "apply_directly",
-    label: "Apply directly",
-    icon: "accessEdit",
-    title: "The agent edits the specification directly. You can undo its turn.",
-  },
-];
-
 function choiceOf<V extends string>(choices: ReadonlyArray<AccessOption<V>>, value: V): AccessOption<V> {
   const choice = choices.find((candidate) => candidate.value === value);
   if (choice === undefined) throw new Error(`Unknown access choice ${value}`);
@@ -63,9 +44,4 @@ function choiceOf<V extends string>(choices: ReadonlyArray<AccessOption<V>>, val
 /** The mode `mode` names, as the menus and the chip show it. */
 export function modeChoice(mode: AgentMode): AccessOption<AgentMode> {
   return choiceOf(modeChoices, mode);
-}
-
-/** The specification changes `value` names, as the menus show them. */
-export function specificationChangesChoice(value: SpecificationChanges): AccessOption<SpecificationChanges> {
-  return choiceOf(specificationChangesChoices, value);
 }

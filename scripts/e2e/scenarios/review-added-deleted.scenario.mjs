@@ -1,313 +1,88 @@
-// SPEC-016 REQ-107 on the real window: the scripted provider modifies one file, adds one, deletes
-// one and renames one in the turn's workspace; the core derives the proposal. The change card lists
-// the four files; the review starts from it (a file's row, In document, SPEC-020 D8). The bar steps
-// over the whole-file blocks, a deleted file's open document shows its pending removal, the full
-// review marks each kind, Accept all installs them (the deleted document closed), and Undo
-// restores the specification.
-import { existsSync, readFileSync } from "node:fs";
+// Direct edits: text and binary files share Git-backed review and guarded Undo.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
 import { StepFailure } from "../window.mjs";
-import {
-  fixtureSpecification,
-  openRequestThread,
-  requestEdit,
-  reviewInDocument,
-  selectReviewFile,
-} from "./agent-edit.mjs";
+import { fixtureSpecification, openRequestThread, requestEdit, selectReviewFile } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
-import {
-  addFixtureProject,
-  openFixtureDocument,
-  PANEL_LIST,
-  PANEL_THREAD,
-  pinDiscussionsPanel,
-  showDiscussionsPanel,
-  showPanelList,
-} from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, PANEL_THREAD, pinDiscussionsPanel, showDiscussionsPanel } from "./fixture-project.mjs";
 
 export const name = "review-added-deleted";
-export const description =
-  "review a modified, an added, a deleted and a renamed file as blocks (bar steps, pending removal, full review), Accept all, then Undo";
-
-const BAR = ".reader-review-bar";
-const FILE_ROW = `${BAR} .reader-review-file`;
+export const description = "direct text and binary edits, full review in both appearances, and exact-byte Undo";
 
 export async function run(app) {
   const { window } = app;
-  const folder = join(
-    app.projectDirectory,
-    ".specs",
-    "E2E-001-reading-fixture",
-  );
-  const read = (file) => readFileSync(join(folder, file), "utf8");
+  const folder = join(app.projectDirectory, ".specs", "E2E-001-reading-fixture");
   await addFixtureProject(app);
-  await openFixtureDocument(
-    window,
-    "requirements.md",
-    "E2E-001 Reading fixture",
-  );
+  await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
   const specification = await fixtureSpecification(window);
-  const original = {
-    requirements: read("requirements.md"),
-    design: read("design.md"),
-    tasks: read("tasks.md"),
-  };
-  const revised = `${original.requirements}\n## Scope\n\nReviewed as blocks.\n`;
-  await installFakeProvider(
-    app,
-    "Change, add, delete and rename files together.\n\nFiles changed in the workspace.",
-    {
-      workspaceSteps: [
-        { write: { path: "requirements.md", contents: revised } },
-        {
-          write: {
-            path: "decision.md",
-            contents: "# Decision\n\nReview whole files as one block.\n",
-          },
-        },
-        { delete: "tasks.md" },
-        { rename: { from: "design.md", to: "architecture.md" } },
-      ],
-    },
-  );
-  const { conversationId } = await requestEdit(
-    window,
-    specification.id,
-    "Change, add, delete and rename files.",
-    "Whole-file review",
-  );
-
-  // The change is one card listing all four files with their counts; the document shows nothing of it
-  // until the review starts (D8).
-  await openRequestThread(window, "Whole-file review");
-  const rows = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${PANEL_THREAD} .change-card-file-row`)})].map((row) => row.querySelector(".changed-file-name")?.dataset.path)`);
-  if (rows.toSorted().join() !== "architecture.md,decision.md,requirements.md,tasks.md") {
-    throw new StepFailure(`The change card lists ${JSON.stringify(rows)}; expected the four files.`);
-  }
-  if (await window.evaluate(`document.querySelector('[role=toolbar][aria-label="Review suggestions"]') !== null`)) {
-    throw new StepFailure("The review bar shows before a review was started.");
-  }
-  await shot(window, "00-change-card");
-
-  // One passage in the document and three whole-file blocks; a rename is one block.
-  await reviewInDocument(window, "requirements.md");
-  await waitForBar(window, (text) => text.includes("4 left"));
-  await shot(window, "01-review-pill");
-
-  // The review opens on the passage; the bar then steps over the blocks in path order: architecture.md, decision.md, tasks.md.
-  await expectPosition(window, "Change 1 of 4");
-  await step(window);
-  await expectPosition(window, "Change 2 of 4");
-  await expectFileRow(window, "Renamed from design.md", "architecture.md");
-  await shot(window, "02-renamed-file");
-  await step(window);
-  await expectFileRow(window, "New file", "decision.md");
-  await shot(window, "03-new-file");
-  await step(window);
-  await expectFileRow(window, "Deleted file", "tasks.md");
-  // The deleted file's document opens and shows its pending removal.
-  await window.waitForText(
-    "Accepting the pending suggestion removes this document.",
-  );
-  await shot(window, "04-pending-removal");
-
-  // The full review names each kind and shows the whole text of an added file; in both appearances.
-  const first = await theme(window);
-  await fullReview(window);
-  await setTheme(window, first === "dark" ? "Light" : "Dark");
-  await shot(window, "04b-pending-removal");
-  await fullReview(window);
-  await setTheme(window, first === "dark" ? "Dark" : "Light");
-
-  // Accept all takes the four blocks; the files change as the proposal says.
-  await window.clickByName(
-    "Accept all 4 changes in 4 files in this specification",
-    { role: "button" },
-  );
-  await window.waitUntil(
-    "the accepted files on disk",
-    () =>
-      existsSync(join(folder, "decision.md")) &&
-      !existsSync(join(folder, "tasks.md")),
-    { timeout: 30_000 },
-  );
-  if (read("requirements.md") !== revised)
-    throw new StepFailure("requirements.md does not hold the accepted text.");
-  if (
-    existsSync(join(folder, "design.md")) ||
-    read("architecture.md") !== original.design
-  )
-    throw new StepFailure("The rename was not installed whole.");
-  // The deleted document is no longer open.
-  await window.waitUntil("the deleted tab to close", () =>
-    window.evaluate(
-      `![...document.querySelectorAll('.file-strip [role="tab"]')].some((tab) => tab.textContent === "Tasks")`,
-    ),
-  );
-  await shot(window, "08-accepted");
-
-  // Undo: the thread's card reads Accepted with Undo enabled; undoing restores every file.
-  const proposals = await invoke(window, "list_proposals", {
-    conversation_id: conversationId,
-    after_ordinal: 0,
+  const original = readFileSync(join(folder, "requirements.md"), "utf8");
+  const logo = Buffer.from([0, 255, 13, 10, 42]);
+  const font = Buffer.from([0, 1, 254, 2]);
+  mkdirSync(join(folder, "assets"), { recursive: true });
+  writeFileSync(join(folder, "assets/logo.png"), logo);
+  writeFileSync(join(folder, "assets/font.woff2"), font);
+  const revised = original + "\n## Scope\n\nWritten directly.\n";
+  await installFakeProvider(app, "Updated the document and its assets.", {
+    workspaceSteps: [
+      { write: { path: "requirements.md", contents: revised } },
+      { write: { path: "assets/logo.png", contents: "\u0000updated image" } },
+      { delete: "assets/font.woff2" },
+      { write: { path: "assets/new.woff2", contents: "\u0000new font" } },
+      { write: { path: "contact.vcf", contents: "BEGIN:VCARD\r\nFN:Peer Spec\r\nEND:VCARD\r\n" } },
+    ],
   });
-  const applied = proposals.find((proposal) => proposal.status === "Accepted");
-  if (applied === undefined)
-    throw new StepFailure("The accepted proposal is not listed.");
-  const revertibility = await invoke(window, "proposal_revertibility", {
-    proposal_id: applied.proposal_id,
-  });
-  if (revertibility !== "Revertible")
-    throw new StepFailure(
-      `The accepted proposal is not revertible: ${JSON.stringify(revertibility)}.`,
-    );
-  await showPanelList(window);
-  await window.click(`${PANEL_LIST} .discussion-row`);
-  await window.waitForSelector(PANEL_THREAD);
-  await window.waitForName("Undo", { role: "button" });
-  await window.waitUntil("Undo to be enabled", () =>
-    window.evaluate(
-      `[...document.querySelectorAll("${PANEL_THREAD} .proposal-card button")].some((button) => button.textContent.trim() === "Undo" && !button.disabled)`,
-    ),
-  );
-  await shot(window, "10-thread-with-undo");
-  await window.clickByName("Undo", { role: "button" });
-  await window.waitUntil(
-    "the specification to be restored",
-    () =>
-      existsSync(join(folder, "tasks.md")) &&
-      existsSync(join(folder, "design.md")) &&
-      !existsSync(join(folder, "decision.md")) &&
-      !existsSync(join(folder, "architecture.md")),
-    { timeout: 30_000 },
-  );
-  if (
-    read("requirements.md") !== original.requirements ||
-    read("design.md") !== original.design ||
-    read("tasks.md") !== original.tasks
-  ) {
-    throw new StepFailure(
-      "The reverted files differ from the original specification.",
-    );
+  const { conversationId } = await requestEdit(window, specification.id, "Update text and binary assets.", "Git checkpoint review");
+  if (readFileSync(join(folder, "requirements.md"), "utf8") !== revised ||
+      existsSync(join(folder, "assets/font.woff2")) ||
+      !existsSync(join(folder, "assets/new.woff2"))) {
+    throw new StepFailure("The agent's edits were not written directly.");
   }
-  // The undone suggestion reads Undone and no longer offers Undo; the undo itself (an
-  // accepted suggestion of the thread) does, once the core confirms it.
-  const cardState = () =>
-    window.evaluate(`[...document.querySelectorAll("${PANEL_THREAD} .proposal-card")].map((card) => ({
-    text: card.querySelector(".change-card-header, .proposal-record")?.textContent ?? "",
-    revert: [...card.querySelectorAll("button")].some((button) => button.textContent.trim() === "Undo"),
-  }))`);
-  await window.waitUntil(
-    "the undone suggestion to read Undone",
-    async () => {
-      const cards = await cardState();
-      return (
-        cards.length === 2 &&
-        cards[0].text.includes("Undone") &&
-        !cards[0].revert &&
-        cards[1].text.includes("Accepted") &&
-        cards[1].revert
-      );
-    },
-    { timeout: 20_000 },
-  );
-  await shot(window, "11-reverted");
-  const notices = await window.evaluate(
-    `[...document.querySelectorAll(".content-surface-diagnostics")].map((notice) => notice.innerText).join(" | ")`,
-  );
-  if (notices !== "")
-    throw new StepFailure(`The reader shows diagnostics: ${notices}`);
-}
-
-const theme = (window) =>
-  window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
-
-/** A screenshot named for the current appearance. */
-async function shot(window, name) {
-  await window.screenshot(`${name}-${await theme(window)}`);
-}
-
-/** Chooses the appearance in Settings > General and returns to the workspace. */
-async function setTheme(window, appearance) {
-  await window.press(",", { ctrl: true });
-  await window.waitForSelector(".settings-view");
-  await window.clickByName("General", { role: "option" });
-  await window.clickByName(appearance, { role: "radio" });
-  await window.waitUntil(
-    `the window theme to be ${appearance}`,
-    async () => (await theme(window)) === appearance.toLowerCase(),
-  );
+  await window.waitUntil("one accepted review record", async () => {
+    const proposals = await invoke(window, "list_proposals", { conversation_id: conversationId, after_ordinal: 0 });
+    return proposals.length === 1 && proposals[0].status === "Accepted";
+  }, { timeout: 30_000 });
+  await openRequestThread(window, "Git checkpoint review");
+  await window.waitForText("5 files changed");
+  const card = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD + " .change-card")}).innerText`);
+  if (/Not included|Left out|Accept all/.test(card)) {
+    throw new StepFailure("The direct turn still shows excluded assets or acceptance controls.");
+  }
+  await window.screenshot("01-direct-changes");
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector('dialog[open] [role="listbox"][aria-label="Changed files"]');
+  await selectReviewFile(window, "assets/logo.png");
+  await window.waitForText("No text diff available for this file.");
+  await window.screenshot("02-binary-review");
+  await selectReviewFile(window, "assets/font.woff2");
+  await window.waitForText("No text diff available for this file.");
+  await selectReviewFile(window, "contact.vcf");
+  await window.waitForText("BEGIN:VCARD");
+  await window.screenshot("03-vcard-review");
+  await window.focusApplicationPage();
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () =>
-    window.evaluate(`document.querySelector(".settings-view") === null`),
-  );
-}
-
-/** Opens the full review from the focused whole-file row and looks at each kind, then closes it. */
-async function fullReview(window) {
-  await window.click(`${FILE_ROW} button`);
-  await window.waitForName("Suggested changes", { role: "dialog" });
-  await selectReviewFile(window, "decision.md");
-  await window.waitUntil("the added file's text", () =>
-    window.evaluate(
-      `document.querySelector('dialog .proposal-whole-file[data-change="Added"]')?.textContent.includes("Review whole files as one block.") ?? false`,
-    ),
-  );
-  await window.waitForSelector('dialog .proposal-review-file-header .changed-file-mark[data-kind="Added"]');
-  await shot(window, "05-full-review-added");
-  await selectReviewFile(window, "tasks.md");
-  await window.waitUntil("the deleted file's text", () =>
-    window.evaluate(
-      `document.querySelector('dialog .proposal-whole-file[data-change="Deleted"]') !== null`,
-    ),
-  );
-  await shot(window, "06-full-review-deleted");
-  await selectReviewFile(window, "architecture.md");
-  await window.waitForText("from design.md");
-  await shot(window, "07-full-review-renamed");
-  await window.clickByName("Close", { role: "button" });
-  await window.waitUntil("the dialog to close", () =>
-    window.evaluate("document.querySelector('dialog[open]') === null"),
-  );
-}
-
-function barText(window) {
-  return window.evaluate(
-    `document.querySelector(${JSON.stringify(BAR)})?.innerText ?? ""`,
-  );
-}
-
-async function waitForBar(window, accept) {
-  await window.waitUntil(
-    "the review pill text",
-    async () => accept(await barText(window)),
-    { timeout: 30_000 },
-  );
-}
-
-async function step(window) {
-  await window.clickByName("Next suggested change", { role: "button" });
-}
-
-async function expectPosition(window, text) {
-  await window.waitUntil(
-    `the position ${text}`,
-    async () =>
-      (await window.evaluate(
-        "document.querySelector('.reader-review-position')?.textContent ?? ''",
-      )) === text,
-  );
-}
-
-async function expectFileRow(window, kind, path) {
-  await window.waitUntil(`the ${kind} row for ${path}`, () =>
-    window.evaluate(`(() => {
-    const row = document.querySelector(${JSON.stringify(FILE_ROW)});
-    return row !== null && row.querySelector('.reader-review-file-kind')?.textContent === ${JSON.stringify(kind)} &&
-      row.querySelector('.reader-review-file-path')?.textContent === ${JSON.stringify(path)};
-  })()`),
-  );
+  await window.waitUntil("review closed", () => window.evaluate('document.querySelector("dialog[open]") === null'));
+  const first = await window.evaluate('document.documentElement.dataset.theme');
+  await window.setAppearance(first === "dark" ? "Light" : "Dark");
+  await window.emulateViewport(900);
+  await window.clickByName("Review", { role: "button" });
+  await window.waitForSelector('dialog[open] [role="listbox"][aria-label="Changed files"]');
+  await selectReviewFile(window, "assets/new.woff2");
+  await window.waitForText("No text diff available for this file.");
+  await window.screenshot("04-binary-review-other-appearance");
+  await window.emulateViewport(null);
+  await window.focusApplicationPage();
+  await window.press("Escape");
+  await window.waitUntil("review closed", () => window.evaluate('document.querySelector("dialog[open]") === null'));
+  await window.click(`${PANEL_THREAD} .proposal-card button[title="Undo the changes this made"]:enabled`);
+  await window.waitUntil("all exact source bytes restored", () =>
+    existsSync(join(folder, "assets/font.woff2")) &&
+    readFileSync(join(folder, "assets/font.woff2")).equals(font) &&
+    readFileSync(join(folder, "assets/logo.png")).equals(logo) &&
+    readFileSync(join(folder, "requirements.md"), "utf8") === original &&
+    !existsSync(join(folder, "assets/new.woff2")) &&
+    !existsSync(join(folder, "contact.vcf")), { timeout: 30_000 });
+  await window.waitForText("Undone");
+  await window.screenshot("05-undone");
 }

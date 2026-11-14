@@ -12,7 +12,7 @@ pub(crate) use data_directory::DataDirectory;
 use objects::OBJECT_LAYOUT_FILE;
 #[cfg(test)]
 use objects::install_object;
-pub(crate) use objects::{ObjectEntry, ObjectStore, object_path};
+pub(crate) use objects::{ObjectEntry, ObjectStore, contains_object, object_path, read_object};
 pub(crate) use settings::{
     create_personal_file, remove_placeholder_directory, write_personal_settings,
 };
@@ -301,7 +301,34 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_53,
         rebuilds_tables: false,
     },
+    // Git-backed turn history and direct editing replace the write-policy choice. Older builds
+    // cannot read the new source storage. Historical captures and proposals remain immutable.
+    Upgrade {
+        apply: upgrade_to_54,
+        rebuilds_tables: false,
+    },
 ];
+
+/// Retires mutable review-first preferences and provider sessions rooted in private copies.
+/// Runs in the store upgrade transaction and preserves source, proposals, history and modes.
+fn upgrade_to_54(connection: &Connection) -> Result<(), WorkbenchError> {
+    for (table, column) in [
+        ("conversations", "composer_preferences"),
+        ("drafts", "composer_preferences"),
+        ("design_drafts", "preferences"),
+    ] {
+        connection.execute(
+            &format!("UPDATE {table} SET {column}=json_remove({column},'$.specification_changes')
+                WHERE CASE WHEN json_valid({column}) THEN json_type({column},'$.specification_changes') IS NOT NULL ELSE 0 END"),
+            [],
+        )?;
+    }
+    connection.execute_batch(
+        "UPDATE agent_contexts SET closed_reason='PolicyUpgrade' WHERE closed_reason IS NULL;
+         UPDATE editing_specs SET worker_context_id=NULL, worker_provider_thread_id=NULL;",
+    )?;
+    Ok(())
+}
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.

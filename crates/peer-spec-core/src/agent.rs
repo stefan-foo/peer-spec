@@ -87,7 +87,7 @@ pub use limits::{
 };
 pub(crate) use ownership::RunLease;
 pub(crate) use persistence::publish_run;
-pub(crate) use persistence::{adopt_agent_edits, load as load_run, recover};
+pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use persistence::{repair_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
@@ -989,24 +989,6 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
         persistence::save_mode(&state.store, provider, mode)?;
-        state.publish_settings_changed(SettingsArea::Agent)
-    }
-
-    /// The specification changes of discussions that do not choose their own
-    /// (`[agent] specification_changes`): reviewed until Settings chooses otherwise. Reads the
-    /// settings file only.
-    pub fn default_specification_changes(&self) -> Result<SpecificationChanges, WorkbenchError> {
-        Ok(persistence::settings_at(self.core.directory())?.specification_changes)
-    }
-
-    /// Saves the default specification changes, keeping every other setting; discussions that
-    /// chose their own keep it. Publishes [`crate::ChangeKind::SettingsChanged`].
-    pub fn save_default_specification_changes(
-        &self,
-        specification_changes: SpecificationChanges,
-    ) -> Result<(), WorkbenchError> {
-        let state = self.writer()?;
-        persistence::save_specification_changes(&state.store, specification_changes)?;
         state.publish_settings_changed(SettingsArea::Agent)
     }
 

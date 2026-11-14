@@ -1503,7 +1503,6 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let choices = ComposerPreferences {
         to: ComposerRecipient::OwnAgent,
         mode: None,
-        specification_changes: Some(peer_spec_core::agent::SpecificationChanges::ApplyDirectly),
         commands_allowed: false,
         app_screenshots_allowed: false,
         model: Some(InlineChatDefaults {
@@ -1542,7 +1541,6 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let changed = ComposerPreferences {
         to: ComposerRecipient::Chat,
         mode: None,
-        specification_changes: Some(peer_spec_core::agent::SpecificationChanges::Review),
         commands_allowed: false,
         ..choices
     };
@@ -1562,8 +1560,9 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed
     );
-    app.save_default_specification_changes(
-        peer_spec_core::agent::SpecificationChanges::ApplyDirectly,
+    app.save_provider_mode(
+        peer_spec_core::agent::ProviderKind::Codex,
+        peer_spec_core::agent::AgentMode::AutoReview,
     )
     .unwrap();
     assert_eq!(

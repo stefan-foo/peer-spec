@@ -49,7 +49,7 @@ export function canOfferRevert(
 /** The core's reason Undo is disabled (A12), or `null` while the suggestion can be undone. */
 export function revertibilityReason(revertibility: Revertibility): string | null {
   if (revertibility === "Revertible") return null;
-  if (revertibility === "MissingEvidence") return "Can’t undo: the saved copy of the earlier text is missing";
+  if (revertibility === "MissingEvidence") return "Can’t undo: the saved copy of the earlier contents is missing";
   if (revertibility === "NotApplied") return "Nothing to undo: no file was changed";
   if (revertibility === "NotAvailableHere") return "Only the host can undo";
   if (revertibility === "Unsettled")
