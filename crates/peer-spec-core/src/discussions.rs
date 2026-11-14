@@ -7,7 +7,6 @@ use crate::conversations::{
 };
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
-use std::io::Read;
 use std::sync::Arc;
 mod reattachment;
 pub(crate) use reattachment::original_anchor;
@@ -583,10 +582,7 @@ pub(crate) fn retained_source(
             "Invalid retained discussion source digest.".into(),
         ));
     }
-    let mut bytes = Vec::new();
-    std::fs::File::open(crate::storage::object_path(directory, revision)?)?
-        .take(files::TEXT_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
+    let bytes = crate::storage::read_object(directory, revision)?;
     if bytes.len() as u64 > files::TEXT_LIMIT || files::digest(&bytes) != revision {
         return Err(WorkbenchError::RecoveryRequired(
             "Retained discussion source failed verification.".into(),

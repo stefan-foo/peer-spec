@@ -110,7 +110,7 @@ export async function run(app) {
   const chip = `${PANEL_THREAD} button[aria-label^="Access:"]`;
   await window.waitForSelector(chip);
   await window.waitUntil("the Access chip to name the allowance", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask · Review first, commands allowed",
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask, commands allowed",
   );
   await window.click(chip);
   const menu = '.ps-menu[aria-label="Access"]';
@@ -120,8 +120,6 @@ export async function run(app) {
     { role: "menuitemradio", label: "Ask", checked: "true" },
     { role: "menuitemradio", label: "Auto review", checked: "false" },
     { role: "menuitemradio", label: "Full access", checked: "false" },
-    { role: "menuitemradio", label: "Review first", checked: "true" },
-    { role: "menuitemradio", label: "Apply directly", checked: "false" },
     { role: "menuitemcheckbox", label: "Commands allowed", checked: "true" },
   ];
   if (JSON.stringify(rows) !== JSON.stringify(expected)) {
@@ -130,7 +128,7 @@ export async function run(app) {
   await window.screenshot("05-access-menu");
   await window.clickByName("Commands allowed", { role: "menuitemcheckbox" });
   await window.waitUntil("the allowance to turn off", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask · Review first",
+    (await window.evaluate(`document.querySelector(${JSON.stringify(chip)})?.getAttribute("aria-label")`)) === "Access: Ask",
   );
   await window.screenshot("06-access-chip-allowance-off");
 }

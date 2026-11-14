@@ -2,9 +2,8 @@
 use super::{
     Access, AgentCaptureState, AgentConfiguration, AgentMode, AgentRun, AgentRunStatus,
     AgentSwitches, ClaudeCodeSettings, CodexSettings, LegacyAccessLevel, ModelRef, ProviderKind,
-    ProviderProgram, SessionSwitch, SessionSwitches, SpecificationChanges, capture::FrozenInput,
-    ownership::RunLease, policy::RunContainment,
-    providers::codex::executable::configured_executable,
+    ProviderProgram, SessionSwitch, SessionSwitches, capture::FrozenInput, ownership::RunLease,
+    policy::RunContainment, providers::codex::executable::configured_executable,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::recovery::RunRecoveryFailure;
@@ -164,8 +163,6 @@ pub(super) fn require_reservation(
 /// - `[provider.claude]`: [`ClaudeCodeSettings`], `web` and `mode`;
 /// - `[provider.opencode]` (optional): its program, `web` and `mode` (never auto review, which
 ///   OpenCode does not offer);
-/// - `[agent]`: `specification_changes`, the default [`SpecificationChanges`] of discussions
-///   that do not choose their own.
 ///
 /// A store without the file reads as the documented defaults of a fresh store. A file that exists
 /// overrides them key by key: a missing section or key keeps the fresh store's value, and a key
@@ -195,9 +192,6 @@ pub(super) struct ProviderSettings {
     pub claude_mode: AgentMode,
     /// OpenCode's default mode (`[provider.opencode] mode`); never auto review.
     pub opencode_mode: AgentMode,
-    /// The specification changes of discussions without their own choice
-    /// (`[agent] specification_changes`).
-    pub specification_changes: SpecificationChanges,
 }
 
 impl Default for ProviderSettings {
@@ -220,7 +214,6 @@ impl Default for ProviderSettings {
             codex_mode: AgentMode::Ask,
             claude_mode: AgentMode::Ask,
             opencode_mode: AgentMode::Ask,
-            specification_changes: SpecificationChanges::Review,
         }
     }
 }
@@ -290,18 +283,13 @@ impl ProviderSettings {
 
     /// The access a turn of a discussion with `preferences` runs at on `provider`: the
     /// discussion's mode, else the provider's default, and its specification changes, else the
-    /// default. Whether the provider offers the mode is not checked ([`Self::access`]).
+    /// permission mode. Whether the provider offers the mode is checked by [`Self::access`].
     pub fn resolved(
         &self,
         preferences: &crate::conversations::ComposerPreferences,
         provider: ProviderKind,
     ) -> Access {
-        Access::new(
-            preferences.mode.unwrap_or(self.mode(provider)),
-            preferences
-                .specification_changes
-                .unwrap_or(self.specification_changes),
-        )
+        Access::new(preferences.mode.unwrap_or(self.mode(provider)))
     }
 
     /// [`Self::resolved`], refusing a mode the provider does not offer (an auto review override
@@ -505,45 +493,6 @@ pub(super) fn save_mode(
     write_settings(store, &settings)
 }
 
-/// Atomically saves the default specification changes, keeping every other setting.
-pub(super) fn save_specification_changes(
-    store: &Store,
-    specification_changes: SpecificationChanges,
-) -> Result<(), WorkbenchError> {
-    let mut settings = settings(store)?;
-    settings.specification_changes = specification_changes;
-    write_settings(store, &settings)
-}
-
-/// The app-wide "Auto-accept edits" file that Access replaced (SPEC-035 D4).
-const AGENT_EDITS_FILE: &str = "agent-edits.json";
-
-/// Adopts the replaced `agent-edits.json` once, when a store opens (SPEC-035 D4): a saved
-/// `"automatically_apply": true` makes applying specification changes directly the default; then
-/// the file is removed, so it is read only once. Any other content seeds nothing: a file this
-/// build cannot read is reported in the diagnostics log and removed too, since nothing reads it
-/// any more. A store without the file is left as it is.
-pub(crate) fn adopt_agent_edits(store: &Store) -> Result<(), WorkbenchError> {
-    let path = store.directory.join(AGENT_EDITS_FILE);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(value) if value["automatically_apply"] == true => {
-            save_specification_changes(store, SpecificationChanges::ApplyDirectly)?;
-        }
-        Ok(_) => {}
-        Err(_) => crate::diagnostics_log::warning(
-            "agent.settings",
-            "agent-edits.json could not be read; the default specification changes are kept",
-        ),
-    }
-    std::fs::remove_file(&path)?;
-    Ok(())
-}
-
 /// Writes every provider section of `settings`; other sections of the file are not kept (this
 /// file holds only provider settings).
 fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), WorkbenchError> {
@@ -595,10 +544,6 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
         "web = {}\nmode = {}\n",
         settings.opencode_web,
         serde_json::to_string(&settings.opencode_mode)?
-    ));
-    body.push_str(&format!(
-        "\n[{AGENT_SECTION}]\nspecification_changes = {}\n",
-        serde_json::to_string(&settings.specification_changes)?
     ));
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
@@ -787,15 +732,13 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     let opencode_web = opencode_section.boolean("web", fresh.opencode_web)?;
     let opencode_mode = opencode_section.mode(ProviderKind::OpenCode)?;
     let mut agent = SectionValues::take(&mut sections, AGENT_SECTION);
-    let (specification_changes, legacy_mode) = match agent.optional("specification_changes")? {
-        Some(specification_changes) => (specification_changes, None),
-        None => match agent.optional::<LegacyAccessLevel>("access")? {
-            Some(level) => {
-                let access = level.into_pair();
-                (access.specification_changes(), Some(access.mode()))
-            }
-            None => (fresh.specification_changes, None),
-        },
+    // Permission modes of older settings remain meaningful; the retired write policy does not.
+    let legacy_mode = if agent.optional::<String>("specification_changes")?.is_some() {
+        None
+    } else {
+        agent
+            .optional::<LegacyAccessLevel>("access")?
+            .map(|level| level.into_access().mode())
     };
     let mode = |saved: Option<AgentMode>| saved.or(legacy_mode).unwrap_or(AgentMode::Ask);
 
@@ -811,7 +754,6 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         codex_mode: mode(codex_mode),
         claude_mode: mode(claude_mode),
         opencode_mode: mode(opencode_mode),
-        specification_changes,
     })
 }
 
@@ -1218,16 +1160,8 @@ mod tests {
         );
         assert!(loaded.claude.enabled);
         assert_eq!(
-            (
-                loaded.codex_web,
-                loaded.specification_changes,
-                loaded.codex_mode
-            ),
-            (
-                fresh.codex_web,
-                fresh.specification_changes,
-                fresh.codex_mode
-            )
+            (loaded.codex_web, loaded.codex_mode),
+            (fresh.codex_web, fresh.codex_mode)
         );
         assert_eq!(parse_settings("").unwrap(), fresh);
         assert!(parse_settings("[provider.codex]\nenabled = maybe\n").is_err());
@@ -1237,40 +1171,21 @@ mod tests {
     /// Claude Code commands keys are ignored (an earlier full access reads as Ask) and gone after
     /// the next save, which writes each provider's `mode` and the `[agent]` default instead.
     #[test]
-    fn earlier_approval_keys_are_ignored_and_gone_after_the_next_save() {
+    fn retired_write_policy_does_not_change_permissions_and_is_removed_on_save() {
         let fixture = SettingsStore::new();
-        let legacy = "[provider]\ndebug_diagnostics = false\n\n\
-            [provider.codex]\nenabled = true\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\nweb = true\nauto_review = true\napprovals = \"full_access\"\n\n\
-            [provider.claude]\nenabled = true\ncommands = true\nweb = true\napprovals = \"auto_review\"\n\n\
-            [provider.opencode]\nenabled = true\nweb = true\napprovals = \"full_access\"\n";
-        std::fs::write(fixture.directory.join(SETTINGS_FILE), legacy).unwrap();
-        let loaded = settings(fixture.store()).unwrap();
+        let source = "[provider.codex]\nenabled = true\nmode = \"ask\"\n[agent]\nspecification_changes = \"review\"\naccess = \"full_access\"\n";
+        std::fs::write(fixture.directory.join(SETTINGS_FILE), source).unwrap();
         assert_eq!(
-            (
-                loaded.codex_mode,
-                loaded.claude_mode,
-                loaded.opencode_mode,
-                loaded.specification_changes
-            ),
-            (
-                AgentMode::Ask,
-                AgentMode::Ask,
-                AgentMode::Ask,
-                SpecificationChanges::Review
-            )
+            settings(fixture.store()).unwrap().codex_mode,
+            AgentMode::Ask
         );
-        save_specification_changes(fixture.store(), SpecificationChanges::ApplyDirectly).unwrap();
+        save_web_access(fixture.store(), ProviderKind::Codex, false).unwrap();
         let saved = fixture.source();
-        for key in ["auto_review =", "approvals =", "commands ="] {
-            assert!(!saved.contains(key), "{key} in {saved}");
-        }
-        assert!(
-            saved.ends_with("\n[agent]\nspecification_changes = \"apply_directly\"\n"),
-            "{saved}"
-        );
+        assert!(!saved.contains("specification_changes"));
+        assert!(!saved.contains("[agent]"));
         assert_eq!(
-            settings(fixture.store()).unwrap().specification_changes,
-            SpecificationChanges::ApplyDirectly
+            settings(fixture.store()).unwrap().codex_mode,
+            AgentMode::Ask
         );
     }
 
@@ -1279,68 +1194,19 @@ mod tests {
     /// directly with every provider section without its own mode at full access. The next save
     /// writes the pair instead, and the old key is ignored once `specification_changes` is there.
     #[test]
-    fn spec_035_access_becomes_the_modes_and_specification_changes_once() {
-        let file = |access: &str, opencode_mode: &str| {
-            format!(
-                "[provider]\ndebug_diagnostics = false\n\n[provider.codex]\nenabled = true\n\n[provider.opencode]\nenabled = true\n{opencode_mode}\n[agent]\naccess = \"{access}\"\n"
-            )
-        };
-        for (access, changes, mode) in [
-            (
-                "review_changes",
-                SpecificationChanges::Review,
-                AgentMode::Ask,
-            ),
-            (
-                "edit_automatically",
-                SpecificationChanges::ApplyDirectly,
-                AgentMode::Ask,
-            ),
-            (
-                "full_access",
-                SpecificationChanges::ApplyDirectly,
-                AgentMode::FullAccess,
-            ),
+    fn legacy_access_keeps_permission_modes_without_a_write_policy() {
+        for (level, mode) in [
+            ("review_changes", AgentMode::Ask),
+            ("edit_automatically", AgentMode::Ask),
+            ("full_access", AgentMode::FullAccess),
         ] {
-            let loaded = parse_settings(&file(access, "")).unwrap();
-            assert_eq!(loaded.specification_changes, changes, "{access}");
+            let source = format!("[agent]\naccess = \"{level}\"\n");
+            let loaded = parse_settings(&source).unwrap();
             assert_eq!(
                 (loaded.codex_mode, loaded.claude_mode, loaded.opencode_mode),
-                (mode, mode, mode),
-                "{access}"
+                (mode, mode, mode)
             );
         }
-        // A provider's own mode stays its own.
-        let loaded = parse_settings(&file("full_access", "mode = \"ask\"\n")).unwrap();
-        assert_eq!(
-            (loaded.codex_mode, loaded.opencode_mode),
-            (AgentMode::FullAccess, AgentMode::Ask)
-        );
-
-        let fixture = SettingsStore::new();
-        std::fs::write(
-            fixture.directory.join(SETTINGS_FILE),
-            file("full_access", ""),
-        )
-        .unwrap();
-        save_web_access(fixture.store(), ProviderKind::Codex, false).unwrap();
-        let saved = fixture.source();
-        assert!(!saved.contains("access ="), "{saved}");
-        assert!(
-            saved.ends_with("\n[agent]\nspecification_changes = \"apply_directly\"\n"),
-            "{saved}"
-        );
-        assert_eq!(
-            saved.matches("mode = \"full_access\"").count(),
-            3,
-            "{saved}"
-        );
-        let ignored = format!("{saved}access = \"review_changes\"\n");
-        let loaded = parse_settings(&ignored).unwrap();
-        assert_eq!(
-            (loaded.specification_changes, loaded.claude_mode),
-            (SpecificationChanges::ApplyDirectly, AgentMode::FullAccess)
-        );
     }
 
     /// A discussion that chose review changes or edit automatically before schema 50 keeps
@@ -1370,8 +1236,8 @@ access = \"full_access\"
         )
         .unwrap();
         for (id, expected) in [
-            ("review", Access::REVIEW),
-            ("edit", Access::APPLY_DIRECTLY),
+            ("review", Access::ASK),
+            ("edit", Access::ASK),
             ("default", Access::FULL),
         ] {
             let stored: String = db
@@ -1419,13 +1285,7 @@ access = \"full_access\"
                 AgentMode::FullAccess
             ]
         );
-        assert!(
-            parse_settings(&fixture.source().replace(
-                "mode = \"full_access\"\n\n[agent]",
-                "mode = \"auto_review\"\n\n[agent]"
-            ))
-            .is_err()
-        );
+        assert!(parse_settings("[provider.opencode]\nmode = \"auto_review\"\n").is_err());
         assert_eq!(
             crate::agent::ProviderModes::new(ProviderKind::OpenCode, AgentMode::Ask).offered,
             [AgentMode::Ask, AgentMode::FullAccess]
@@ -1434,42 +1294,6 @@ access = \"full_access\"
             crate::agent::ProviderModes::new(ProviderKind::ClaudeCode, AgentMode::Ask).offered,
             [AgentMode::Ask, AgentMode::AutoReview, AgentMode::FullAccess]
         );
-    }
-
-    /// SPEC-035 D4: `agent-edits.json` is adopted once. Automatic application seeds Edit
-    /// automatically; anything else (off, or a file that cannot be read) seeds nothing. The file
-    /// is removed either way, so a later open reads nothing.
-    #[test]
-    fn agent_edits_file_sets_the_specification_changes_once_and_is_removed() {
-        for (content, seeded) in [
-            (
-                r#"{"automatically_apply":true}"#,
-                SpecificationChanges::ApplyDirectly,
-            ),
-            (
-                r#"{"automatically_apply":false}"#,
-                SpecificationChanges::Review,
-            ),
-            ("not json", SpecificationChanges::Review),
-        ] {
-            let fixture = SettingsStore::new();
-            let file = fixture.directory.join(AGENT_EDITS_FILE);
-            std::fs::write(&file, content).unwrap();
-            adopt_agent_edits(fixture.store()).unwrap();
-            assert_eq!(
-                settings(fixture.store()).unwrap().specification_changes,
-                seeded,
-                "{content}"
-            );
-            assert!(!file.exists(), "{content}");
-            save_specification_changes(fixture.store(), SpecificationChanges::Review).unwrap();
-            adopt_agent_edits(fixture.store()).unwrap();
-            assert_eq!(
-                settings(fixture.store()).unwrap().specification_changes,
-                SpecificationChanges::Review,
-                "{content}"
-            );
-        }
     }
 
     /// A store with a fresh data directory, removed by [`Self::drop`].
@@ -1539,10 +1363,7 @@ access = \"full_access\"
         // reviewed.
         let fresh = ProviderSettings::default();
         assert!(fresh.codex_web && fresh.claude_web);
-        assert_eq!(
-            (fresh.codex_mode, fresh.specification_changes),
-            (AgentMode::Ask, SpecificationChanges::Review)
-        );
+        assert_eq!(fresh.codex_mode, AgentMode::Ask);
 
         let codex = CodexSettings {
             enabled: true,
@@ -1569,7 +1390,6 @@ access = \"full_access\"
         save_default_model(store, &default_model()).unwrap();
         save_program(store, ProviderKind::ClaudeCode, &program("/fixture/claude")).unwrap();
         save_web_access(store, ProviderKind::Codex, false).unwrap();
-        save_specification_changes(store, SpecificationChanges::ApplyDirectly).unwrap();
         save_mode(store, ProviderKind::ClaudeCode, AgentMode::AutoReview).unwrap();
         let expected = ProviderSettings {
             default_model: Some(default_model()),
@@ -1586,7 +1406,6 @@ access = \"full_access\"
             codex_mode: AgentMode::Ask,
             claude_mode: AgentMode::AutoReview,
             opencode_mode: AgentMode::Ask,
-            specification_changes: SpecificationChanges::ApplyDirectly,
         };
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
@@ -1595,8 +1414,7 @@ access = \"full_access\"
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
              [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nmode = \"ask\"\n\n\
              [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\nweb = true\nmode = \"auto_review\"\n\n\
-             [provider.opencode]\nenabled = false\nweb = true\nmode = \"ask\"\n\n\
-             [agent]\nspecification_changes = \"apply_directly\"\n"
+             [provider.opencode]\nenabled = false\nweb = true\nmode = \"ask\"\n"
         );
 
         // The session switches combine Codex's integrations with the shared switches, and the
@@ -1638,8 +1456,8 @@ access = \"full_access\"
         let saved = settings(store).unwrap();
         assert_eq!((saved.codex_web, saved.claude_web), (true, false));
         assert_eq!(
-            (saved.specification_changes, saved.claude_mode),
-            (SpecificationChanges::ApplyDirectly, AgentMode::AutoReview),
+            saved.claude_mode,
+            AgentMode::AutoReview,
             "saving web access keeps the defaults"
         );
         assert!(
@@ -1661,10 +1479,7 @@ access = \"full_access\"
         let parsed = parse_settings(valid).unwrap();
         assert_eq!(parsed.codex, CodexSettings::default());
         assert_eq!((parsed.codex_web, parsed.claude_web), (true, false));
-        assert_eq!(
-            (parsed.specification_changes, parsed.codex_mode),
-            (SpecificationChanges::ApplyDirectly, AgentMode::FullAccess)
-        );
+        assert_eq!(parsed.codex_mode, AgentMode::FullAccess);
         assert_eq!(
             parse_settings(&valid.replace(
                 "model_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\n",

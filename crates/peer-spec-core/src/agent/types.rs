@@ -208,64 +208,20 @@ impl ProviderModes {
     }
 }
 
-/// What happens to an agent's changes of a specification's folder. The default for new
-/// discussions is `[agent] specification_changes` in `settings.toml` ([`Self::Review`] in a fresh
-/// store); a discussion may override it (`ComposerPreferences::specification_changes`). It means
-/// nothing outside a specification: a project discussion changes its project directly.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub enum SpecificationChanges {
-    /// The agent edits the context's private copy, whose change becomes a proposal the person
-    /// accepts or rejects.
-    #[default]
-    Review,
-    /// The agent edits the specification's files in place, and each turn's change is recorded
-    /// for Undo (SPEC-035 D5, `agent::in_place`).
-    ApplyDirectly,
-}
-
-/// The effective pair a turn runs with: its [`AgentMode`] and its [`SpecificationChanges`],
-/// resolved from the discussion's overrides and the defaults when the turn is admitted and kept
-/// for its whole run (frozen in its admission input), so a change applies from the next turn.
-/// Full access always applies specification changes directly ([`Self::new`]).
-///
-/// Stored in a capture as `{"mode": ..., "specification_changes": ...}`. A capture admitted
-/// before the two choices were separate holds one level (`"review_changes"`,
-/// `"edit_automatically"` or `"full_access"`), read as the same pair.
+/// The permission mode frozen at admission. Every editing turn changes its working folder
+/// directly; Git checkpoints and review do not grant any additional file or command access.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Access {
     mode: AgentMode,
-    specification_changes: SpecificationChanges,
 }
 
 impl Access {
-    /// The pair of `mode` and `specification_changes`; full access applies specification changes
-    /// directly whatever was chosen.
-    pub const fn new(mode: AgentMode, specification_changes: SpecificationChanges) -> Self {
-        Self {
-            mode,
-            specification_changes: if matches!(mode, AgentMode::FullAccess) {
-                SpecificationChanges::ApplyDirectly
-            } else {
-                specification_changes
-            },
-        }
+    pub const fn new(mode: AgentMode) -> Self {
+        Self { mode }
     }
 
     pub fn mode(self) -> AgentMode {
         self.mode
-    }
-
-    pub fn specification_changes(self) -> SpecificationChanges {
-        self.specification_changes
-    }
-
-    /// Whether the agent edits the real files (D5): specification changes are applied directly.
-    /// Two kinds of turn still edit a copy then: a specification's editing worker, whose change
-    /// is applied when the turn ends, and design variations, which wait for Keep this.
-    pub fn edits_in_place(self) -> bool {
-        self.specification_changes == SpecificationChanges::ApplyDirectly
     }
 
     /// Whether requests outside the provider's rules run without anyone asked.
@@ -273,19 +229,13 @@ impl Access {
         self.mode == AgentMode::FullAccess
     }
 
-    /// The access of a turn started by another person's request (their message approved by the
-    /// owner, or taken without asking): the mode becomes Ask, so another person never runs
-    /// commands on this device without its approval cards, nor lets a reviewer decide them;
-    /// specification changes stay.
+    /// A request from another person always asks this device's owner for permissions.
     pub(crate) fn for_another_persons_request(self) -> Self {
-        Self {
-            mode: AgentMode::Ask,
-            ..self
-        }
+        Self::new(AgentMode::Ask)
     }
 }
 
-/// SPEC-035's one access level, which the mode and the specification changes replaced. A capture
+/// The former combined access level, retained only to read historical evidence. A capture
 /// admitted before the two choices were separate and a `settings.toml` that still holds
 /// `[agent] access` name one.
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -297,17 +247,12 @@ pub(crate) enum LegacyAccessLevel {
 }
 
 impl LegacyAccessLevel {
-    /// The pair the level meant: review changes asks and reviews, edit automatically asks and
-    /// applies directly, and full access is the full access mode.
-    pub(crate) fn into_pair(self) -> Access {
+    /// Preserves the former permission grant while ignoring the retired write policy.
+    pub(crate) fn into_access(self) -> Access {
         match self {
-            Self::ReviewChanges => Access::new(AgentMode::Ask, SpecificationChanges::Review),
-            Self::EditAutomatically => {
-                Access::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly)
-            }
-            Self::FullAccess => {
-                Access::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly)
-            }
+            Self::ReviewChanges => Access::new(AgentMode::Ask),
+            Self::EditAutomatically => Access::new(AgentMode::Ask),
+            Self::FullAccess => Access::new(AgentMode::FullAccess),
         }
     }
 }
@@ -318,18 +263,12 @@ impl<'de> Deserialize<'de> for Access {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Stored {
-            Pair {
-                mode: AgentMode,
-                specification_changes: SpecificationChanges,
-            },
+            Pair { mode: AgentMode },
             Level(LegacyAccessLevel),
         }
         Ok(match Stored::deserialize(deserializer)? {
-            Stored::Pair {
-                mode,
-                specification_changes,
-            } => Self::new(mode, specification_changes),
-            Stored::Level(level) => level.into_pair(),
+            Stored::Pair { mode } => Self::new(mode),
+            Stored::Level(level) => level.into_access(),
         })
     }
 }

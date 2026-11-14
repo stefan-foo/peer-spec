@@ -1245,8 +1245,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
             &fixture.conversation_id,
             "Update this waiting session in place",
         );
-        app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
-            .unwrap();
+        app.save_default_access(crate::agent::Access::ASK).unwrap();
         let revision = app
             .editing_queue_revision(&fixture.specification_id)
             .unwrap();
@@ -1406,8 +1405,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.conversation_id,
             "Comment: keep the original title",
         );
-        app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
-            .unwrap();
+        app.save_default_access(crate::agent::Access::ASK).unwrap();
         let version = app
             .read_conversation(&fixture.conversation_id)
             .unwrap()

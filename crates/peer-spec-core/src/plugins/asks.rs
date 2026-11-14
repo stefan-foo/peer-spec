@@ -28,7 +28,7 @@
 //! (posting and acting), `ask_context` (original selected source), `review` (proposal records)
 //! and the design results' cooking rule.
 use super::ask_context::{self, ViewerAskContext, ViewerRequestContext};
-use crate::agent::{FollowUpReceipt, FollowUpRequest, SpecificationChanges, SubmitRequest};
+use crate::agent::{FollowUpReceipt, FollowUpRequest, SubmitRequest};
 use crate::anchors::{AnchorKind, Utf16Range};
 use crate::conversations::{ComposerRecipient, DiscussionOwner, Submission};
 use crate::digest::DigestEncoder;
@@ -498,7 +498,6 @@ impl Workbench {
                 };
                 let mut preferences = draft.composer_preferences.clone();
                 preferences.to = ComposerRecipient::OwnAgent;
-                preferences.specification_changes = Some(SpecificationChanges::ApplyDirectly);
                 self.save_composer_preferences(draft_id, preferences)?;
                 self.save_draft(draft_id, draft.revision, &draft.title, &body)?
             }

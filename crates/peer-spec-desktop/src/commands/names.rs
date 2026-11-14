@@ -241,8 +241,6 @@ macro_rules! application_commands {
             agent_settings::save_provider_program,
             agent_settings::provider_mode,
             agent_settings::save_provider_mode,
-            agent_settings::default_specification_changes,
-            agent_settings::save_default_specification_changes,
             agent_settings::provider_web_access,
             agent_settings::save_provider_web_access,
             agent_settings::agent_talk_settings,

@@ -320,6 +320,7 @@ impl Workbench {
         }
         let mut removed_bytes = 0;
         let mut removed_items = 0;
+        let git_before = crate::repository::checkpoints::usage(core.directory(), cancellation)?;
         for candidate in candidates {
             cancellation.check()?;
             let removed = candidate
@@ -334,6 +335,13 @@ impl Workbench {
                 removed_items += 1;
             }
         }
+        if sweep.allowed {
+            core.objects().prune_checkpoints(cancellation)?;
+        }
+        removed_bytes += git_before.saturating_sub(crate::repository::checkpoints::usage(
+            core.directory(),
+            cancellation,
+        )?);
         {
             let state = core.writer()?;
             cancellation.check()?;
@@ -681,6 +689,10 @@ fn inventory(
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_str();
+        // Count the Git store through ObjectStore::visit together with native history, once.
+        if name == Some(crate::repository::checkpoints::DIRECTORY) {
+            continue;
+        }
         let category = match name {
             Some("agent-runs") => StorageCategory::AgentRuns,
             Some(crate::agent::workspace::WORKSPACES_DIRECTORY) => StorageCategory::AgentWorkspaces,

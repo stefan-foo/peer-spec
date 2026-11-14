@@ -1348,10 +1348,15 @@ fn follow_up(provider: &FakeAgent, text: &str) {
         .unwrap();
 }
 
-/// Runs one Ask to its end and returns the run.
+/// Runs one Ask and waits for its worker to finish recording any in-place change.
 fn answered(provider: &FakeAgent) -> crate::agent::AgentRun {
     let run = provider.ask(AgentActionIntent::Answer);
-    provider.wait(&run.run_id, |run| !run.status.is_active())
+    provider.wait(&run.run_id, |run| {
+        !run.status.is_active()
+            && crate::execution::recover_lock(&provider.app.agents.active)
+                .get(&run.run_id)
+                .is_none_or(|active| active.worker.is_finished())
+    })
 }
 
 /// The params of every frame of `method` the agent received.
@@ -1867,7 +1872,7 @@ fn a_read_outside_the_turn_is_allowed_when_reviewing_changes() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("plan.md"), "Plan").unwrap();
     let outcomes = file_permissions(
-        Access::REVIEW,
+        Access::ASK,
         &[],
         &[("read", "read", &outside.join("plan.md"))],
     );

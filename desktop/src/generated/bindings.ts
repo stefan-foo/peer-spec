@@ -1367,11 +1367,6 @@ export type ComposerPreferences = {
 	 */
 	mode?: AgentMode | null,
 	/**
-	 *  The discussion's own specification changes; `None` follows the default. Full access applies
-	 *  them directly whatever is chosen.
-	 */
-	specification_changes?: SpecificationChanges | null,
-	/**
 	 *  "Allow for this discussion" of a command request where no sandbox confines commands
 	 *  (SPEC-035 D3): such requests are allowed without a card while it is set. Read when each
 	 *  request arrives, so it applies inside a running turn; the person turns it off from the
@@ -1462,24 +1457,6 @@ export type ComposerState = {
 	 *  provider is selected.
 	 */
 	auto_review_unavailable: string | null,
-	/**
-	 *  What the next turn does with its changes of the specification: the discussion's own
-	 *  choice, else the default, and always applied directly at full access. `None` where no
-	 *  specification is involved (a project's discussion and the Home composer), whose turns
-	 *  change their project directly.
-	 */
-	specification_changes: SpecificationChanges | null,
-	/**
-	 *  The discussion chose its own specification changes; "Use default" resets it. Always
-	 *  `false` where [`Self::specification_changes`] is `None`.
-	 */
-	specification_changes_overridden: boolean,
-	/**
-	 *  Why the specification changes cannot be chosen now (the mode is full access, which
-	 *  applies them directly); `None` when they can, or where [`Self::specification_changes`] is
-	 *  `None`.
-	 */
-	specification_changes_locked: string | null,
 	/**
 	 *  The discussion allows commands where no sandbox confines them, which the Access menu
 	 *  shows as a checked row ([`ComposerPreferences::commands_allowed`]).
@@ -4866,6 +4843,11 @@ export type ProposalDiffRowKind = "Context" | "Removed" | "Added";
 export type ProposalFile = {
 	relative_path: string,
 	kind: EntryKind,
+	/**
+	 *  Whether bounded textual before/after source is available. Otherwise the retained bytes
+	 *  are still included and undoable as a whole file.
+	 */
+	text_diff_available: boolean,
 	before_source: string | null,
 	after_source: string | null,
 	after_html: string | null,
@@ -6430,24 +6412,6 @@ export type SourceSpanKind = "Text" | "Diagram";
 
 /**  What a reference points at. */
 export type SpecReferenceKind = "requirement" | "heading" | "file" | "passage";
-
-/**
- *  What happens to an agent's changes of a specification's folder. The default for new
- *  discussions is `[agent] specification_changes` in `settings.toml` ([`Self::Review`] in a fresh
- *  store); a discussion may override it (`ComposerPreferences::specification_changes`). It means
- *  nothing outside a specification: a project discussion changes its project directly.
- */
-export type SpecificationChanges = 
-/**
- *  The agent edits the context's private copy, whose change becomes a proposal the person
- *  accepts or rejects.
- */
-"review" | 
-/**
- *  The agent edits the specification's files in place, and each turn's change is recorded
- *  for Undo (SPEC-035 D5, `agent::in_place`).
- */
-"apply_directly";
 
 /**
  *  One posted inline discussion of a specification with its anchor, as

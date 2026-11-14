@@ -51,7 +51,6 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
             to,
             model: None,
             mode: None,
-            specification_changes: None,
             commands_allowed: false,
             app_screenshots_allowed: false,
         },
@@ -73,7 +72,6 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         to_unavailable: None,
         unsandboxed_claude_commands: false,
         settings: persistence::ProviderSettings::default(),
-        specification_scoped: true,
         discovered: Vec::new(),
         compact_command: CompactCommand::CompactsNow,
     }
@@ -606,7 +604,6 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
             to: OwnAgent,
             model: None,
             mode: None,
-            specification_changes: None,
             commands_allowed: false,
             app_screenshots_allowed: false,
         },
@@ -751,61 +748,12 @@ fn a_requested_stop_shows_until_the_turn_settles() {
 /// its own specification changes the default; its own choices are reported as overrides, full
 /// access always applies directly, and the commands allowance is shown as it is.
 #[test]
-fn the_composer_reports_the_mode_and_specification_changes_of_the_next_turn() {
-    let mut defaults = facts(OwnAgent, ParallelSessions);
-    defaults.settings.codex_mode = AgentMode::AutoReview;
-    defaults.settings.claude_mode = AgentMode::FullAccess;
-    let state = compose(&defaults);
-    assert_eq!(
-        (state.mode, state.mode_overridden),
-        (AgentMode::AutoReview, false)
-    );
-    assert_eq!(state.auto_review_unavailable, None);
-    assert_eq!(
-        (
-            state.specification_changes,
-            state.specification_changes_overridden
-        ),
-        (Some(SpecificationChanges::Review), false)
-    );
-    assert_eq!(state.specification_changes_locked, None);
-    assert!(!state.commands_allowed);
-
-    let mut chosen = defaults.clone();
-    chosen.preferences.mode = Some(AgentMode::FullAccess);
-    chosen.preferences.specification_changes = Some(SpecificationChanges::Review);
-    chosen.preferences.commands_allowed = true;
-    let state = compose(&chosen);
-    assert_eq!(
-        (state.mode, state.mode_overridden),
-        (AgentMode::FullAccess, true)
-    );
-    assert_eq!(
-        (
-            state.specification_changes,
-            state.specification_changes_overridden
-        ),
-        (Some(SpecificationChanges::ApplyDirectly), true)
-    );
-    assert_eq!(
-        state.specification_changes_locked.as_deref(),
-        Some("Full access applies changes directly")
-    );
-    assert!(state.commands_allowed);
-
-    // Outside a specification (a project's discussion, the Home composer) there are no
-    // specification changes to choose.
-    chosen.specification_scoped = false;
-    let state = compose(&chosen);
-    assert_eq!(
-        (
-            state.specification_changes,
-            state.specification_changes_overridden
-        ),
-        (None, false)
-    );
-    assert_eq!(state.specification_changes_locked, None);
-    assert_eq!(state.mode, AgentMode::FullAccess);
+fn the_composer_reports_permission_modes_without_a_write_policy() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let state = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(state.mode, AgentMode::Ask);
+    assert!(!state.mode_overridden);
 }
 
 /// A discussion on OpenCode is not offered auto review, follows OpenCode's own default, and its

@@ -231,7 +231,6 @@ impl Workbench {
             "agent_instructions_customised": section(self.agent_instructions(), |instructions| {
                 json!(!instructions.trim().is_empty())
             }),
-            "default_specification_changes": section(self.default_specification_changes(), |changes| json!(changes)),
             "provider_modes": section(
                 crate::agent::ProviderKind::all()
                     .iter()

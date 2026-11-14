@@ -228,10 +228,7 @@ fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
         manifest["project"]["roots"],
         serde_json::json!([".specs", "specs"])
     );
-    assert_eq!(
-        manifest["access"],
-        serde_json::json!({"mode": "ask", "specification_changes": "review"})
-    );
+    assert_eq!(manifest["access"], serde_json::json!({"mode": "ask"}));
     assert_eq!(
         reserved_project.as_deref(),
         Some(fixture.project_id.as_str())
@@ -709,7 +706,6 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
         to: ComposerRecipient::OwnAgent,
         model: None,
         mode: None,
-        specification_changes: None,
         commands_allowed: false,
         app_screenshots_allowed: false,
     };

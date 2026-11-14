@@ -1,7 +1,6 @@
 // Open Settings with Ctrl+, and visit every section.
 
 import { StepFailure } from "../window.mjs";
-import { invoke } from "./fake-provider.mjs";
 
 export const name = "settings";
 export const description = "open Settings with Ctrl+, and capture each section";
@@ -31,32 +30,15 @@ async function checkNavigation(window) {
   if ((await window.evaluate(navigationRing)) !== "solid") throw new StepFailure("The keyboard focus ring is missing on the navigation.");
 }
 
-/** The Agent page holds the Specification changes pop-up (Review first, Apply directly, saved at once as the default of discussions without their own), the Instructions field and "Let others talk to my agent"; the default agent mode and the Access pop-up are gone. */
+/** Agent settings keep instructions and collaboration permissions. */
 async function checkAgentPage(window) {
-  const changes = 'select[aria-label="Specification changes"]';
-  const read = () => window.evaluate(`document.querySelector(${JSON.stringify(changes)})?.selectedOptions[0]?.textContent.trim()`);
-  await window.waitForSelector(changes);
-  const options = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${changes} option`)})].map((option) => option.textContent.trim())`);
-  if (JSON.stringify(options) !== JSON.stringify(["Review first", "Apply directly"])) {
-    throw new StepFailure(`The Specification changes pop-up offers ${JSON.stringify(options)}.`);
-  }
-  await window.waitUntil("the Specification changes pop-up to read Review first", async () => (await read()) === "Review first");
   await window.waitForSelector('textarea[aria-label="Instructions"]');
-  const page = await window.evaluate(`document.querySelector(".settings-page").innerText`);
-  for (const expected of ["Let others talk to my agent"]) {
-    if (!page.includes(expected)) throw new StepFailure(`The Agent page lacks ${JSON.stringify(expected)}.`);
+  const page = await window.evaluate('document.querySelector(".settings-page").innerText');
+  if (!page.includes("Let others talk to my agent")) {
+    throw new StepFailure("The Agent page lacks collaboration permissions.");
   }
-  for (const gone of ["Agent mode for new specifications", "Comment prompts"]) {
+  for (const gone of ["Specification changes", "Review first", "Apply directly", "Agent mode for new specifications", "Comment prompts"]) {
     if (page.includes(gone)) throw new StepFailure(`The Agent page still shows ${JSON.stringify(gone)}.`);
-  }
-  if ((await window.evaluate(`document.querySelector('select[aria-label="Access"]') !== null`)) === true) {
-    throw new StepFailure("The Agent page still shows the Access pop-up.");
-  }
-  // The default is saved at once.
-  for (const [label, value] of [["Apply directly", "apply_directly"], ["Review first", "review"]]) {
-    await window.evaluate(`(() => { const select = document.querySelector(${JSON.stringify(changes)}); select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-    await window.waitUntil(`the default to be ${label}`, async () => (await invoke(window, "default_specification_changes")) === value);
-    await window.waitUntil(`the Specification changes pop-up to read ${label} after its write`, async () => (await read()) === label);
   }
 }
 

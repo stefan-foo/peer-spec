@@ -266,10 +266,7 @@ pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
 /// its `requested` part.
 pub(super) fn bound_access(boundary: &Value) -> super::Access {
     if boundary[FULL_ACCESS] == true || boundary["requested"][FULL_ACCESS] == true {
-        super::Access::new(
-            super::AgentMode::FullAccess,
-            super::SpecificationChanges::ApplyDirectly,
-        )
+        super::Access::new(super::AgentMode::FullAccess)
     } else {
         super::Access::default()
     }

@@ -6,7 +6,7 @@ import type { DiscussionReview } from "./reviewStore";
 /**
  * The question an Undo of a change the agent made in place asks when the person edited some of
  * its files after the turn (SPEC-035 D5): Keep mine leaves those files as they are and undoes the
- * rest, Restore puts the text from before the turn back. Shown only by the view that asked
+ * rest, Restore puts the contents from before the turn back. Shown only by the view that asked
  * (`asker`); Cancel undoes nothing.
  */
 export function UndoQuestionDialog({
@@ -27,7 +27,7 @@ export function UndoQuestionDialog({
     <ModalDialog title="Keep your edits?" onCancel={dismiss} busy={busy}>
       <div className="dialog-form">
         <p className="dialog-note">
-          You changed {question.files.join(", ")} after the agent’s turn. Keep your version, or restore the text
+          You changed {question.files.join(", ")} after the agent’s turn. Keep your version, or restore the contents
           from before the turn?
         </p>
         <div className="dialog-actions">

@@ -58,7 +58,13 @@ function Harness() {
     h("input", { "aria-label": "Workspace draft", defaultValue: "Unsent comment" }),
     open
       ? h(SettingsView, {
-          appearance: { preference: "system", saved: false, failure: null, reload: vi.fn(), setPreference: vi.fn() },
+          appearance: {
+            preference: "system",
+            saved: false,
+            failure: null,
+            reload: vi.fn(),
+            setPreference: vi.fn(),
+          },
           host: { kind: "loading" },
           onClose: () => {
             setOpen(false);
@@ -120,9 +126,11 @@ describe("full-window Settings", () => {
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Specification changes", "Apply directly", "Instructions", "Let others talk to my agent"]) {
+    for (const agent of ["Instructions", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
+    expect(found("Specification changes")).toEqual([]);
+    expect(found("Apply directly")).toEqual([]);
     // The refiner has a model only; the default agent mode is chosen per specification.
     expect(found("Prompt refiner")).toEqual(["Models"]);
     expect(found("Agent mode for new specifications")).toEqual([]);

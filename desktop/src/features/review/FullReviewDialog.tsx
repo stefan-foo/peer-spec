@@ -431,7 +431,7 @@ function ReviewContent({
                   )}
                 </div>
               )}
-              {entry !== undefined && (
+              {entry !== undefined && entry.file.text_diff_available && (
                 <div className="proposal-review-views">
                   <SegmentedControl
                     label="View"

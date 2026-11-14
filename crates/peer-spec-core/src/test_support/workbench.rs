@@ -1,9 +1,6 @@
 //! Test-only `Workbench` shortcuts for state the interfaces reach through other commands.
 use crate::agent::run_summaries::WORKER_RUN;
-use crate::agent::{
-    Access, AgentActionIntent, AgentMode, AgentRun, ProviderKind, RunContainment,
-    SpecificationChanges,
-};
+use crate::agent::{Access, AgentActionIntent, AgentMode, AgentRun, ProviderKind, RunContainment};
 use crate::preferences::InlineChatDefaults;
 use crate::{Workbench, WorkbenchError};
 use rusqlite::OptionalExtension;
@@ -16,16 +13,10 @@ pub(crate) struct AgentRunSummary {
     pub creation_proposal_id: Option<String>,
 }
 
-/// SPEC-035's three levels as pairs, which tests name.
+/// Permission modes used by integration fixtures; file changes always happen directly.
 impl Access {
-    /// Ask, reviewing specification changes.
-    pub(crate) const REVIEW: Self = Self::new(AgentMode::Ask, SpecificationChanges::Review);
-    /// Ask, applying specification changes directly.
-    pub(crate) const APPLY_DIRECTLY: Self =
-        Self::new(AgentMode::Ask, SpecificationChanges::ApplyDirectly);
-    /// Full access, which applies specification changes directly.
-    pub(crate) const FULL: Self =
-        Self::new(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly);
+    pub(crate) const ASK: Self = Self::new(AgentMode::Ask);
+    pub(crate) const FULL: Self = Self::new(AgentMode::FullAccess);
 }
 
 impl Workbench {
@@ -38,7 +29,7 @@ impl Workbench {
                 self.save_provider_mode(*provider, access.mode())?;
             }
         }
-        self.save_default_specification_changes(access.specification_changes())
+        Ok(())
     }
 
     /// The specification's editing queue revision (`EditingActivity::revision`), read without

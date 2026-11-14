@@ -1627,7 +1627,7 @@ fn publish_outcome(
                     files::read_verified_file_with_cancellation(
                         root,
                         &path,
-                        files::TEXT_LIMIT,
+                        files::ASSET_LIMIT,
                         &Cancellation::new(),
                     )
                 })
@@ -1878,8 +1878,11 @@ pub(super) fn resolve(
     // Beside a running in-place turn the recovered files are not the agent's (SPEC-035 D5).
     let entries = operation.application.entries.clone();
     let written = written_files(&entries, Some(action));
-    core.in_place_turns()
-        .write_beside_turn(&specification_id, &written, core.objects(), || {
+    core.in_place_turns().write_beside_turn(
+        &specification_id,
+        &written,
+        core.objects(),
+        || {
             // Abandon settled above.
             let result = if action == SourceRecoveryAction::Complete {
                 complete(journal, &proposal, &mut operation)
@@ -1902,7 +1905,9 @@ pub(super) fn resolve(
                     Application::Failed(error) => Err(error),
                 },
             }
-        }, Result::is_ok)
+        },
+        Result::is_ok,
+    )
 }
 
 /// One file Complete still has to change.

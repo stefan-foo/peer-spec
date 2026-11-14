@@ -440,7 +440,7 @@ fn check(
             let current = match files::read_verified_file_with_cancellation(
                 root,
                 &path,
-                files::TEXT_LIMIT,
+                files::ASSET_LIMIT,
                 &Cancellation::new(),
             ) {
                 Ok(current) => Some(current),
@@ -452,7 +452,9 @@ fn check(
                 }
                 Err(error) => return Err(error),
             };
-            let now = current.as_ref().map(|current| files::digest(&current.bytes));
+            let now = current
+                .as_ref()
+                .map(|current| files::digest(&current.bytes));
             let kind = match (&file.before, &now) {
                 (Some(before), Some(now)) if before != now => EntryKind::Modified,
                 (None, Some(_)) => EntryKind::Deleted,
@@ -461,7 +463,7 @@ fn check(
                 _ => continue,
             };
             if let Some(digest) = &file.before {
-                missing |= !crate::storage::object_path(objects.directory(), digest)?.is_file();
+                missing |= !crate::storage::contains_object(objects.directory(), digest)?;
             }
             if let Some(current) = current {
                 // The current text is the inverse's before side, so it must be retained too.
@@ -485,7 +487,7 @@ fn check(
             Some(written) => match files::read_verified_file_with_cancellation(
                 root,
                 &path,
-                files::TEXT_LIMIT,
+                files::ASSET_LIMIT,
                 &Cancellation::new(),
             ) {
                 Ok(current)
@@ -531,7 +533,7 @@ fn check(
             _ => continue,
         };
         for digest in file.before.iter().chain(&written) {
-            missing |= !crate::storage::object_path(objects.directory(), digest)?.is_file();
+            missing |= !crate::storage::contains_object(objects.directory(), digest)?;
         }
         if let Some(current) = current {
             inventory.push(SourceEntry {

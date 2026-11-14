@@ -310,10 +310,6 @@ fn a_viewer_ask_starts_an_applied_discussion_that_later_asks_continue() {
         .start_reply_draft(&first.conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap()
         .composer_preferences;
-    assert_eq!(
-        preferences.specification_changes,
-        Some(SpecificationChanges::ApplyDirectly)
-    );
     assert_eq!(preferences.to, ComposerRecipient::OwnAgent);
     let cooking = fixture.asks();
     assert_eq!(cooking.len(), 1);

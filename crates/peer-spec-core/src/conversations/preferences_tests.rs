@@ -161,7 +161,7 @@ fn the_recipient_is_stored_by_kind_and_round_trips() {
         assert_eq!(
             stored,
             serde_json::json!({"to": kind, "model": null, "mode": null,
-                "specification_changes": null, "commands_allowed": false,
+                "commands_allowed": false,
                 "app_screenshots_allowed": false})
         );
         assert_eq!(
@@ -211,13 +211,12 @@ fn chosen_mode_and_specification_changes_stay_the_discussions_own() {
     let draft = app
         .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
-    let choose = |mode: AgentMode, changes: SpecificationChanges| {
+    let choose = |mode: AgentMode| {
         app.save_composer_preferences(
             &draft.id,
             ComposerPreferences {
                 to: ComposerRecipient::OwnAgent,
                 mode: Some(mode),
-                specification_changes: Some(changes),
                 ..ComposerPreferences::default()
             },
         )
@@ -231,23 +230,14 @@ fn chosen_mode_and_specification_changes_stay_the_discussions_own() {
         .unwrap()
     };
     let defaults = || {
-        (
-            app.provider_mode(crate::agent::ProviderKind::Codex)
-                .unwrap()
-                .mode,
-            app.default_specification_changes().unwrap(),
-        )
+        app.provider_mode(crate::agent::ProviderKind::Codex)
+            .unwrap()
+            .mode
     };
-    choose(AgentMode::AutoReview, SpecificationChanges::ApplyDirectly);
-    choose(AgentMode::FullAccess, SpecificationChanges::ApplyDirectly);
-    assert_eq!(
-        (discussion().mode, discussion().specification_changes),
-        (
-            Some(AgentMode::FullAccess),
-            Some(SpecificationChanges::ApplyDirectly)
-        )
-    );
-    assert_eq!(defaults(), (AgentMode::Ask, SpecificationChanges::Review));
+    choose(AgentMode::AutoReview);
+    choose(AgentMode::FullAccess);
+    assert_eq!(discussion().mode, Some(AgentMode::FullAccess));
+    assert_eq!(defaults(), AgentMode::Ask);
     assert!(!discussion().commands_allowed);
     // Only an approval card turns the allowance on; a save may keep it or turn it off.
     assert!(matches!(

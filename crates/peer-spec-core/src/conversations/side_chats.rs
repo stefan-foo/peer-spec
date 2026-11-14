@@ -467,7 +467,6 @@ impl Workbench {
                 // The mode and specification changes carry over; "Allow for this discussion"
                 // belongs to the parent.
                 mode: parent_preferences.mode,
-                specification_changes: parent_preferences.specification_changes,
                 commands_allowed: false,
                 app_screenshots_allowed: false,
             },
