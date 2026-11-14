@@ -57,6 +57,56 @@ pub(super) struct Git {
 }
 
 impl Git {
+    /// Runs local snapshot plumbing in an app-owned bare repository. Input is a verified,
+    /// already-open file; user configuration, hooks and network transports cannot participate.
+    pub(super) fn checkpoint(
+        &self,
+        directory: &Path,
+        args: &[String],
+        input: Option<std::fs::File>,
+        index: Option<&Path>,
+        cancellation: &Cancellation,
+    ) -> Result<Vec<u8>, WorkbenchError> {
+        let mut arguments = vec![
+            "-c".into(),
+            "core.fsync=loose-object,reference".into(),
+            "-c".into(),
+            "core.fsyncMethod=fsync".into(),
+            "-c".into(),
+            "gc.auto=0".into(),
+            format!("--git-dir={}", directory.display()),
+        ];
+        arguments.extend_from_slice(args);
+        let mut command = command(
+            &self.program,
+            None,
+            &Invocation::base(&self.hooks),
+            GitAccess::Inspection,
+            &arguments,
+        );
+        command.env("GIT_CONFIG_NOSYSTEM", "1");
+        // An empty path prevents loading a global config on every supported Git platform.
+        command.env("GIT_CONFIG_GLOBAL", "");
+        if let Some(input) = input {
+            command.stdin(Stdio::from(input));
+        }
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        let (status, stdout, stderr) = execute_with_limit(
+            &mut command,
+            cancellation,
+            GitAccess::Inspection,
+            None,
+            &mut |_| {},
+            crate::files::ASSET_LIMIT,
+        )?;
+        if !status.success() {
+            return Err(command_error(status, stderr, GitAccess::Inspection));
+        }
+        Ok(stdout)
+    }
+
     /// Resolves Git (once per process, at least [`policy::MINIMUM_VERSION`]) and prepares the
     /// empty hooks folder under `data_directory`.
     ///
@@ -430,6 +480,17 @@ fn execute(
     root: Option<&Path>,
     progress: &mut dyn FnMut(OperationProgress),
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorkbenchError> {
+    execute_with_limit(command, cancellation, access, root, progress, OUTPUT_LIMIT)
+}
+
+fn execute_with_limit(
+    command: &mut Command,
+    cancellation: &Cancellation,
+    access: GitAccess,
+    root: Option<&Path>,
+    progress: &mut dyn FnMut(OperationProgress),
+    output_limit: u64,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), WorkbenchError> {
     cancellation.check()?;
     let mut child = GitChild(
         platform::ProcessTree::spawn(command)
@@ -450,7 +511,7 @@ fn execute(
     let out = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         stdout
-            .take(OUTPUT_LIMIT + 1)
+            .take(output_limit + 1)
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
@@ -490,10 +551,11 @@ fn execute(
             progress(sample);
         }
     }
-    if stdout.len() as u64 > OUTPUT_LIMIT || stderr.len() as u64 > OUTPUT_LIMIT {
-        return Err(WorkbenchError::Limit(
-            "Git output exceeded 4 MiB. Narrow the repository before retrying.".into(),
-        ));
+    if stdout.len() as u64 > output_limit || stderr.len() as u64 > OUTPUT_LIMIT {
+        return Err(WorkbenchError::Limit(format!(
+            "Git output exceeded its {} byte limit.",
+            output_limit
+        )));
     }
     Ok((status, stdout, stderr))
 }

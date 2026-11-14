@@ -45,7 +45,7 @@ pub(super) fn manifest(sink: &Sink) -> Result<Manifest, WorkbenchError> {
 }
 
 fn stored(sink: &Sink, digest: &str) -> Result<bool, WorkbenchError> {
-    Ok(crate::storage::object_path(sink.core.directory(), digest)?.is_file())
+    crate::storage::contains_object(sink.core.directory(), digest)
 }
 
 /// Manifest digests not yet in the object store.
@@ -177,7 +177,7 @@ fn write_folder(
         if current.as_deref() == Some(digest.as_str()) {
             continue;
         }
-        let bytes = std::fs::read(crate::storage::object_path(sink.core.directory(), digest)?)?;
+        let bytes = crate::storage::read_object(sink.core.directory(), digest)?;
         if files::digest(&bytes) != *digest {
             return Err(WorkbenchError::RecoveryRequired(
                 "A stored replica object failed verification.".into(),

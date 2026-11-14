@@ -1757,7 +1757,7 @@ mod project_write_tests {
             vec![project.clone()],
             vec![data.clone()],
             &policy,
-            Access::REVIEW,
+            Access::ASK,
         );
         let edit = |path: &Path| json!({"tool_name":"Write","tool_input":{"file_path":path}});
         let decide = |input: &Value| project_write_decision(&authority, input);
@@ -1816,7 +1816,7 @@ mod project_write_tests {
             None,
             &policy,
             &[],
-            Access::REVIEW,
+            Access::ASK,
         );
         let direct = boundary(
             Path::new("/repo"),
@@ -1824,7 +1824,7 @@ mod project_write_tests {
             Some(Path::new("/repo")),
             &policy,
             &[],
-            Access::REVIEW,
+            Access::ASK,
         );
         assert_ne!(old, direct);
         assert_eq!(direct["project_write_directory"], "/repo");
@@ -1845,7 +1845,7 @@ mod project_write_tests {
             None,
             &policy,
             &[],
-            Access::APPLY_DIRECTLY,
+            Access::ASK,
         );
         assert_eq!(edit, old);
     }

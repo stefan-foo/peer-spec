@@ -124,14 +124,6 @@ export async function expectNoOldControls(window) {
 }
 
 /**
- * Makes discussions without their own choice apply their specification changes directly: their agent edits the specification
- * in place and each turn's change can be undone.
- */
-export async function enableAutoAccept(window) {
-  await invoke(window, "save_default_specification_changes", { specification_changes: "apply_directly" });
-}
-
-/**
  * The thread's change cards in order: the text of each header (title, state, counts), whether it is
  * folded to one line, how many file rows it shows and the labels of its buttons.
  */

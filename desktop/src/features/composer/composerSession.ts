@@ -25,7 +25,6 @@ import type {
   PersonAgent,
   ProviderKind,
   ScreenOnCanvas,
-  SpecificationChanges,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
@@ -275,9 +274,7 @@ export interface ComposerSnapshot {
   model: InlineChatDefaults | null;
   /** The discussion’s own mode; `null` follows the default of its model’s provider. */
   mode: AgentMode | null;
-  /** The discussion’s own specification changes; `null` follows the default. */
-  specificationChanges: SpecificationChanges | null;
-  /** What the core last said about the next turn’s mode and specification changes; `null` until it has said. */
+  /** What the core last said about the next turn’s permission mode; `null` until it has said. */
   knownAccess: KnownAccess | null;
   /**
    * The discussion allows commands where no sandbox confines them (“Allow for this discussion”).
@@ -353,7 +350,7 @@ interface FrozenSubmission {
 }
 
 /**
- * The core's answer about the next turn's mode and specification changes (`composer_state`), kept
+ * The core's answer about the next turn's permission mode (`composer_state`), kept
  * while a changed choice is read again so the Access chip stays shown with the core's last answer.
  */
 export type KnownAccess = Pick<
@@ -361,10 +358,7 @@ export type KnownAccess = Pick<
   | "mode"
   | "mode_overridden"
   | "auto_review_unavailable"
-  | "specification_changes"
-  | "specification_changes_overridden"
   | "app_screenshots_allowed"
-  | "specification_changes_locked"
 >;
 
 function preferencesKey(preferences: ComposerPreferences): string {
@@ -376,7 +370,6 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
     preferences.mode ?? null,
-    preferences.specification_changes ?? null,
     preferences.commands_allowed ?? false,
     preferences.app_screenshots_allowed ?? false,
   ]);
@@ -461,7 +454,6 @@ export class ComposerSession {
       agents: [],
       model: draft.composer_preferences.model,
       mode: draft.composer_preferences.mode ?? null,
-      specificationChanges: draft.composer_preferences.specification_changes ?? null,
       knownAccess: null,
       commandsAllowed: draft.composer_preferences.commands_allowed ?? false,
       appScreenshotsAllowed: draft.composer_preferences.app_screenshots_allowed ?? false,
@@ -658,7 +650,6 @@ export class ComposerSession {
         to: changed.composer_preferences.to,
         model: changed.composer_preferences.model,
         mode: changed.composer_preferences.mode ?? null,
-        specificationChanges: changed.composer_preferences.specification_changes ?? null,
         commandsAllowed: changed.composer_preferences.commands_allowed ?? false,
         appScreenshotsAllowed: changed.composer_preferences.app_screenshots_allowed ?? false,
         failure: null,
@@ -683,21 +674,16 @@ export class ComposerSession {
     this.chooseAccess({ mode });
   }
 
-  /** Chooses what this discussion’s next turns do with their changes of the specification. */
-  setSpecificationChanges(specificationChanges: SpecificationChanges): void {
-    this.chooseAccess({ specificationChanges });
-  }
-
   /** Makes this discussion follow the defaults again (Use default): its provider’s mode and the default specification changes. */
   followDefaults(): void {
-    this.chooseAccess({ mode: null, specificationChanges: null });
+    this.chooseAccess({ mode: null });
   }
 
   /**
    * Saves the choice at once: the Access chip shows only the core's answer, which is read again
    * once the choice is saved.
    */
-  private chooseAccess(change: Pick<Partial<ComposerSnapshot>, "mode" | "specificationChanges">): void {
+  private chooseAccess(change: Pick<Partial<ComposerSnapshot>, "mode">): void {
     if (this.current.posting) return;
     this.patch(change);
     this.patch({ unsaved: this.hasUnsaved() });
@@ -755,7 +741,6 @@ export class ComposerSession {
       to: this.current.to,
       model: this.current.model,
       mode: this.current.mode,
-      specification_changes: this.current.specificationChanges,
       commands_allowed: this.current.commandsAllowed,
       app_screenshots_allowed: this.current.appScreenshotsAllowed,
     };

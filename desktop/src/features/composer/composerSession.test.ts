@@ -22,7 +22,6 @@ const draft: Draft = {
     to: ownAgent,
     model: null,
     mode: null,
-    specification_changes: null,
     commands_allowed: false,
   },
   scope: "Global",
@@ -58,9 +57,6 @@ const state: ComposerState = {
   mode: "ask",
   mode_overridden: false,
   auto_review_unavailable: null,
-  specification_changes: "review",
-  specification_changes_overridden: false,
-  specification_changes_locked: null,
   commands_allowed: false,
   app_screenshots_allowed: false,
   to_notice: null,
@@ -684,23 +680,19 @@ describe("the Access chip", () => {
     expect(session.getSnapshot().mode).toBeNull();
     expect(session.getSnapshot().knownAccess).toMatchObject({
       mode: "auto_review",
-      specification_changes: "review",
     });
     session.setMode("full_access");
-    session.setSpecificationChanges("apply_directly");
     expect(session.getSnapshot()).toMatchObject({
       mode: "full_access",
-      specificationChanges: "apply_directly",
     });
     await session.save();
     expect(preferences.at(-1)).toMatchObject({
       mode: "full_access",
-      specification_changes: "apply_directly",
       commands_allowed: false,
     });
     session.followDefaults();
     await session.save();
-    expect(preferences.at(-1)).toMatchObject({ mode: null, specification_changes: null });
+    expect(preferences.at(-1)).toMatchObject({ mode: null });
   });
 
   it("takes the commands allowance from the core's answer and can only turn it off", async () => {
@@ -893,7 +885,6 @@ describe("the To chip", () => {
       to: chat,
       model: null,
       mode: null,
-      specification_changes: null,
       commands_allowed: false,
       app_screenshots_allowed: false,
     });

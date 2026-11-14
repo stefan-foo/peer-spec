@@ -7,7 +7,7 @@
 
 use peer_spec_core::agent::{
     AgentMode, ContainmentStatus, ProviderKind, ProviderModes, ProviderProgram, ProviderState,
-    ProviderStatus, SessionSwitch, SessionSwitches, SpecificationChanges,
+    ProviderStatus, SessionSwitch, SessionSwitches,
 };
 use peer_spec_core::agent::{ApiKey, ModelRef};
 use peer_spec_core::conversations::{AgentTalkPolicy, AgentTalkSettings};
@@ -216,33 +216,6 @@ pub async fn save_provider_mode(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_provider_mode(provider, mode)
-    })
-    .await
-}
-
-/// The specification changes of discussions that do not choose their own
-/// (`[agent] specification_changes`). Reads the settings file only.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn default_specification_changes(
-    launched: State<'_, LaunchedWorkbench>,
-) -> Result<SpecificationChanges, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.default_specification_changes()
-    })
-    .await
-}
-
-/// Saves the default specification changes, keeping every other setting; each discussion keeps
-/// its own choice.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_default_specification_changes(
-    launched: State<'_, LaunchedWorkbench>,
-    specification_changes: SpecificationChanges,
-) -> Result<(), WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| {
-        workbench.save_default_specification_changes(specification_changes)
     })
     .await
 }

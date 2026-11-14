@@ -14,7 +14,6 @@ import type {
   ProviderStatus,
   SessionSwitch,
   SessionSwitches,
-  SpecificationChanges,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -149,16 +148,6 @@ export function providerMode(provider: ProviderKind): Promise<ProviderModes> {
 /** `save_provider_mode`: saves `provider`'s default mode; discussions with their own mode keep it. */
 export function saveProviderMode(provider: ProviderKind, mode: AgentMode): Promise<null> {
   return call("save_provider_mode", { provider, mode });
-}
-
-/** `default_specification_changes`: what discussions without their own choice do with specification changes. */
-export function defaultSpecificationChanges(): Promise<SpecificationChanges> {
-  return call("default_specification_changes");
-}
-
-/** `save_default_specification_changes`: saves it; discussions with their own choice keep it. */
-export function saveDefaultSpecificationChanges(specificationChanges: SpecificationChanges): Promise<null> {
-  return call("save_default_specification_changes", { specification_changes: specificationChanges });
 }
 
 /** `provider_web_access`: whether `provider`'s turns may use the web (on unless turned off). */

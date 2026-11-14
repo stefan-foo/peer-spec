@@ -1292,7 +1292,7 @@ mod tests {
             &ContainmentPolicy {
                 denied_reads: vec![outside.clone()],
             },
-            Access::REVIEW,
+            Access::ASK,
         );
         let tools = BTreeMap::from([(
             "shell".into(),

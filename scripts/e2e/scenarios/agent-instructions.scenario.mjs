@@ -100,11 +100,7 @@ async function checkSettingsAgent(window) {
   await window.clickByName("Agent", { role: "option" });
   const field = `${VIEW} textarea[aria-label="Instructions"]`;
   await window.waitForSelector(field, { timeout: 30_000 });
-  const changes = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} select[aria-label="Specification changes"] option`)})].map((entry) => entry.textContent.trim())`);
-  if (JSON.stringify(changes) !== JSON.stringify(["Review first", "Apply directly"])) {
-    throw new StepFailure(`The Specification changes pop-up offers ${JSON.stringify(changes)}.`);
-  }
-  for (const gone of ["Agent mode for new specifications", "Comment prompts"]) {
+  for (const gone of ["Specification changes", "Review first", "Apply directly", "Agent mode for new specifications", "Comment prompts"]) {
     if (await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}).innerText.includes(${JSON.stringify(gone)})`)) {
       throw new StepFailure(`The Agent page still shows ${JSON.stringify(gone)}.`);
     }

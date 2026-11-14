@@ -17,6 +17,7 @@ function file(): ProposalFile {
   return {
     relative_path: "notes.md",
     kind: "Modified",
+    text_diff_available: true,
     before_source: "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n",
     after_source: "l1\nl2\nl3\nl4\nL5\nl6\nl7\nl8\nL9\nl10\n",
     after_html: null,

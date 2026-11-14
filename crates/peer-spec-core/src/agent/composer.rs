@@ -50,8 +50,8 @@
 //! the matching typed error, never the other way round.
 use super::{
     Access, AgentConfiguration, AgentMode, AgentModel, ClaudeCodeSettings, CodexSettings,
-    CompactCommand, CompactUnavailableReason, InputSupport, ModelRef, ProviderKind,
-    SpecificationChanges, choice, compaction, persistence,
+    CompactCommand, CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice,
+    compaction, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -85,10 +85,6 @@ pub struct ComposerSelection {
     pub model: ModelRef,
     pub reasoning_effort: String,
 }
-
-/// Why the specification changes cannot be chosen at full access
-/// ([`ComposerState::specification_changes_locked`]).
-const FULL_ACCESS_APPLIES_DIRECTLY: &str = "Full access applies changes directly";
 
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
 /// the action that resolves it; none is a transient interface state.
@@ -150,18 +146,6 @@ pub struct ComposerState {
     /// Why the selected model's provider does not offer auto review, or `None` when it does or no
     /// provider is selected.
     pub auto_review_unavailable: Option<String>,
-    /// What the next turn does with its changes of the specification: the discussion's own
-    /// choice, else the default, and always applied directly at full access. `None` where no
-    /// specification is involved (a project's discussion and the Home composer), whose turns
-    /// change their project directly.
-    pub specification_changes: Option<SpecificationChanges>,
-    /// The discussion chose its own specification changes; "Use default" resets it. Always
-    /// `false` where [`Self::specification_changes`] is `None`.
-    pub specification_changes_overridden: bool,
-    /// Why the specification changes cannot be chosen now (the mode is full access, which
-    /// applies them directly); `None` when they can, or where [`Self::specification_changes`] is
-    /// `None`.
-    pub specification_changes_locked: Option<String>,
     /// The discussion allows commands where no sandbox confines them, which the Access menu
     /// shows as a checked row ([`ComposerPreferences::commands_allowed`]).
     pub commands_allowed: bool,
@@ -260,12 +244,8 @@ pub(super) enum Provider {
 #[derive(Clone, Debug)]
 pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
-    /// The saved provider settings, whose defaults a discussion without its own mode or
-    /// specification changes follows.
+    /// The saved provider settings, followed by a discussion without its own permission mode.
     pub settings: persistence::ProviderSettings,
-    /// The discussion belongs to a specification, the only place specification changes mean
-    /// anything.
-    pub specification_scoped: bool,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
     pub worker_override: Option<(ModelRef, String)>,
@@ -349,17 +329,8 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     // sent) the mode is the discussion's own or Ask.
     let access = match selected_provider {
         Some(provider) => facts.settings.resolved(&facts.preferences, provider),
-        None => Access::new(
-            facts.preferences.mode.unwrap_or(AgentMode::Ask),
-            facts
-                .preferences
-                .specification_changes
-                .unwrap_or(facts.settings.specification_changes),
-        ),
+        None => Access::new(facts.preferences.mode.unwrap_or_default()),
     };
-    let specification_changes = facts
-        .specification_scoped
-        .then(|| access.specification_changes());
     let send_unavailable = if !agent || follows_turn {
         None
     } else if agent
@@ -419,11 +390,6 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         mode_overridden: facts.preferences.mode.is_some(),
         auto_review_unavailable: selected_provider
             .and_then(|provider| provider.mode_unavailable(AgentMode::AutoReview)),
-        specification_changes,
-        specification_changes_overridden: specification_changes.is_some()
-            && facts.preferences.specification_changes.is_some(),
-        specification_changes_locked: (specification_changes.is_some() && access.is_full())
-            .then(|| FULL_ACCESS_APPLIES_DIRECTLY.to_owned()),
         commands_allowed: facts.preferences.commands_allowed,
         app_screenshots_allowed: facts.preferences.app_screenshots_allowed,
     }
@@ -851,7 +817,6 @@ impl Workbench {
             draft_empty: rows.draft_empty,
             agents,
             to_unavailable,
-            specification_scoped: matches!(rows.owner, DiscussionOwner::Specification { .. }),
             preferences: rows.preferences,
             settings,
             selected_mode: rows.selected_mode,

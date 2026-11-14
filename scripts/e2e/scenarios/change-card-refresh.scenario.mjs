@@ -1,121 +1,50 @@
-// The agent's change card in a discussion offers Refresh in its action row while the core blocks
-// accepting for want of a current preview, and Accept is available again once it can be prepared. The preview is
-// not current when it cannot be prepared against the files on disk: here the file the suggestion adds
-// exists by the time the preview is read (`review/preview.rs`, `target_inventory`). See reviewModel.ts
-// `needsRefresh`.
-
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-
-import { fixtureSpecification, requestEdit } from "./agent-edit.mjs";
-import { installFakeProvider } from "./fake-provider.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
-import { changeCard, must, openDiscussion, THREAD_FRAME } from "./people-steps.mjs";
+// Guarded Undo replaces the former normal-discussion Refresh/Accept lifecycle.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { StepFailure } from "../window.mjs";
+import { fixtureSpecification, openRequestThread, requestEdit } from "./agent-edit.mjs";
+import { installFakeProvider, invoke } from "./fake-provider.mjs";
+import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument, PANEL_THREAD, pinDiscussionsPanel, showDiscussionsPanel } from "./fixture-project.mjs";
 
 export const name = "change-card-refresh";
-export const description = "the change card offers Accept (disabled), Reject, Refresh and Review when the preview is no longer current, keeps Refresh after a Refresh that is still blocked, and offers Accept again once the file is gone";
-
-const EDIT_TITLE = "Reword the bullet list";
-const ADDED = "notes.md";
-const CARD = ".change-card";
+export const description = "an agent change's Undo asks before overwriting later edits; Keep mine and Restore preserve exact source";
 
 export async function run(app) {
   const { window } = app;
+  const folder = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION);
+  const file = join(folder, "requirements.md");
+  const added = join(folder, "notes.md");
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  const file = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md");
+  await showDiscussionsPanel(window);
+  await pinDiscussionsPanel(window);
+  const specification = await fixtureSpecification(window);
   const original = readFileSync(file, "utf8");
-  const revised = original.replace("- A bullet list item.", "- A reworded bullet list item.\n- A new bullet list item.");
-  must(revised !== original, "The fixture's bullet list item is missing from requirements.md.");
-  await installFakeProvider(app, "Reword one bullet and add a file.\n\nReworded the bullet list.", {
+  await installFakeProvider(app, "Updated the document and added notes.", {
     workspaceSteps: [
-      { write: { path: "requirements.md", contents: revised } },
-      { write: { path: ADDED, contents: "# Notes\n" } },
+      { write: { path: "requirements.md", contents: original + "\n## Agent changes\n" } },
+      { write: { path: "notes.md", contents: "# Agent notes\n" } },
     ],
   });
-  const specification = await fixtureSpecification(window);
-  await requestEdit(window, specification.id, "Reword the first bullet item and add notes.", EDIT_TITLE);
-  await openDiscussion(window, EDIT_TITLE);
-
-  const fresh = await window.waitUntil("the change card", () => changeCard(window), { timeout: 60_000 });
-  must(fresh.actionRows === 1 && fresh.actions[0] === "Accept" && !fresh.buttons.includes("Refresh"),
-    `The fresh card offers ${JSON.stringify(fresh.buttons)} in ${String(fresh.actionRows)} rows; expected Accept first, no Refresh.`);
-
-  // A file now exists where the suggestion adds one: the core cannot prepare a current preview.
-  const added = join(dirname(file), ADDED);
-  writeFileSync(added, "# Written elsewhere\n");
-  const stale = await window.waitUntil("Refresh on the change card", async () => {
-    const card = await changeCard(window);
-    return card !== null && card.buttons.includes("Refresh") ? card : null;
-  }, { timeout: 30_000 });
-  must(stale.actionRows === 1 && stale.clipped === 0, `The stale card has ${String(stale.actionRows)} action rows, ${String(stale.clipped)} clipped.`);
-  // At the panel's default width the four controls may wrap onto a second line, at the end of the header.
-  console.log(`stale card: its buttons sit on ${String(stale.buttonTops)} line(s)`);
-  // The card is drawn again while the preview is re-read, so the facts are taken once it is there.
-  const end = await window.waitUntil("the change card's action row", async () => (await onCardDocument(window, endGroupFacts))?.value ?? null);
-  must(end !== null && end.tops <= 2 && end.atEnd, `The card's actions do not end the header: ${JSON.stringify(end)}.`);
-  await window.screenshot("01-stale-card");
-  const order = stale.buttons.filter((text) => ["Accept", "Reject", "Refresh", "Review"].includes(text));
-  must(JSON.stringify(order) === JSON.stringify(["Accept", "Reject", "Refresh", "Review"]), `The stale card's actions read ${JSON.stringify(stale.buttons)}.`);
-  must(await acceptDisabled(window), "Accept is enabled although the preview is not current.");
-
-  // Refresh while the path is still taken recalculates and the core still has no current preview.
-  await clickRefresh(window);
-  await new Promise((resolve) => setTimeout(resolve, 2_000));
-  const again = await changeCard(window);
-  console.log("card after Refresh while blocked", JSON.stringify(again?.buttons));
-  must(again !== null && again.buttons.includes("Refresh") && (await acceptDisabled(window)) === true, `After Refresh with the path still taken the card offers ${JSON.stringify(again?.buttons)}.`);
-  await window.screenshot("02-refreshed-still-blocked");
-
-  // The path is free again. The app re-reads the preview of a suggestion whose file changed by itself
-  // (the change feed's DocumentChanged), so Accept returns without a Refresh click: the click cannot be
-  // held back long enough for a scenario to make it the step that restores Accept.
-  rmSync(added);
-  const current = await window.waitUntil("Accept to be available again", async () => {
-    const card = await changeCard(window);
-    return card !== null && !card.buttons.includes("Refresh") && (await acceptDisabled(window)) === false ? card : null;
-  }, { timeout: 30_000 });
-  must(current.actions[0] === "Accept" && current.actionRows === 1, `After Refresh the card offers ${JSON.stringify(current.buttons)}.`);
-  await window.screenshot("03-accept-available-again");
-}
-
-/** Runs `expression` on the change card's own document: the page, else the transcript frame that holds the card. */
-async function onCardDocument(window, expression) {
-  const inPage = await window.evaluate(`document.querySelector(${JSON.stringify(CARD)}) === null ? null : (${expression})`);
-  if (inPage !== null) return { value: inPage, frame: false };
-  const inFrame = await window.evaluateInFrame(THREAD_FRAME, `document.querySelector(${JSON.stringify(CARD)}) === null ? null : (${expression})`);
-  return inFrame === null ? null : { value: inFrame, frame: true };
-}
-
-/** The card's actions: on how many lines the buttons sit and whether the group ends the header. */
-const endGroupFacts = `(() => {
-  const group = document.querySelector(${JSON.stringify(`${CARD} .change-card-header .proposal-decisions`)});
-  if (group === null) return { tops: 0, atEnd: false };
-  const header = group.parentElement.getBoundingClientRect();
-  const tops = new Set([...group.querySelectorAll("button")].map((button) => Math.round(button.getBoundingClientRect().top)));
-  return { tops: tops.size, atEnd: Math.abs(group.getBoundingClientRect().right - header.right) <= 1 };
-})()`;
-
-/** Whether the change card's Accept button is disabled, or null while the card has none. */
-const acceptDisabled = async (window) => (await onCardDocument(window, `(() => {
-  const accept = [...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((button) => button.textContent.trim() === "Accept");
-  return accept === undefined ? null : accept.disabled;
-})()`))?.value ?? null;
-
-/** Clicks the change card's Refresh with the real mouse, in the page or the transcript frame (scrolled into view). */
-async function clickRefresh(window) {
-  const point = await window.waitUntil("the Refresh button", async () => {
-    const found = await onCardDocument(window, `(() => {
-      const button = [...document.querySelectorAll(${JSON.stringify(`${CARD} button`)})].find((entry) => entry.textContent.trim() === "Refresh" && !entry.disabled);
-      if (button === undefined) return null;
-      button.scrollIntoView({ block: "nearest" });
-      const rect = button.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })()`);
-    if (found?.value == null) return null;
-    if (!found.frame) return found.value;
-    const origin = await window.evaluate(`(() => { const rect = document.querySelector(${JSON.stringify(THREAD_FRAME)}).getBoundingClientRect(); return { x: rect.left, y: rect.top }; })()`);
-    return { x: origin.x + found.value.x, y: origin.y + found.value.y };
-  });
-  await window.clickAt(point.x, point.y);
+  const mine = original + "\n## My later edits\n";
+  for (const [title, choice] of [["Keep my edits", "Keep mine"], ["Restore checkpoint", "Restore"]]) {
+    const { runId } = await requestEdit(window, specification.id, "Update the document and add notes.", title);
+    await window.waitUntil("the turn change to be recorded", async () =>
+      (await invoke(window, "agent_run_proposal", { run_id: runId }))?.status === "Accepted", { timeout: 30_000 });
+    await openRequestThread(window, title);
+    await window.waitForText("2 files changed");
+    const later = choice === "Keep mine" ? mine : mine + "\nStill newer.\n";
+    writeFileSync(file, later);
+    await window.click(`${PANEL_THREAD} .proposal-card button[title="Undo the changes this made"]:enabled`);
+    await window.waitForName("Keep your edits?", { role: "dialog" });
+    if (readFileSync(file, "utf8") !== later || !existsSync(added)) {
+      throw new StepFailure("Undo changed files before the person's decision.");
+    }
+    await window.screenshot(choice === "Keep mine" ? "01-keep-mine-question" : "03-restore-question");
+    await window.clickByName(choice, { role: "button" });
+    await window.waitUntil("the selected Undo completed", () =>
+      !existsSync(added) && readFileSync(file, "utf8") === mine, { timeout: 30_000 });
+    if (choice === "Restore") await window.waitForText("Undone");
+    await window.screenshot(choice === "Keep mine" ? "02-kept" : "04-restored");
+  }
 }

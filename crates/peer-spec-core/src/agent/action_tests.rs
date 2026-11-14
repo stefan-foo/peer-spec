@@ -382,7 +382,7 @@ fn stale_or_nonhuman_action_triggers_refuse_admission_without_a_run_or_capture()
 }
 
 #[test]
-fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_source_unchanged() {
+fn isolated_result_permissions_and_run_specific_results_are_atomic_and_leave_source_unchanged() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     configure(&fixture);
@@ -419,15 +419,9 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             .unwrap()
             .is_none()
     );
-    let edit_run = active_result(
-        &app,
-        start_action(
-            &app,
-            &fixture.conversation_id,
-            &human.id,
-            AgentActionIntent::RequestEdit,
-        ),
-    );
+    // This output test exercises the historical isolated-copy review path. Ordinary current
+    // admissions edit in place and publish through the Git checkpoint path tested separately.
+    let edit_run = fixture.turn(&app, &uuid::Uuid::new_v4().to_string(), "RequestEdit");
     // Later human work remains independently durable when the old captured result is committed.
     let later = reply(
         &app,
@@ -446,15 +440,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             .iter()
             .any(|message| message.id == later.message_id)
     );
-    let no_edit_run = active_result(
-        &app,
-        start_action(
-            &app,
-            &fixture.conversation_id,
-            &human.id,
-            AgentActionIntent::RequestEdit,
-        ),
-    );
+    let no_edit_run = fixture.turn(&app, &uuid::Uuid::new_v4().to_string(), "RequestEdit");
     // The turn holds its workspace and leaves it unchanged.
     crate::agent::workspace::prepare_held_for_test(&app.core, &no_edit_run);
     commit(&app.core, &no_edit_run, &answer).unwrap();

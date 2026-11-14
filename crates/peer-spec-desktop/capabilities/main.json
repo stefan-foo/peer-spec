@@ -240,8 +240,6 @@
     "allow-save-provider-program",
     "allow-provider-mode",
     "allow-save-provider-mode",
-    "allow-default-specification-changes",
-    "allow-save-default-specification-changes",
     "allow-provider-web-access",
     "allow-save-provider-web-access",
     "allow-agent-talk-settings",

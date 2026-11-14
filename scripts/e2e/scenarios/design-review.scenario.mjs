@@ -1,13 +1,5 @@
-// SPEC-024 T5.2 (REQ-186, SCN-483) on the SPEC-035 D8 card and review page: the change card of a design
-// proposal lists the design as a file row (it renders nothing itself); the row opens the review on the design,
-// whose Preview shows before and after side by side at the design's declared size (393 × 852) with the changed
-// elements outlined (the button after, the button before), and Changes shows the diff. Reject on the card leaves
-// the file unchanged. A second proposal is reviewed in the review page: Preview scrolls both sides together; in
-// Changes one block is accepted on its own, then the rest with Accept all, and Undo restores the file.
-// Screenshots at 1400 and 900 px, light and dark. The preview of a new design from Design a screen… (SCN-484)
-// is checked in design-create.
-// Needs the fake-codex binary.
-
+// A directly applied design retains before/after previews, diff views and exact Undo.
+// Screenshots at 1400 and 900 px, light and dark.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,8 +17,7 @@ import {
 } from "./fixture-project.mjs";
 
 export const name = "design-review";
-export const description =
-  "a design proposal's change card lists the design and opens the review on it; Preview renders before and after side by side with outlines and a size; Changes shows the diff; Reject, then a new proposal previewed (scroll sync) and accepted block by block, then Undo";
+export const description = "direct design edits retain before/after previews, synchronized scrolling, diff views and exact Undo";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "design-review");
 const ORIGINAL = readFileSync(join(FIXTURES, "review.html"), "utf8");
@@ -150,7 +141,7 @@ export async function run(app) {
   const openReview = async (viaRow) => {
     if (viaRow) await window.click(`${CARD} .change-card-file-row`);
     else await clickCardButton(window, "Review");
-    await window.waitForName("Suggested changes", { role: "dialog" });
+    await window.waitForName("Agent change", { role: "dialog" });
   };
   const closeReview = async () => {
     await window.focusApplicationPage();
@@ -178,18 +169,9 @@ export async function run(app) {
   await waitForRendered(window, DIALOG, "the preview again");
   await closeReview();
 
-  // Reject leaves the file unchanged.
-  await clickCardButton(window, "Reject");
-  await window.waitUntil("the card to read Rejected", () => window.evaluate(`document.querySelector(${JSON.stringify(CARD)})?.innerText.includes("Rejected") ?? false`), { timeout: 20_000 });
-  check(read() === ORIGINAL, "Reject changed the design.");
-
-  // A second proposal, reviewed in the review page.
-  await requestEdit(window, specification.id, "Make the pay button full width, please.", "Rendered review two");
-  await openRequestThread(window, "Rendered review two");
-  await window.waitForSelector(`${CARD} .change-card-file-row [data-path="${DESIGN}"]`, { timeout: 30_000 });
+  check(read() === AFTER, "The design edit was not already on disk.");
   await openReview(false);
-  await waitForRendered(window, DIALOG, "the second review's preview");
-
+  await waitForRendered(window, DIALOG, "the retained before and after");
   // Scrolled together: scrolling the after side scrolls the before side to the same place, and back.
   await window.waitUntil("the after side to follow the scroll", async () => {
     await window.evaluateInFrame(frameIn(DIALOG, "after"), "window.scrollTo(0, 400), true");
@@ -199,36 +181,8 @@ export async function run(app) {
   await window.waitUntil("the after side to follow back", async () => (await window.evaluateInFrame(frameIn(DIALOG, "after"), "window.scrollY")) === 120);
   await shot(window, "03-review-preview-scrolled");
 
-  // Changes holds the diff with per-block decisions: accept the first block alone.
-  await chooseSegment(window, DIALOG, "View", "Changes");
-  await window.waitUntil("two blocks with Accept", () => window.evaluate(`document.querySelectorAll(${JSON.stringify(`${DIALOG} .proposal-block-actions button`)}).length === 2`));
-  await shot(window, "04-review-changes");
-  await window.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} .proposal-block-actions button`)}).click()`);
-  await window.waitUntil("the first block on disk", () => read().includes('class="wide"'), { timeout: 30_000 });
-  check(read().includes("Write to us."), "Accepting one block also applied the other.");
-
-  // The rest: Accept all in the toolbar applies the remaining block.
-  await window.waitUntil("Accept all for the rest", () =>
-    window.evaluate(`(() => {
-      const button = [...document.querySelectorAll(${JSON.stringify(`${DIALOG} .proposal-review-toolbar button`)})].find((candidate) => candidate.textContent.trim().startsWith("Accept") && !candidate.disabled);
-      if (button === undefined) return false;
-      button.click();
-      return true;
-    })()`), { timeout: 30_000 });
-  await window.waitUntil("the whole proposal on disk", () => read() === AFTER, { timeout: 30_000 });
-  await shot(window, "05-review-accepted");
-  await window.waitUntil("the review to close", () =>
-    window.evaluate(`(() => {
-      const dialog = document.querySelector(${JSON.stringify(DIALOG)});
-      if (dialog === null) return true;
-      [...dialog.querySelectorAll(".proposal-review-toolbar button")].find((button) => button.textContent.trim() === "Close" && !button.disabled)?.click();
-      return false;
-    })()`), { timeout: 20_000 });
-
-  // Undo reverts the whole proposal, both blocks.
+  await closeReview();
   await clickCardButton(window, "Undo");
-  await window.waitUntil("the design to be undone", () => read() !== AFTER, { timeout: 30_000 });
-  check(read() === ORIGINAL, "Undo did not restore the design as it was before the proposal.");
-  await shot(window, "06-undone");
-  check((await cardButtons(window)).length > 0, "The thread shows no card after Undo.");
+  await window.waitUntil("the design restored from its checkpoint", () => read() === ORIGINAL, { timeout: 30_000 });
+  await shot(window, "04-undone");
 }

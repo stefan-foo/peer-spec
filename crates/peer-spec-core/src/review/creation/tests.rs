@@ -83,7 +83,6 @@ impl Fixture {
             &draft.id,
             crate::conversations::ComposerPreferences {
                 mode: None,
-                specification_changes: Some(crate::agent::SpecificationChanges::ApplyDirectly),
                 commands_allowed: false,
                 ..Default::default()
             },
@@ -189,8 +188,7 @@ fn suggestion() -> Value {
 fn three_files_are_verified_pending_and_never_automatic_with_review_attention() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
-        .unwrap();
+    app.save_default_access(crate::agent::Access::ASK).unwrap();
     let run = fixture.start(None, ComposerRecipient::OwnAgent, false);
     let run = fixture.finish(&run, None);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
@@ -240,7 +238,7 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
     )
     .unwrap();
     // Frozen as chosen, though a project turn never applies its edits automatically.
-    assert_eq!(capture["access"], "edit_automatically");
+    assert_eq!(capture["access"], json!({"mode": "ask"}));
     assert!(!fixture.root.join("project/.specs").exists());
     // Review attention: the discussion waits in the bell's Ready for review group; the needs-you
     // count covers only NeedsInput (SPEC-015 REQ-091.1).

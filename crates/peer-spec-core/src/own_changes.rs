@@ -1021,7 +1021,7 @@ fn stored_version(
 ) -> Result<Vec<u8>, WorkbenchError> {
     let missing = || refused(OwnChangeRefusal::VersionMissing, relative_path);
     let digest = digest.ok_or_else(missing)?;
-    if !crate::storage::object_path(core.directory(), digest)?.is_file() {
+    if !crate::storage::contains_object(core.directory(), digest)? {
         return Err(missing());
     }
     crate::review::read_object(core.directory(), digest)

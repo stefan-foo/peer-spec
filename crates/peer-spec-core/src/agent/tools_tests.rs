@@ -303,7 +303,7 @@ impl VisualTurn {
     fn new(another_person: bool) -> Self {
         use crate::agent::{
             Access, AgentActionIntent, AgentConfiguration, AgentMode, AgentRunStatus, ModelRef,
-            SpecificationChanges, capture, persistence,
+            capture, persistence,
         };
         let fixture = ProposalFixture::new();
         let app = fixture.app();
@@ -343,10 +343,7 @@ impl VisualTurn {
             let mut input = serde_json::to_value(input).unwrap();
             let manifest = &mut input["manifest"];
             manifest["another_persons_request"] = json!(another_person);
-            manifest["access"] = json!(Access::new(
-                AgentMode::FullAccess,
-                SpecificationChanges::ApplyDirectly
-            ));
+            manifest["access"] = json!(Access::new(AgentMode::FullAccess));
             manifest["design_request"] = json!({
                 "action":"Describe","canvas":null,"viewport":{"width":321,"height":201,"name":null},
                 "places":[],"blocked_requests":[],

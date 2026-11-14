@@ -123,9 +123,7 @@ pub(super) fn validate_turn_change(
             continue;
         }
         let base = match entry.before_digest.as_deref() {
-            Some(before) => {
-                String::from_utf8(persistence::object(directory, before)?).ok()
-            }
+            Some(before) => String::from_utf8(persistence::object(directory, before)?).ok(),
             None => None,
         };
         claim(
@@ -221,12 +219,37 @@ pub(super) fn prepare_checked(
         let current = files::read_verified_file_with_cancellation(
             &root,
             &relative,
-            files::TEXT_LIMIT,
+            files::ASSET_LIMIT,
             &Cancellation::new(),
         )?;
         let digest = files::digest(&current.bytes);
         let base = persistence::object(directory, before_digest)?;
         let proposed = persistence::object(directory, after_digest)?;
+        if files::review_text(&base).is_none() || files::review_text(&proposed).is_none() {
+            if digest != before_digest {
+                return Err(WorkbenchError::Conflict(format!(
+                    "{} changed after review. Refresh the change before restoring it.",
+                    replacement.relative_path
+                ))
+                .into());
+            }
+            application.inventory.push(SourceEntry {
+                relative_path: replacement.relative_path.clone(),
+                digest,
+                identity: current.identity,
+                size: current.bytes.len(),
+            });
+            claim(
+                &mut validated,
+                &claims,
+                &replacement.relative_path,
+                files::review_text(&base).map(str::to_owned),
+                proposed,
+                after_digest,
+            );
+            application.entries.push(replacement.clone());
+            continue;
+        }
         let decode = |bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 WorkbenchError::Conflict(format!(
@@ -344,7 +367,7 @@ fn unchanged_deleted_target(
     let current = files::read_verified_file_with_cancellation(
         root,
         &SpecPath::parse(&entry.relative_path)?,
-        files::TEXT_LIMIT,
+        files::ASSET_LIMIT,
         &Cancellation::new(),
     )?;
     let digest = files::digest(&current.bytes);
@@ -397,7 +420,16 @@ impl PreparedPreview {
         let mut remaining = Vec::new();
         let mut selected = false;
         for (index, replacement) in entries.iter().enumerate() {
-            if replacement.kind != EntryKind::Modified {
+            let whole_file = replacement.kind != EntryKind::Modified
+                || replacement
+                    .before_digest
+                    .iter()
+                    .chain(&replacement.after_digest)
+                    .map(|digest| persistence::object(directory, digest))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .iter()
+                    .any(|bytes| files::review_text(bytes).is_none());
+            if whole_file {
                 let group = super::blocks::whole_file_group(&pairs, index);
                 let members: Vec<&Entry> = group.iter().map(|&member| &entries[member]).collect();
                 // A rename pair is one block, counted at its first entry.
@@ -532,7 +564,7 @@ pub(super) fn target_inventory(
             let file = files::read_verified_file_with_cancellation(
                 root,
                 &relative,
-                files::TEXT_LIMIT,
+                files::ASSET_LIMIT,
                 &Cancellation::new(),
             )?;
             Ok(SourceEntry {

@@ -1,6 +1,6 @@
 //! Composer choices belong to a discussion independently of its message/draft versions.
 use super::{conflict, deletion, load_draft, required_conversation, required_draft};
-use crate::agent::{AgentMode, SpecificationChanges};
+use crate::agent::AgentMode;
 use crate::{Workbench, WorkbenchError, preferences::InlineChatDefaults};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -42,10 +42,6 @@ pub struct ComposerPreferences {
     /// each turn is admitted (`ProviderSettings::access`).
     #[serde(default)]
     pub mode: Option<AgentMode>,
-    /// The discussion's own specification changes; `None` follows the default. Full access applies
-    /// them directly whatever is chosen.
-    #[serde(default)]
-    pub specification_changes: Option<SpecificationChanges>,
     /// "Allow for this discussion" of a command request where no sandbox confines commands
     /// (SPEC-035 D3): such requests are allowed without a card while it is set. Read when each
     /// request arrives, so it applies inside a running turn; the person turns it off from the

@@ -27,7 +27,7 @@ describe("Revert wording", () => {
         { Changed: { files: ["design.md", "tasks.md"] } },
         "Can’t undo: design.md, tasks.md changed after this was applied",
       ],
-      ["MissingEvidence", "Can’t undo: the saved copy of the earlier text is missing"],
+      ["MissingEvidence", "Can’t undo: the saved copy of the earlier contents is missing"],
       ["NotApplied", "Nothing to undo: no file was changed"],
       ["NotAvailableHere", "Only the host can undo"],
       ["Unsettled", "Can’t undo yet: this change is still being applied or needs recovery"],
@@ -72,7 +72,7 @@ async function settle(): Promise<void> {
 describe("the Revert button", () => {
   it.each<[Revertibility, string]>([
     [{ Changed: { files: ["design.md"] } }, "Can’t undo: design.md changed after this was applied"],
-    ["MissingEvidence", "Can’t undo: the saved copy of the earlier text is missing"],
+    ["MissingEvidence", "Can’t undo: the saved copy of the earlier contents is missing"],
     ["NotApplied", "Nothing to undo: no file was changed"],
     ["NotAvailableHere", "Only the host can undo"],
   ])("is disabled with the core's reason for %j", async (state, reason) => {

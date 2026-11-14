@@ -4,15 +4,11 @@
 //!
 //! - **One at a time.** In-place turns that change the same specification run one after another
 //!   ([`InPlaceTurns`]); a waiting turn stays `Preparing` until the turn before it recorded its
-//!   change. Turns whose changes are reviewed keep their private copies, which run side by side.
-//! - **Snapshot.** Before the turn, [`take_snapshot`] reads the working folder (the
-//!   specification folder) into the object store, bounded like Codex's ghost snapshots: files over
-//!   [`SNAPSHOT_FILE_LIMIT`] and folders holding [`CROWDED_FOLDER_FILES`] files or more are left
-//!   out and named ([`SkippedPath`]), as are the names the source rules always skip. Only text
-//!   files a change may record have their bytes kept; every other file is hashed, so a change to
-//!   it is reported. The snapshot's files are the capture's `sources` and its start
-//!   ([`InPlaceStart`]) is frozen in the capture, so the run's capture keeps its objects while the
-//!   turn runs.
+//!   change. Isolated design alternatives and joined specifications keep their own copies.
+//! - **Snapshot.** Before the turn, every regular source file within the byte and traversal
+//!   bounds is retained in the private Git store, including binary assets and unknown extensions.
+//!   The capture keeps its source digests while the turn runs. Git compares immutable before
+//!   and after trees; project branches, attributes and the person's index are never used.
 //! - **Turn change.** Whatever the turn's outcome (completed, stopped or failed), [`record`]
 //!   compares the folder with the snapshot, which also catches changes made by commands, and
 //!   records one turn change: an `Accepted` proposal with `applied_in_place`
@@ -35,8 +31,8 @@
 //! (the specification root and the shared derivation rules), `repository` (the Git working tree's
 //! files) and `review` (the turn change record); `agent`'s run preparation calls it.
 use super::workspace::{
-    ExcludedFile, ExcludedReason, OutsideChange, PROPOSAL_ENTRY_LIMIT, PROPOSAL_TEXT_LIMIT,
-    SpecificationRoot, file_folder_swaps,
+    ExcludedFile, ExcludedReason, OutsideChange, PROPOSAL_ENTRY_LIMIT, SpecificationRoot,
+    file_folder_swaps,
 };
 use super::{AgentRun, AgentRunStatus, persistence};
 use crate::files::{self, WalkExclusion};
@@ -51,10 +47,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
-/// Files larger than this are left out of a snapshot (Codex's ghost snapshot bound).
-pub(crate) const SNAPSHOT_FILE_LIMIT: u64 = 10 * 1024 * 1024;
-/// A folder that directly holds this many files or more is left out of a snapshot (Codex's ghost
-/// snapshot bound for untracked folders: dependency and build output).
+/// The existing asset-read bound also bounds each checkpoint file.
+pub(crate) const SNAPSHOT_FILE_LIMIT: u64 = files::ASSET_LIMIT;
+/// Outside-specification inventory skips crowded generated folders; source snapshots do not.
 pub(crate) const CROWDED_FOLDER_FILES: usize = 200;
 /// How often a turn waiting for another in-place turn of its specification checks for a stop.
 const WAIT_CHECK: Duration = Duration::from_millis(250);
@@ -92,17 +87,11 @@ pub(crate) struct InPlaceStart {
 }
 
 /// The working folder before an in-place turn: every file within the bounds, sorted by path, with
-/// its digest. The objects of [`recordable`] files are in the object store.
+/// its source digest. Every retained file has exact bytes in the private Git store.
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshot {
     pub start: InPlaceStart,
     pub files: Vec<SourceEntry>,
-}
-
-/// Whether a change of the file at `path` of `size` bytes can be recorded and undone: a text file
-/// that proposals, own changes and local history change, within the text limit.
-fn recordable(path: &str, size: u64) -> bool {
-    files::is_editable_text(path) && size <= files::TEXT_LIMIT
 }
 
 /// The in-place turns that hold their specification now (D5: one at a time per specification).
@@ -393,9 +382,12 @@ fn known_entry(
     let Some(digest) = file.after else {
         return Ok(None);
     };
-    let size = crate::storage::object_path(objects.directory(), digest)
-        .and_then(|path| Ok(std::fs::metadata(path)?.len()))
+    let bytes = crate::review::captured_object(objects.directory(), digest)
         .map_err(|_| SnapshotSkip::Unreadable)?;
+    objects
+        .install_checkpoint(digest, &bytes, &Cancellation::new())
+        .map_err(|_| SnapshotSkip::Unreadable)?;
+    let size = bytes.len();
     Ok(Some(SourceEntry {
         relative_path: file.relative_path.to_owned(),
         digest: digest.to_owned(),
@@ -409,7 +401,7 @@ fn known_entry(
 
 /// The snapshot entry of the file at `relative_path` of `folder` now, under the snapshot's bounds:
 /// `Ok(None)` when it is absent, the reason it is left out when it cannot be kept. The bytes of a
-/// [`recordable`] file are stored.
+/// ordinary file are retained in Git.
 ///
 /// Errors: storing the bytes.
 fn read_entry(
@@ -432,9 +424,7 @@ fn read_entry(
         Err(_) => return Ok(Err(SnapshotSkip::Unreadable)),
     };
     let digest = files::digest(&read.bytes);
-    if recordable(relative_path, read.bytes.len() as u64) {
-        objects.install(&digest, &read.bytes)?;
-    }
+    objects.install_checkpoint(&digest, &read.bytes, &Cancellation::new())?;
     Ok(Ok(Some(SourceEntry {
         relative_path: relative_path.to_owned(),
         digest,
@@ -452,33 +442,6 @@ fn skipped_reason(exclusion: WalkExclusion) -> SnapshotSkip {
     }
 }
 
-/// The folders of `walk` that directly hold [`CROWDED_FOLDER_FILES`] files or more, by path (the
-/// root is `""`).
-fn crowded_folders(walk: &files::DerivationWalk) -> HashSet<String> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for file in &walk.files {
-        let folder = file
-            .relative
-            .parent()
-            .map(|parent| parent.as_str().to_owned())
-            .unwrap_or_default();
-        *counts.entry(folder).or_default() += 1;
-    }
-    counts
-        .into_iter()
-        .filter(|(_, count)| *count >= CROWDED_FOLDER_FILES)
-        .map(|(folder, _)| folder)
-        .collect()
-}
-
-/// The folder of `path`, `""` for a file of the root.
-fn folder_of(path: &SpecPath) -> String {
-    path.parent()
-        .map(|parent| parent.as_str().to_owned())
-        .unwrap_or_default()
-}
-
-/// Whether `path` is `left_out` itself or lies below one of its folders.
 fn below_any(path: &str, left_out: &HashSet<String>) -> bool {
     left_out.contains(path)
         || left_out.contains("")
@@ -497,9 +460,9 @@ pub(crate) fn take_snapshot(
     objects: &ObjectStore,
     cancellation: &Cancellation,
 ) -> Result<Snapshot, WorkbenchError> {
+    objects.prepare_checkpoints(cancellation)?;
     let folder = files::open_root(&root.path, Some(&root.identity))?;
     let walk = files::derivation_walk(&folder, cancellation)?;
-    let crowded = crowded_folders(&walk);
     let mut skipped: Vec<SkippedPath> = walk
         .excluded
         .iter()
@@ -508,17 +471,11 @@ pub(crate) fn take_snapshot(
             reason: skipped_reason(*exclusion),
         })
         .collect();
-    skipped.extend(crowded.iter().map(|folder| SkippedPath {
-        relative_path: folder.clone(),
-        reason: SnapshotSkip::CrowdedFolder,
-    }));
     let mut snapshot = Vec::with_capacity(walk.files.len());
+    let mut retained = HashSet::new();
     for file in &walk.files {
         cancellation.check()?;
         let path = file.relative.as_str();
-        if crowded.contains(&folder_of(&file.relative)) {
-            continue;
-        }
         if file.metadata.len() > SNAPSHOT_FILE_LIMIT {
             skipped.push(SkippedPath {
                 relative_path: path.to_owned(),
@@ -543,8 +500,8 @@ pub(crate) fn take_snapshot(
             }
         };
         let digest = files::digest(&read.bytes);
-        if recordable(path, read.bytes.len() as u64) {
-            objects.install(&digest, &read.bytes)?;
+        if retained.insert(digest.clone()) {
+            objects.install_checkpoint(&digest, &read.bytes, cancellation)?;
         }
         snapshot.push(SourceEntry {
             relative_path: path.to_owned(),
@@ -776,16 +733,15 @@ pub(crate) struct TurnDiff {
     pub entries: Vec<Entry>,
     /// The snapshot entries of the `Modified` and `Deleted` targets, sorted by path.
     pub inventory: Vec<SourceEntry>,
-    /// Changed files no turn change can record: not text, too large, or swapped with a folder.
+    /// Changed entries outside the source or safety bounds, with an explicit reason.
     pub excluded: Vec<ExcludedFile>,
-    /// More than 2,000 entries or 4 MiB of after text: nothing can be recorded.
+    /// More than 2,000 entries: nothing can be recorded.
     pub too_large: bool,
 }
 
 /// Compares the folder `root` (opened under the snapshot's identity) with `snapshot` after the
-/// turn, without the writer. A file left out of the snapshot, or below a folder it left out, is
-/// not compared; neither is a file below a folder that is crowded now. A recordable file that
-/// changed is an entry with its after object installed; any other changed file is excluded.
+/// turn, without the writer. Git compares retained byte trees; unsupported paths never become
+/// false deletions. A binary file participates exactly like text, without a text diff.
 ///
 /// Errors: the folder was replaced (`Conflict`), the walk's limits (`Limit`), `Io`.
 pub(crate) fn compare(
@@ -793,136 +749,147 @@ pub(crate) fn compare(
     snapshot: &Snapshot,
     objects: &ObjectStore,
 ) -> Result<TurnDiff, WorkbenchError> {
-    let cancellation = Cancellation::new();
-    let folder = files::open_root(&root.path, Some(&snapshot.start.root_identity))?;
-    let walk = files::derivation_walk(&folder, &cancellation)?;
-    let mut left_out: HashSet<String> = snapshot
+    let after = take_snapshot(root, objects, &Cancellation::new())?;
+    let checkpoints = crate::repository::checkpoints::Checkpoints::open(
+        objects.directory(),
+        &Cancellation::new(),
+    )?;
+    let left_out: HashSet<String> = snapshot
         .start
         .skipped
         .iter()
-        .map(|skipped| skipped.relative_path.clone())
+        .chain(&after.start.skipped)
+        .map(|entry| entry.relative_path.clone())
         .collect();
-    left_out.extend(crowded_folders(&walk));
-    left_out.extend(walk.excluded.iter().map(|(path, _)| path.clone()));
-    let before: BTreeMap<&str, &SourceEntry> = snapshot
-        .files
-        .iter()
-        .map(|entry| (entry.relative_path.as_str(), entry))
-        .collect();
-    let mut diff = TurnDiff::default();
-    let mut present: HashSet<&str> = HashSet::new();
-    let mut after_text_bytes = 0_u64;
-    let excluded = |path: &str, reason| ExcludedFile {
-        relative_path: path.to_owned(),
-        reason,
-    };
-    for file in &walk.files {
-        let path = file.relative.as_str();
-        if below_any(path, &left_out) {
+    let mut before_files = Vec::new();
+    let mut excluded = Vec::new();
+    for skipped in &after.start.skipped {
+        if matches!(
+            skipped.reason,
+            SnapshotSkip::SkippedFolder | SnapshotSkip::CrowdedFolder
+        ) || snapshot
+            .start
+            .skipped
+            .iter()
+            .any(|before| before == skipped)
+        {
             continue;
         }
-        present.insert(path);
-        let size = file.metadata.len();
-        let earlier = before.get(path).copied();
-        if size > SNAPSHOT_FILE_LIMIT {
-            diff.excluded.push(excluded(path, ExcludedReason::TooLarge));
-            continue;
-        }
-        let bytes = match files::read_verified_with_cancellation(
-            &folder,
-            &file.relative,
-            SNAPSHOT_FILE_LIMIT,
-            &cancellation,
-        ) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                diff.excluded
-                    .push(excluded(path, ExcludedReason::Unreadable));
-                continue;
-            }
-        };
-        let after_digest = files::digest(&bytes);
-        if earlier.is_some_and(|earlier| earlier.digest == after_digest) {
-            continue;
-        }
-        let was_recordable = earlier.is_none_or(|earlier| recordable(path, earlier.size as u64));
-        if !files::is_editable_text(path) {
-            diff.excluded.push(excluded(path, ExcludedReason::NotText));
-            continue;
-        }
-        if size > files::TEXT_LIMIT || !was_recordable {
-            diff.excluded.push(excluded(path, ExcludedReason::TooLarge));
-            continue;
-        }
-        if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
-            diff.excluded.push(excluded(path, ExcludedReason::NotText));
-            continue;
-        }
-        after_text_bytes += bytes.len() as u64;
-        if diff.entries.len() < PROPOSAL_ENTRY_LIMIT && after_text_bytes <= PROPOSAL_TEXT_LIMIT {
-            objects.install(&after_digest, &bytes)?;
-        }
-        diff.entries.push(Entry {
-            relative_path: path.to_owned(),
-            kind: if earlier.is_some() {
-                EntryKind::Modified
-            } else {
-                EntryKind::Added
+        excluded.push(ExcludedFile {
+            relative_path: skipped.relative_path.clone(),
+            reason: match skipped.reason {
+                SnapshotSkip::TooLarge => ExcludedReason::TooLarge,
+                SnapshotSkip::Link => ExcludedReason::Link,
+                SnapshotSkip::InvalidPath => ExcludedReason::InvalidPath,
+                _ => ExcludedReason::Unreadable,
             },
-            before_digest: earlier.map(|earlier| earlier.digest.clone()),
-            after_digest: Some(after_digest),
         });
     }
-    for (path, earlier) in &before {
-        if present.contains(path) || below_any(path, &left_out) {
-            continue;
-        }
-        if recordable(path, earlier.size as u64) {
-            diff.entries.push(Entry {
-                relative_path: (*path).to_owned(),
-                kind: EntryKind::Deleted,
-                before_digest: Some(earlier.digest.clone()),
-                after_digest: None,
-            });
-        } else {
-            diff.excluded.push(excluded(
-                path,
-                if files::is_editable_text(path) {
+    for skipped in &snapshot.start.skipped {
+        if after
+            .files
+            .iter()
+            .any(|file| file.relative_path == skipped.relative_path)
+        {
+            excluded.push(ExcludedFile {
+                relative_path: skipped.relative_path.clone(),
+                reason: if skipped.reason == SnapshotSkip::TooLarge {
                     ExcludedReason::TooLarge
                 } else {
-                    ExcludedReason::NotText
+                    ExcludedReason::Unreadable
                 },
-            ));
+            });
         }
     }
-    let swapped = file_folder_swaps(&diff.entries);
-    if !swapped.is_empty() {
-        diff.entries
-            .retain(|entry| !swapped.contains(entry.relative_path.as_str()));
-        diff.excluded.extend(
-            swapped
-                .iter()
-                .map(|path| excluded(path, ExcludedReason::FileFolderSwap)),
-        );
+    for file in &snapshot.files {
+        if below_any(&file.relative_path, &left_out) {
+            continue;
+        }
+        // Captures from before Git checkpoints kept only reviewable text. Preserve that
+        // historical boundary rather than inventing missing binary before bytes.
+        if !crate::repository::checkpoints::exists(objects.directory(), &file.digest)? {
+            match crate::review::captured_object(objects.directory(), &file.digest) {
+                Ok(bytes) => {
+                    objects.install_checkpoint(&file.digest, &bytes, &Cancellation::new())?
+                }
+                Err(_) if !crate::storage::contains_object(objects.directory(), &file.digest)? => {
+                    excluded.push(ExcludedFile {
+                        relative_path: file.relative_path.clone(),
+                        reason: ExcludedReason::Unreadable,
+                    });
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        before_files.push(file.clone());
     }
+    let excluded_paths: HashSet<&str> = excluded
+        .iter()
+        .map(|file| file.relative_path.as_str())
+        .collect();
+    let after_files: Vec<SourceEntry> = after
+        .files
+        .into_iter()
+        .filter(|file| {
+            !below_any(&file.relative_path, &left_out)
+                && !excluded_paths.contains(file.relative_path.as_str())
+        })
+        .collect();
+    let before_tree = checkpoints.tree(&before_files)?;
+    let after_tree = checkpoints.tree(&after_files)?;
+    let before: BTreeMap<&str, &SourceEntry> = before_files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file))
+        .collect();
+    let after: BTreeMap<&str, &SourceEntry> = after_files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file))
+        .collect();
+    let mut diff = TurnDiff {
+        excluded,
+        ..TurnDiff::default()
+    };
+    for path in checkpoints.changed(&before_tree, &after_tree)? {
+        let previous = before.get(path.as_str()).copied();
+        let current = after.get(path.as_str()).copied();
+        let kind = match (previous, current) {
+            (None, Some(_)) => EntryKind::Added,
+            (Some(_), None) => EntryKind::Deleted,
+            (Some(_), Some(_)) => EntryKind::Modified,
+            (None, None) => {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "A Git diff named a file outside its checkpoint.".into(),
+                ));
+            }
+        };
+        if let Some(previous) = previous {
+            diff.inventory.push(previous.clone());
+        }
+        diff.entries.push(Entry {
+            relative_path: path,
+            kind,
+            before_digest: previous.map(|file| file.digest.clone()),
+            after_digest: current.map(|file| file.digest.clone()),
+        });
+    }
+    let swapped = file_folder_swaps(&diff.entries);
     diff.entries
+        .retain(|entry| !swapped.contains(&entry.relative_path));
+    diff.inventory
+        .retain(|entry| !swapped.contains(&entry.relative_path));
+    diff.excluded
+        .extend(swapped.into_iter().map(|relative_path| ExcludedFile {
+            relative_path,
+            reason: ExcludedReason::FileFolderSwap,
+        }));
+    diff.entries
+        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    diff.inventory
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     diff.excluded
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    diff.too_large =
-        diff.entries.len() > PROPOSAL_ENTRY_LIMIT || after_text_bytes > PROPOSAL_TEXT_LIMIT;
-    let targets: HashSet<&str> = diff
-        .entries
-        .iter()
-        .filter(|entry| entry.kind != EntryKind::Added)
-        .map(|entry| entry.relative_path.as_str())
-        .collect();
-    diff.inventory = snapshot
-        .files
-        .iter()
-        .filter(|entry| targets.contains(entry.relative_path.as_str()))
-        .cloned()
-        .collect();
+    diff.too_large = diff.entries.len() > PROPOSAL_ENTRY_LIMIT;
     Ok(diff)
 }
 

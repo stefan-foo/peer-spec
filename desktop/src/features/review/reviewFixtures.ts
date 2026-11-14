@@ -47,6 +47,7 @@ export function reviewPresentation(
       files: files.map((file) => ({
         relative_path: file.path,
         kind: "Modified" as const,
+        text_diff_available: true,
         renamed_from: null,
         before_source: "Old",
         after_source: "New",
@@ -126,6 +127,7 @@ export function wholeFile(
   return {
     relative_path: path,
     kind,
+    text_diff_available: true,
     before_source: kind === "Deleted" ? text : null,
     after_source: kind === "Added" ? text : null,
     after_html: null,

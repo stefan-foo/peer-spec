@@ -11,14 +11,14 @@ import { FIXTURE_SPECIFICATION, showPanelList } from "./fixture-project.mjs";
 import { changeCard, listRows, must, openDiscussion, shots, withPeopleSession } from "./people-steps.mjs";
 
 export const name = "people-change-card";
-export const description = "two apps: the change card of a change (title, file row, lines), with Accept / Reject for the host and none for a Commenter";
+export const description = "two apps: the change card of a change (title, file row, lines), with Undo / Review for the host and none for a Commenter";
 
 const EDIT_TITLE = "Reword the bullet list";
 const EDIT_MARK = "Reword the";
 
 export async function run(app) {
   await withPeopleSession(app, name, async ({ host, guest, specification, part, note }) => {
-    await part("T10 a change shows the change card (header with +n −m and Accept / Reject for the host, the file row)", async () => {
+    await part("T10 a change shows the change card (header with +n −m and Undo / Review for the host, the file row)", async () => {
       const original = readFileSync(join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md"), "utf8");
       const revised = original.replace("- A bullet list item.", "- A reworded bullet list item.\n- A new bullet list item.");
       must(revised !== original, "The fixture's bullet list item is missing from requirements.md.");
@@ -31,13 +31,13 @@ export async function run(app) {
       const card = await host.waitUntil("the change card", () => changeCard(host), { timeout: 60_000 });
       must(card.title === "1 file changed" && card.files.join() === "requirements.md", `The card reads ${JSON.stringify({ title: card.title, files: card.files })}; expected "1 file changed" with the row of requirements.md.`);
       must(card.count === "+2 −1", `The card counts ${JSON.stringify(card.count)}; expected "+2 −1".`);
-      must(card.buttons.some((text) => /^Accept/.test(text)) && card.buttons.includes("Reject") && card.buttons.includes("Review") && !card.buttons.includes("Show in document"),
+      must(card.buttons.includes("Undo") && !card.buttons.includes("Reject") && card.buttons.includes("Review") && !card.buttons.includes("Show in document"),
         `The host's card offers ${JSON.stringify(card.buttons)}.`);
-      // The mockup's density: one header line, one action row, Accept first, no Refresh for a fresh proposal.
+      // The mockup's density: one header line, one action row, Undo first, no Refresh for a fresh proposal.
       must(card.headerHeight !== null && card.headerHeight < 36, `The card's header is ${String(card.headerHeight)} px high; expected one line.`);
       must(card.buttonTops === 1 && card.clipped === 0, `The card's buttons sit on ${String(card.buttonTops)} lines and ${String(card.clipped)} are clipped; expected one line, none clipped.`);
       must(card.actionRows === 1, `The card has ${String(card.actionRows)} action rows; expected one.`);
-      must(card.actions[0] === "Accept" && card.actions[1] === "Reject", `The card's actions read ${JSON.stringify(card.actions)}; expected Accept, Reject first.`);
+      must(card.actions[0] === "Undo", `The card's actions read ${JSON.stringify(card.actions)}; expected Undo first.`);
       must(!card.buttons.includes("Refresh"), `The fresh proposal's card offers Refresh: ${JSON.stringify(card.buttons)}.`);
       await shots(host, "t10-01-host-change-card");
     });

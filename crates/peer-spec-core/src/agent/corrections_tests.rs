@@ -340,11 +340,14 @@ fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
 #[test]
 fn an_in_place_change_is_checked_after_the_turn_and_fixed() {
     let (fixture, app, _) = setup(refusing());
-    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
-        .unwrap();
+    app.save_default_access(crate::agent::Access::ASK).unwrap();
     let origin = begin(&app, &fixture);
-    let origin = answer(&app, &origin.run_id, "bad: 0
-");
+    let origin = answer(
+        &app,
+        &origin.run_id,
+        "bad: 0
+",
+    );
     // The fix's admission comes after the turn change was recorded.
     let first = fix_of(&app, &origin.run_id).unwrap();
     let changed = proposal(&app, &origin.run_id);
@@ -363,12 +366,18 @@ fn an_in_place_change_is_checked_after_the_turn_and_fixed() {
             .contains("Rules check found 2 problems in rules.yaml")
     );
     assert_eq!(waiting(&app, &first).correction.unwrap().attempt, 1);
-    let first = answer(&app, &first, "bad: 1
-");
+    let first = answer(
+        &app, &first, "bad: 1
+",
+    );
     let second = fix_of(&app, &first.run_id).unwrap();
     assert_eq!(waiting(&app, &second).correction.unwrap().attempt, 2);
-    let second = answer(&app, &second, "enabled: true
-");
+    let second = answer(
+        &app,
+        &second,
+        "enabled: true
+",
+    );
     assert_eq!(fix_of(&app, &second.run_id), None);
     let fixed = proposal(&app, &second.run_id);
     assert!(fixed.applied_in_place);

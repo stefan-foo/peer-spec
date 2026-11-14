@@ -7,7 +7,7 @@
 use crate::{Cancellation, WorkbenchError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::time::SystemTime;
 
 use super::OBJECTS_DIRECTORY;
@@ -29,6 +29,7 @@ pub(super) const OBJECT_LAYOUT_FILE: &str = "LAYOUT";
 pub(crate) struct ObjectStore {
     directory: PathBuf,
     sweep: RwLock<()>,
+    checkpoints: Mutex<()>,
 }
 
 /// One entry seen while streaming the object directory. Unknown entries are reported so that
@@ -54,6 +55,7 @@ impl ObjectStore {
         Self {
             directory,
             sweep: RwLock::new(()),
+            checkpoints: Mutex::new(()),
         }
     }
 
@@ -73,6 +75,38 @@ impl ObjectStore {
         install_object(&self.directory, digest, bytes)
     }
 
+    /// Retains agent checkpoint bytes in Git under the same sweep fence as local history.
+    pub(crate) fn install_checkpoint(
+        &self,
+        digest: &str,
+        bytes: &[u8],
+        cancellation: &Cancellation,
+    ) -> Result<(), WorkbenchError> {
+        let _shared = self
+            .sweep
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _serial = self
+            .checkpoints
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::repository::checkpoints::Checkpoints::open(&self.directory, cancellation)?
+            .retain(digest, bytes)
+    }
+
+    /// Initializes the Git store before an editing turn, even when its source folder is empty.
+    pub(crate) fn prepare_checkpoints(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<(), WorkbenchError> {
+        let _serial = self
+            .checkpoints
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::repository::checkpoints::Checkpoints::open(&self.directory, cancellation)?;
+        Ok(())
+    }
+
     /// Streams `objects/` without following links. The layout record is skipped; shard
     /// directories are expected at depth one and objects at depth two.
     pub(crate) fn visit(
@@ -80,6 +114,32 @@ impl ObjectStore {
         cancellation: &Cancellation,
         mut visit: impl FnMut(ObjectEntry) -> Result<(), WorkbenchError>,
     ) -> Result<(), WorkbenchError> {
+        if self
+            .directory
+            .join(crate::repository::checkpoints::DIRECTORY)
+            .join("HEAD")
+            .is_file()
+        {
+            let checkpoints =
+                crate::repository::checkpoints::Checkpoints::open(&self.directory, cancellation)?;
+            let mut accounted = 0;
+            for (digest, (_, bytes)) in checkpoints.content()? {
+                cancellation.check()?;
+                let Some(modified) = checkpoints.modified(&digest)? else {
+                    continue;
+                };
+                accounted += bytes;
+                visit(ObjectEntry::Object {
+                    modified,
+                    digest,
+                    bytes,
+                })?;
+            }
+            visit(ObjectEntry::Other {
+                bytes: crate::repository::checkpoints::usage(&self.directory, cancellation)?
+                    .saturating_sub(accounted),
+            })?;
+        }
         let objects = self.directory.join(OBJECTS_DIRECTORY);
         let entries = match std::fs::read_dir(&objects) {
             Ok(entries) => entries,
@@ -166,7 +226,45 @@ impl ObjectStore {
             .sweep
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        remove_if_older(&path, cutoff)
+        let mut removed = remove_if_older(&path, cutoff)?;
+        if crate::repository::checkpoints::exists(&self.directory, digest)? {
+            let checkpoints = crate::repository::checkpoints::Checkpoints::open(
+                &self.directory,
+                &Cancellation::new(),
+            )?;
+            if checkpoints
+                .modified(digest)?
+                .is_some_and(|modified| modified < cutoff)
+            {
+                checkpoints.remove(digest)?;
+                removed = Some(removed.unwrap_or(0));
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Reclaims unreachable Git objects after reference cleanup, excluding concurrent installs.
+    pub(crate) fn prune_checkpoints(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<(), WorkbenchError> {
+        if !self
+            .directory
+            .join(crate::repository::checkpoints::DIRECTORY)
+            .join("HEAD")
+            .is_file()
+        {
+            return Ok(());
+        }
+        let _exclusive = self
+            .sweep
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _serial = self
+            .checkpoints
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::repository::checkpoints::Checkpoints::open(&self.directory, cancellation)?.prune()
     }
 
     /// Removes an abandoned staging file older than `cutoff`. Stage names are unique per install,
@@ -227,6 +325,41 @@ pub(crate) fn object_path(directory: &Path, digest: &str) -> Result<PathBuf, Wor
         .join(OBJECTS_DIRECTORY)
         .join(&digest[..2])
         .join(digest))
+}
+
+/// Whether immutable source content is retained by local history or Git checkpoints.
+pub(crate) fn contains_object(directory: &Path, digest: &str) -> Result<bool, WorkbenchError> {
+    Ok(object_path(directory, digest)?.is_file()
+        || crate::repository::checkpoints::exists(directory, digest)?)
+}
+
+/// Reads retained source bytes from their owning store, preserving the original digest
+/// contract across the switch to Git-backed agent history. Missing or corrupt content fails.
+pub(crate) fn read_object(directory: &Path, digest: &str) -> Result<Vec<u8>, WorkbenchError> {
+    use std::io::Read;
+    let path = object_path(directory, digest)?;
+    let bytes = match std::fs::File::open(path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(crate::files::ASSET_LIMIT + 1)
+                .read_to_end(&mut bytes)?;
+            bytes
+        }
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && crate::repository::checkpoints::exists(directory, digest)? =>
+        {
+            crate::repository::checkpoints::Checkpoints::open(directory, &Cancellation::new())?
+                .read(digest)?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if bytes.len() as u64 > crate::files::ASSET_LIMIT || crate::files::digest(&bytes) != digest {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Retained source bytes failed verification.".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Installs content-addressed bytes at their layout-1 path. Staging is a unique sibling under

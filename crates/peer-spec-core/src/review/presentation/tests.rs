@@ -308,6 +308,7 @@ fn document(source: &str, revision: &str, spans: Vec<SourceSpan>) -> DocumentSna
 
 fn file(before: &str, after: &str, revision: &str) -> ProposalFile {
     ProposalFile {
+        text_diff_available: true,
         relative_path: "review.md".into(),
         kind: crate::review::EntryKind::Modified,
         before_source: Some(before.into()),
@@ -869,6 +870,7 @@ fn outstanding_proposals_drop_fully_accepted_file_after_partial_decision_and_res
 fn whole_file(path: &str, kind: crate::review::EntryKind, source: &str) -> ProposalFile {
     let added = kind == crate::review::EntryKind::Added;
     ProposalFile {
+        text_diff_available: true,
         relative_path: path.into(),
         kind,
         before_source: (!added).then(|| source.into()),

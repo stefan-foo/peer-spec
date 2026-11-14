@@ -29,7 +29,7 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
 }
 
 #[test]
-fn the_comparison_records_text_changes_and_names_what_it_cannot() {
+fn git_checkpoints_include_binary_unknown_extensions_and_crowded_folders() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let folder = fixture.root.join("work");
@@ -48,23 +48,19 @@ fn the_comparison_records_text_changes_and_names_what_it_cannot() {
     let snapshot = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
     assert_eq!(
         snapshot.start.skipped,
-        vec![
-            SkippedPath {
-                relative_path: "big.md".into(),
-                reason: SnapshotSkip::TooLarge,
-            },
-            SkippedPath {
-                relative_path: "deps".into(),
-                reason: SnapshotSkip::CrowdedFolder,
-            },
-        ]
+        vec![SkippedPath {
+            relative_path: "big.md".into(),
+            reason: SnapshotSkip::TooLarge,
+        },]
     );
     let paths: Vec<_> = snapshot
         .files
         .iter()
         .map(|file| file.relative_path.as_str())
         .collect();
-    assert_eq!(paths, ["a.md", "b.md", "image.png"]);
+    assert_eq!(paths.len(), CROWDED_FOLDER_FILES + 3);
+    assert!(paths.contains(&"deps/0.md"));
+    assert!(paths.contains(&"image.png"));
 
     // The turn (or a command it ran) changes text, a binary file and skipped paths.
     write(&folder.join("a.md"), "a changed\n");
@@ -85,6 +81,8 @@ fn the_comparison_records_text_changes_and_names_what_it_cannot() {
         [
             ("a.md", EntryKind::Modified),
             ("b.md", EntryKind::Deleted),
+            ("deps/0.md", EntryKind::Modified),
+            ("image.png", EntryKind::Modified),
             ("new/c.md", EntryKind::Added),
         ]
     );
@@ -98,9 +96,9 @@ fn the_comparison_records_text_changes_and_names_what_it_cannot() {
     }
     assert_eq!(
         diff.excluded,
-        vec![ExcludedFile {
-            relative_path: "image.png".into(),
-            reason: ExcludedReason::NotText,
+        [ExcludedFile {
+            relative_path: "big.md".into(),
+            reason: ExcludedReason::TooLarge
         }]
     );
     let inventory: Vec<_> = diff
@@ -108,7 +106,7 @@ fn the_comparison_records_text_changes_and_names_what_it_cannot() {
         .iter()
         .map(|file| file.relative_path.as_str())
         .collect();
-    assert_eq!(inventory, ["a.md", "b.md"]);
+    assert_eq!(inventory, ["a.md", "b.md", "deps/0.md", "image.png"]);
     assert!(!diff.too_large);
 }
 
@@ -148,8 +146,7 @@ fn in_place_setup() -> (ProposalFixture, Workbench) {
         reasoning_effort: "standard".into(),
     })
     .unwrap();
-    app.save_default_access(crate::agent::Access::APPLY_DIRECTLY)
-        .unwrap();
+    app.save_default_access(crate::agent::Access::ASK).unwrap();
     (fixture, app)
 }
 
@@ -230,6 +227,108 @@ fn finish_edit_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> 
 
 fn read(fixture: &ProposalFixture, path: &str) -> String {
     std::fs::read_to_string(fixture.root.join("spec").join(path)).unwrap()
+}
+
+#[test]
+fn git_binary_changes_survive_restart_and_undo_preserves_exact_bytes() {
+    let (fixture, app) = in_place_setup();
+    let image = fixture.root.join("spec/assets/logo.png");
+    let font = fixture.root.join("spec/assets/font.woff2");
+    let added = fixture.root.join("spec/assets/new.woff2");
+    let contact = fixture.root.join("spec/assets/contact.vcf");
+    let original_image = [0, 255, 13, 10, 42];
+    let original_font = [0, 1, 254, 2];
+    write(&image, original_image);
+    write(&font, original_font);
+
+    let run = start_edit_turn(&app, &fixture);
+    write(&image, [0, 3, 255, 4]);
+    std::fs::remove_file(&font).unwrap();
+    write(&added, [0, 5, 252]);
+    write(&contact, "BEGIN:VCARD\r\nFN:Contact\r\nEND:VCARD\r\n");
+    let run = finish_edit_turn(&app, run, &[]);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
+    assert!(run.excluded_files.is_empty(), "{run:?}");
+    let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+    assert_eq!(change.affected_paths.len(), 4);
+    let id = change.proposal_id.clone();
+    assert!(
+        !crate::storage::object_path(app.core.directory(), &files::digest(&original_image))
+            .unwrap()
+            .exists()
+    );
+    assert!(
+        crate::repository::checkpoints::exists(
+            app.core.directory(),
+            &files::digest(&original_image)
+        )
+        .unwrap()
+    );
+    drop(app);
+
+    let app = fixture.app();
+    let detail = app.preview_proposal(&id).unwrap();
+    assert_eq!(detail.files.len(), 4);
+    for file in &detail.files {
+        if file.relative_path.ends_with(".vcf") {
+            assert!(file.text_diff_available);
+            assert!(
+                file.after_source
+                    .as_deref()
+                    .unwrap()
+                    .contains("BEGIN:VCARD\r\n")
+            );
+        } else {
+            assert!(!file.text_diff_available);
+            assert!(file.before_source.is_none() && file.after_source.is_none());
+        }
+    }
+
+    write(&image, [0, 77, 255]);
+    let paths = vec!["assets/logo.png".to_owned()];
+    match app
+        .undo_turn_change(&id, &paths, &UndoChoices::default())
+        .unwrap()
+    {
+        TurnUndo::Changed { files } => assert_eq!(files, paths),
+        other => panic!("expected a question about the newer bytes: {other:?}"),
+    }
+    assert_eq!(std::fs::read(&image).unwrap(), [0, 77, 255]);
+    app.undo_turn_change(
+        &id,
+        &paths,
+        &UndoChoices {
+            keep_mine: vec![],
+            restore: paths.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&image).unwrap(), original_image);
+    app.undo_turn_change(&id, &[], &UndoChoices::default())
+        .unwrap();
+    assert_eq!(std::fs::read(&font).unwrap(), original_font);
+    assert!(!added.exists());
+    assert!(!contact.exists());
+}
+
+#[test]
+fn git_snapshots_are_independent_of_the_project_index() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("snapshot-project");
+    write(
+        &folder.join(".git/index"),
+        b"a project index the snapshot must never open",
+    );
+    write(&folder.join("assets/contact.vcf"), b"original\r\n");
+    let index = std::fs::read(folder.join(".git/index")).unwrap();
+    let root = root_of(&folder);
+    let before = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
+    write(&folder.join("assets/contact.vcf"), b"changed\r\n");
+    let diff = compare(&root, &before, app.core.objects()).unwrap();
+    assert_eq!(diff.entries.len(), 1);
+    assert_eq!(diff.entries[0].relative_path, "assets/contact.vcf");
+    assert_eq!(std::fs::read(folder.join(".git/index")).unwrap(), index);
 }
 
 #[test]
@@ -414,7 +513,7 @@ fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() 
     let (fixture, app) = in_place_setup();
     let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
-    let big = vec![b'x'; files::TEXT_LIMIT as usize + 1];
+    let big = vec![b'x'; files::ASSET_LIMIT as usize + 1];
     std::fs::write(fixture.root.join("spec/README.md"), &big).unwrap();
     let restore = UndoChoices {
         keep_mine: Vec::new(),

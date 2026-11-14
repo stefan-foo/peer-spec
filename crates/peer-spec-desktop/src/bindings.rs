@@ -226,7 +226,6 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ProviderProgram>()
         .register::<peer_spec_core::agent::AgentMode>()
-        .register::<peer_spec_core::agent::SpecificationChanges>()
         .register::<peer_spec_core::agent::ProviderModes>()
         .register::<peer_spec_core::conversations::AgentTalkPolicy>()
         .register::<peer_spec_core::conversations::AgentTalkSettings>()

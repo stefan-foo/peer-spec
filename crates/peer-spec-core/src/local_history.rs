@@ -444,20 +444,15 @@ pub(crate) fn enforce_limits(
 
 /// The size of a stored object, or 0 when it is no longer stored.
 fn object_size(directory: &Path, digest: &str) -> Result<u64, WorkbenchError> {
-    match std::fs::metadata(storage::object_path(directory, digest)?) {
-        Ok(metadata) => Ok(metadata.len()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
+    if !storage::contains_object(directory, digest)? {
+        return Ok(0);
     }
+    Ok(storage::read_object(directory, digest)?.len() as u64)
 }
 
 /// Whether a stored object exists.
 fn stored(directory: &Path, digest: &str) -> Result<bool, WorkbenchError> {
-    match std::fs::metadata(storage::object_path(directory, digest)?) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    storage::contains_object(directory, digest)
 }
 
 /// One stored entry.

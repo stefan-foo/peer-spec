@@ -36,7 +36,7 @@ export async function run(app) {
       await openSharedDiscussion(session);
       const chip = await host.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} button[aria-label^="Access:"]`)})?.getAttribute("aria-label") ?? null`);
       // Full access applies a specification discussion's changes directly, which the chip names too.
-      const expected = "Access: Full access · Apply directly";
+      const expected = "Access: Full access";
       must(chip === expected, `The host's Access chip reads ${JSON.stringify(chip)}; expected ${JSON.stringify(expected)}.`);
     });
 

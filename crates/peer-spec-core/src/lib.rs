@@ -273,7 +273,6 @@ impl Workbench {
         // keeps the hold; a failed open releases it here.
         let log = diagnostics_log::attach(&store.directory);
         // The replaced app-wide auto-accept file seeds Access once (SPEC-035 D4).
-        agent::adopt_agent_edits(&store)?;
         // The replaced prompt templates become the instructions once (SPEC-035 D11).
         agent::prompts::adopt_legacy_templates(&store)?;
         let runs = agent::recover(&store)?.failures;

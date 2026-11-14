@@ -16,6 +16,15 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Source that can be shown as a bounded textual diff. Other regular file bytes remain valid
+/// checkpoint content and are reviewed and restored as a whole file.
+pub(crate) fn review_text(bytes: &[u8]) -> Option<&str> {
+    if bytes.len() as u64 > TEXT_LIMIT || bytes.contains(&0) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()
+}
 pub(crate) const ASSET_LIMIT: u64 = 20 * 1024 * 1024;
 pub(crate) const INVENTORY_LIMIT: usize = 2_000;
 
