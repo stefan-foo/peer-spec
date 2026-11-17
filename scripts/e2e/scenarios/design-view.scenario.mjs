@@ -270,13 +270,15 @@ async function assertPanelMovesWithoutResizing(window) {
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   })()`);
   const left = await window.evaluate('document.querySelector(".shell-body").getBoundingClientRect().left');
+  const panelLeft = await window.evaluate('document.querySelector("#shell-panel").getBoundingClientRect().left');
   const to = { x: left + 24, y: from.y };
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
   await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x - 30, y: from.y, button: "left", buttons: 1 });
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
-  await window.waitUntil("the panel to follow the drag", () =>
-    window.evaluate(`document.querySelector("#shell-panel").getBoundingClientRect().left <= ${left + 8}`));
+  await window.waitUntil("the left destination to show during the drag", () =>
+    window.evaluate(`document.querySelector(".dock-preview")?.dataset.dockTarget === "left"
+      && Math.abs(document.querySelector("#shell-panel").getBoundingClientRect().left - ${panelLeft}) < 1`));
   await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
   const onSide = async (side) => {
     await window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
