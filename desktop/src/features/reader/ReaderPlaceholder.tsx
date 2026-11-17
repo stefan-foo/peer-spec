@@ -32,6 +32,7 @@ export function ReaderPlaceholder({
           key={selected.specification.id}
           specification={selected.specification}
           document={selected.document}
+          documents={selected.documents}
           onOpenDocument={onOpenDocument}
         />
       </main>

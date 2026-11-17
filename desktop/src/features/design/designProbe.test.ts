@@ -22,8 +22,8 @@ interface Message {
  * A design frame running the probe over `body`, with Select on. An element's box is the size its
  * `data-size` names (`1000x700`; none without it), in a 1000 × 800 viewport.
  */
-function design(body = nestedButton) {
-  const frame = new Window({ url: "https://design.test/view/screen.html" });
+function design(body = nestedButton, url = "https://design.test/view/screen.html") {
+  const frame = new Window({ url });
   windows.push(frame);
   const host = new Window({ url: "https://app.test" });
   windows.push(host);
@@ -63,8 +63,40 @@ function design(body = nestedButton) {
     postMessage.mock.calls.map(([message]) => message as Message).filter((message) => message.name === "pick");
   const picked = () => picks().map((message) => message.payload.offset);
   const component = () => picks().at(-1)?.payload.component ?? null;
-  return { element, command, click, picked, component };
+  const clickLink = (selector: string, trusted: boolean) => {
+    const event = new frame.MouseEvent("click", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "isTrusted", { value: trusted });
+    element(selector).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const links = () => postMessage.mock.calls.map(([message]) => message as Message).filter(({ name }) => name === "link");
+  return { element, command, click, picked, component, clickLink, links };
 }
+
+it("only relays genuine link clicks and distinguishes the design scheme from other opaque URLs", () => {
+  const { command, clickLink, links } = design(
+    '<a id="local" href="other.htm#state">Other</a><a id="foreign" href="file:///view/other.htm">Local file</a>',
+    "peerspec-design://localhost/view/screen.html",
+  );
+  command("setTool", { tool: "none" });
+  expect(clickLink("#local", false)).toBe(true);
+  expect(links()).toEqual([]);
+  expect(clickLink("#local", true)).toBe(true);
+  expect(clickLink("#foreign", true)).toBe(true);
+  expect(links().map(({ payload }) => payload)).toEqual([
+    { kind: "design", url: "/view/other.htm#state" },
+    { kind: "other", url: "file:///view/other.htm" },
+  ]);
+});
+
+it("does not follow a shortened version of an overlong link", () => {
+  const { command, clickLink, links } = design(
+    '<a id="long" href="other.html#' + "a".repeat(protocol.limits.maximumUrlBytes) + '">Other</a>',
+  );
+  command("setTool", { tool: "none" });
+  expect(clickLink("#long", true)).toBe(true);
+  expect(links()).toEqual([]);
+});
 
 describe("design container selection", () => {
   it("picks the nearest component with Alt-click, then climbs source parents when repeated", () => {

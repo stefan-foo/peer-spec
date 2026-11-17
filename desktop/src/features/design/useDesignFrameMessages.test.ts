@@ -52,6 +52,7 @@ const state: Omit<FrameMessageState, "tool" | "pointing"> = {
   cancelReattach: vi.fn(),
   refreshAccounting: vi.fn(),
   openLink: vi.fn(),
+  linkedFragment: null,
   shell: () => null,
   scrollKey: "screen.html",
 };
