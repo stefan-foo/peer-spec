@@ -24,10 +24,9 @@ export function relativeDirection(key: string): "parent" | "child" | null {
 
 /**
  * Whether the person is acting in `frame` right now: the frame holds the keyboard focus and a key
- * press or click is recent. A design's script can post any message, but it cannot give itself the
- * focus or a user activation, so a forged `key` or `link` message never runs an application
- * command or navigates the application (SPEC-024 D50). A webview without `userActivation` is
- * treated as having no gesture.
+ * press or click is recent. A design's script can post any message, so the reader requires focus
+ * and user activation before acting on a forwarded key or following a checked link (SPEC-024 D50).
+ * A webview without `userActivation` is treated as having no gesture.
  */
 export function personIsActingIn(frame: HTMLIFrameElement | null): boolean {
   return frame !== null && document.activeElement === frame && personJustActed();
@@ -66,6 +65,8 @@ export interface FrameMessageState {
   refreshAccounting: () => void;
   /** A clicked link, when the person did the clicking. */
   openLink: (link: DesignLink) => void;
+  /** A fragment the browser scrolls to when the linked design first loads. */
+  linkedFragment: string | null;
   /** The shell F6 moves between the regions of. */
   shell: () => HTMLElement | null;
   /**
@@ -147,9 +148,12 @@ export function useDesignFrameMessages(
         now.syncFrame();
         const target = frame.current?.contentWindow;
         if (target !== null && target !== undefined) {
-          // Asking once makes the probe report the scroll position; another design starts at the top.
+          // A linked fragment has a browser-chosen initial position. Restore only a position
+          // previously reported by that design, or initialize scroll reporting on a plain load.
           const kept = scrolled.current?.key === now.scrollKey ? scrolled.current : null;
-          postToDesignFrame(target, { name: "scrollTo", payload: { x: kept?.x ?? 0, y: kept?.y ?? 0 } });
+          if (kept !== null || now.linkedFragment === null) {
+            postToDesignFrame(target, { name: "scrollTo", payload: { x: kept?.x ?? 0, y: kept?.y ?? 0 } });
+          }
         }
         now.frameReady();
       } else if ("Scroll" in message) {
@@ -165,8 +169,9 @@ export function useDesignFrameMessages(
       } else if ("Blocked" in message) {
         now.refreshAccounting();
       } else if ("Link" in message) {
-        // A design cannot move the application to another document by itself.
-        if (acting || !("Design" in message.Link.link)) now.openLink(message.Link.link);
+        if (acting && !arrival.toolActive && arrival.toolGeneration === toolGeneration.current) {
+          now.openLink(message.Link.link);
+        }
       } else if ("Hover" in message && currentTool) {
         const { bounds, component } = message.Hover;
         setHover(hoverMarkOf(drawnBox(bounds), component));

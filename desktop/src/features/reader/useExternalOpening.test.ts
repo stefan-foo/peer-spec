@@ -58,6 +58,7 @@ describe("shown document external actions", () => {
           kind: "specification",
           specification,
           project: null,
+          documents: [],
           document: {
             relative_path: "build.py",
             title: "build.py",

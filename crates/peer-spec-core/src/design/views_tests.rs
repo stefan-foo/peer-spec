@@ -32,6 +32,7 @@ impl Fixture {
             ("specs/checkout/designs/other.html", "<p>Other</p>"),
             ("specs/checkout/designs/app.js", "console.log(1);"),
             ("brand/tokens.css", ":root { --brand: red; }"),
+            ("brand/other.html", "<p>Outside the specification</p>"),
             (".git/config", "[core]"),
             ("node_modules/x/index.js", "1"),
         ] {
@@ -915,6 +916,14 @@ fn messages_record_blocked_loads_resolve_links_and_check_their_view() {
         link(stylesheet.clone(), "design"),
         DesignLink::NotOpenable { url: stylesheet }
     );
+    for target in [
+        "../../../brand/other.html",
+        "../../../../other.html",
+        "nested%2Fother.html",
+    ] {
+        let url = fixture.path(&view, target);
+        assert_eq!(link(url.clone(), "design"), DesignLink::NotOpenable { url });
+    }
     assert_eq!(
         link("/0123/other.html".into(), "design"),
         DesignLink::NotOpenable {
