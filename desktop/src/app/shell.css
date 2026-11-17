@@ -38,12 +38,16 @@ body {
 /*
  * The window's regions (SPEC-015 DD-01): the navigator, the main column (title bar, document bar,
  * document) and, inside the main column under the title bar, the Discussions panel. A pinned, open
- * side region takes a grid column of its width (--navigator-width, --panel-width, which a divider
- * drag writes directly); an unpinned one lies over the content; a closed one waits beside the
+ * side region takes a grid column of its width. A divider drag temporarily overrides the size.
+ * An unpinned region lies over the content; a closed side region waits beside the
  * window, translated out of view. Moves between these states are animated by `panelMotion.ts`
  * (transform only); here they only change once.
  */
 .shell {
+  --navigator-width: var(--resize-navigator-width, var(--navigator-width-choice));
+  --panel-width: var(--resize-panel-width, var(--panel-width-choice));
+  --git-width: var(--resize-git-width, var(--git-width-choice));
+  --git-height: var(--resize-git-height, var(--git-height-choice));
   position: relative;
   display: grid;
   grid-template-columns: 0 minmax(0, 1fr);
@@ -66,6 +70,14 @@ body {
 .shell[data-resizing] {
   cursor: col-resize;
   user-select: none;
+}
+
+.shell[data-resizing="bottom"] {
+  cursor: row-resize;
+}
+
+.shell[data-resizing] iframe {
+  pointer-events: none;
 }
 
 .shell-navigator {
@@ -148,10 +160,12 @@ body {
 .shell-body {
   --left-dock-width: 0px;
   --right-dock-width: 0px;
+  --bottom-dock-height: 0px;
   position: relative;
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: var(--left-dock-width) minmax(0, 1fr) var(--right-dock-width);
+  grid-template-rows: minmax(0, 1fr) var(--bottom-dock-height);
   min-height: 0;
 }
 
@@ -171,32 +185,79 @@ body {
   --right-dock-width: var(--git-width);
 }
 
-/* Keep drag input in the app even when it crosses an embedded frame. */
-[data-moving-region]::before {
+.shell[data-git="row"] .shell-body {
+  --bottom-dock-height: var(--git-height);
+}
+
+.shell-body > :is(.shell-panel, .region-divider) {
+  grid-area: 1 / 1 / 2 / -1;
+}
+
+/* The overlay shields embedded frames and shows the areas that accept the drop. */
+.dock-preview {
   position: absolute;
   inset: 0;
   z-index: calc(var(--z-panel-overlay) + 1);
-  content: "";
+  display: grid;
+  grid-template-columns: var(--dock-target-size) minmax(0, 1fr) var(--dock-target-size);
+  grid-template-rows: minmax(0, 1fr);
   cursor: grabbing;
+  user-select: none;
 }
 
-.shell[data-dock-target]::after {
-  position: absolute;
-  z-index: calc(var(--z-panel-overlay) + 3);
-  inset-block: var(--size-toolbar-height) var(--space-2);
-  width: var(--space-4);
-  border: 1px solid var(--color-accent);
+.dock-preview[data-bottom] {
+  grid-template-rows: minmax(0, 1fr) var(--dock-target-size);
+}
+
+.dock-target {
+  display: grid;
+  place-items: center;
+  margin: var(--space-2);
+  margin-block-start: var(--size-toolbar-height);
+  border: 1px dashed var(--color-accent);
   border-radius: var(--radius-medium);
-  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   pointer-events: none;
-  content: "";
 }
 
-.shell[data-dock-target="left"]::after { left: var(--space-2); }
-.shell[data-dock-target="right"]::after { right: var(--space-2); }
+.dock-target[data-edge="left"] {
+  grid-area: 1 / 1;
+}
 
-.shell :is(.shell-navigator, .shell-panel)[data-dragging-region] {
-  z-index: calc(var(--z-panel-overlay) + 2);
+.dock-target[data-edge="right"] {
+  grid-area: 1 / 3;
+}
+
+.dock-target[data-edge="bottom"] {
+  grid-area: 2 / 1 / 3 / -1;
+  margin-block-start: var(--space-2);
+}
+
+.dock-preview[data-dock-target="left"] .dock-target[data-edge="left"],
+.dock-preview[data-dock-target="right"] .dock-target[data-edge="right"],
+.dock-preview[data-dock-target="bottom"] .dock-target[data-edge="bottom"] {
+  border-style: solid;
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+.dock-target > span,
+.dock-preview-label {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+  background: var(--color-popover);
+  color: var(--color-text);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.dock-preview-label {
+  position: absolute;
+  top: clamp(0px, calc(var(--dock-pointer-y) + var(--space-3)), calc(100% - 32px));
+  left: clamp(64px, var(--dock-pointer-x), calc(100% - 64px));
+  transform: translateX(-50%);
+  box-shadow: var(--elevation-panel);
+  pointer-events: none;
 }
 
 [data-region-move] {
@@ -212,7 +273,7 @@ body {
 .shell-content {
   display: flex;
   flex-direction: column;
-  grid-column: 2;
+  grid-area: 1 / 2;
   min-width: 0;
   min-height: 0;
   container: content / inline-size;
@@ -240,6 +301,19 @@ body {
 }
 
 .shell-git { --dock-width: var(--git-width); }
+
+.shell-body > .shell-git[data-side="bottom"] {
+  grid-area: 2 / 1 / 3 / -1;
+  inset: 0;
+  z-index: auto;
+  width: auto;
+  transform: none;
+  container: git-panel / inline-size;
+}
+
+.shell-git[data-state="row"] {
+  border-top: 1px solid var(--color-separator);
+}
 
 .shell-panel[data-state="column"] {
   z-index: auto;
@@ -313,6 +387,7 @@ body {
   width: var(--size-divider-hit);
   cursor: col-resize;
   outline: none;
+  touch-action: none;
 }
 
 .region-divider[data-region="navigator"] {
@@ -346,6 +421,14 @@ body {
   right: var(--divider-offset);
 }
 
+.shell-body > .region-divider[data-side="bottom"] {
+  grid-area: 2 / 1 / 3 / -1;
+  inset: 0 0 auto;
+  width: auto;
+  height: var(--size-divider-hit);
+  cursor: row-resize;
+}
+
 .region-divider:is([data-region="panel"], [data-region="git"])[data-side="right"]:focus-visible::after,
 .shell:has(iframe[data-viewer-capture]) > .region-divider[data-region="navigator"][data-side="right"]:focus-visible::after {
   left: -1px;
@@ -363,6 +446,12 @@ body {
   width: 2px;
   content: "";
   background: var(--color-focus-ring);
+}
+
+.region-divider[data-side="bottom"]:focus-visible::after {
+  inset: 0 0 auto;
+  width: auto;
+  height: 2px;
 }
 
 .reader {

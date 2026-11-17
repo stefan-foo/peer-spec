@@ -24,10 +24,11 @@ Sources of the values below:
 
 ## Window layout
 
-One window with three regions under one title bar (SPEC-015, improvement 85): the **navigator** and
-**Discussions panel** on either side of the **document**. The navigator starts on the left and
-Discussions on the right. Each header has a move button. Click it, press Enter while it has focus, or
-drag it across the window to swap sides. The arrangement lasts until this window closes. The earlier layout
+One window under one title bar (SPEC-015, improvement 85). The **navigator** starts on the left
+of the **document**, with **Discussions** and **Git** on the right. Each panel has a grip that shows
+its available destinations while dragging. Left and Right move a focused grip to the corresponding side.
+Git also docks below the workspace and its top divider changes its height. The arrangement lasts until
+this window closes. The earlier layout
 (a sidebar, and a Document | Discussions switch that replaced the reader) is retired in the Tauri
 app; the sizes of the Swift reference below it are kept as background.
 
