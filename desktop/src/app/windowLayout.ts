@@ -8,21 +8,28 @@
 /** The narrowest the document is laid out beside pinned regions (proposal §6.3). */
 export const documentMinimum = 560;
 
-/** Width limits of a side region, in pixels. */
-export interface WidthLimits {
+/** Size limits of a docked region, in pixels along the resize axis. */
+export interface SizeLimits {
   minimum: number;
   maximum: number;
-  /** The width a double-click on the region's divider restores. */
+  /** The size a double-click on the region's divider restores. */
   default: number;
 }
 
 /** The navigator's width limits and default, as the core keeps them (`NAVIGATOR_WIDTH`). */
-export const navigatorWidth: WidthLimits = { minimum: 200, maximum: 360, default: 248 };
+export const navigatorWidth: SizeLimits = { minimum: 200, maximum: 360, default: 248 };
 
 /** The Discussions panel's width limits and default, as the core keeps them (`DISCUSSIONS_PANEL_WIDTH`). */
-export const panelWidth: WidthLimits = { minimum: 300, maximum: 520, default: 360 };
+export const panelWidth: SizeLimits = { minimum: 300, maximum: 520, default: 360 };
 /** Git's dock uses the same width range as Discussions. */
 export const gitWidth = panelWidth;
+
+export const gitHeight: SizeLimits = { minimum: 230, maximum: 480, default: 280 };
+
+/** Leave nearly half the window for the toolbar and the workspace above Git. */
+export function gitHeightMaximum(windowHeight: number): number {
+  return Math.min(gitHeight.maximum, Math.max(gitHeight.minimum, Math.floor(windowHeight * 0.55)));
+}
 
 /** What the person chose for one side region. */
 export interface SideRegionChoice {
@@ -48,19 +55,28 @@ export interface EffectiveLayout {
 
 /** The physical edge occupied by a side region in this window. */
 export type RegionSide = "left" | "right";
+export type DockEdge = RegionSide | "bottom";
 
 /** The independently dockable workspace tools. */
 export type DockRegion = "navigator" | "panel" | "git";
 
+/** The edges available to each tool. */
+export interface DockEdges {
+  navigator: RegionSide;
+  panel: RegionSide;
+  git: DockEdge;
+}
+
 /** Picks the first open tool at each edge in the order they were brought forward. */
 export function activeDockRegions(
-  sides: Readonly<Record<DockRegion, RegionSide>>,
+  sides: Readonly<DockEdges>,
   order: readonly DockRegion[],
   open: Readonly<Record<DockRegion, boolean>>,
-): Record<RegionSide, DockRegion | undefined> {
+): Record<DockEdge, DockRegion | undefined> {
   return {
     left: order.find((region) => open[region] && sides[region] === "left"),
     right: order.find((region) => open[region] && sides[region] === "right"),
+    bottom: open.git && sides.git === "bottom" ? "git" : undefined,
   };
 }
 
@@ -68,14 +84,14 @@ export function oppositeSide(side: RegionSide): RegionSide {
   return side === "left" ? "right" : "left";
 }
 
-/** The physical edge a side region occupies and how its control moves it. */
-export interface RegionPlacement {
-  side: RegionSide;
-  onMove: (side: RegionSide) => void;
+/** The edge a region occupies and how its control moves it. */
+export interface RegionPlacement<Edge extends DockEdge = RegionSide> {
+  side: Edge;
+  onMove: (edge: DockEdge) => void;
 }
 
 /** `width` within `limits`. */
-export function clampWidth(width: number, limits: WidthLimits): number {
+export function clampWidth(width: number, limits: SizeLimits): number {
   return Math.min(limits.maximum, Math.max(limits.minimum, width));
 }
 
@@ -102,7 +118,8 @@ export function effectiveLayout(
     { state: git, choice: gitChoice, limits: gitWidth },
     { state: navigator, choice: navigatorChoice, limits: navigatorWidth },
   ].filter(({ state, choice }) => state.pinned && choice.open);
-  let remaining = windowWidth - documentMinimum - regions.reduce((width, { state }) => width + state.width, 0);
+  let remaining =
+    windowWidth - documentMinimum - regions.reduce((width, { state }) => width + state.width, 0);
   for (const { state, limits } of regions) {
     if (remaining >= 0) break;
     const reclaimed = Math.min(state.width - limits.minimum, -remaining);
@@ -130,6 +147,6 @@ export function effectiveLayout(
  * takes `otherRoom`: its maximum, less what the document needs to keep its minimum, and never
  * below the region's own minimum.
  */
-export function draggableMaximum(windowWidth: number, otherRoom: number, limits: WidthLimits): number {
+export function draggableMaximum(windowWidth: number, otherRoom: number, limits: SizeLimits): number {
   return Math.min(limits.maximum, Math.max(limits.minimum, windowWidth - otherRoom - documentMinimum));
 }

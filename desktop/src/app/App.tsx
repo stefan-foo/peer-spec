@@ -42,7 +42,7 @@ import { WindowControls } from "./WindowControls";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
-import { draggableMaximum, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
+import { draggableMaximum, gitHeight, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -205,7 +205,7 @@ function Workbench({
   navigatorRegion,
   mainRegion,
   panelRegion,
-  gitRegion,
+  gitRegion: gitRegionRef,
   selection,
   onSelectionChange,
   onSelectedEntryChange,
@@ -230,9 +230,9 @@ function Workbench({
   const [gitAvailable, setGitAvailable] = useState(false);
   const toggleGit = useRef<(() => void) | null>(null);
   const attachGit = useCallback((node: HTMLElement | null) => {
-    gitRegion.current = node;
+    gitRegionRef.current = node;
     setGitHost(node);
-  }, [gitRegion]);
+  }, [gitRegionRef]);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const shell = useRef<HTMLDivElement>(null);
   useRegionCycling(shell);
@@ -294,9 +294,10 @@ function Workbench({
     setPanelAside(viewerFullScreen);
   }, [viewerFullScreen, setPanelAside]);
   const threadExpanded = expanded && !designMode && panelState !== "hidden";
-  const gitState: RegionState = fullScreen || threadExpanded || !layout.gitVisible
+  const gitBottom = gitPlacement.side === "bottom";
+  const gitState: RegionState | "row" = fullScreen || threadExpanded || !layout.gitVisible
     ? "hidden"
-    : effective?.git.pinned === true ? "column" : "overlay";
+    : gitBottom ? "row" : effective?.git.pinned === true ? "column" : "overlay";
   const navigatorEdgeOccupied =
     (panelState !== "hidden" && panelPlacement.side === navigatorPlacement.side) ||
     (gitState !== "hidden" && gitPlacement.side === navigatorPlacement.side);
@@ -440,9 +441,10 @@ function Workbench({
   const panelRoom = panelState === "column" ? effective.panel.width : 0;
   const gitRoom = gitState === "column" ? effective.git.width : 0;
   const shellStyle = {
-    "--navigator-width": `${String(effective.navigator.width)}px`,
-    "--panel-width": `${String(effective.panel.width)}px`,
-    "--git-width": `${String(effective.git.width)}px`,
+    "--navigator-width-choice": `${String(effective.navigator.width)}px`,
+    "--panel-width-choice": `${String(effective.panel.width)}px`,
+    "--git-width-choice": `${String(effective.git.width)}px`,
+    "--git-height-choice": `${String(layout.gitHeight)}px`,
   } as CSSProperties;
   const shownPath =
     shownEntry?.kind === "specification" ? (shownEntry.document?.relative_path ?? null) : null;
@@ -517,10 +519,10 @@ function Workbench({
           label="Navigator width"
           region="navigator"
           side={navigatorPlacement.side}
-          width={effective.navigator.width}
+          size={effective.navigator.width}
           limits={navigatorWidth}
           maximum={draggableMaximum(layout.windowWidth, panelRoom + gitRoom, navigatorWidth)}
-          property="--navigator-width"
+          property="--resize-navigator-width"
           target={shell}
           onCommit={layout.commitNavigatorWidth}
         />
@@ -564,7 +566,7 @@ function Workbench({
               onClick={() => toggleGit.current?.()}
             />
           )}
-          gitSide={gitPlacement.side}
+          gitSide={gitPlacement.side === "bottom" ? "right" : gitPlacement.side}
           onSelectSpecification={selectSpecification}
           onShowProject={showProject}
           onOpenAgentDiscussion={openWaiting}
@@ -607,10 +609,10 @@ function Workbench({
               label="Discussions panel width"
               region="panel"
               side={panelPlacement.side}
-              width={effective.panel.width}
+              size={effective.panel.width}
               limits={panelWidth}
               maximum={draggableMaximum(layout.windowWidth, navigatorRoom + gitRoom, panelWidth)}
-              property="--panel-width"
+              property="--resize-panel-width"
               target={shell}
               onCommit={layout.commitPanelWidth}
             />
@@ -642,17 +644,17 @@ function Workbench({
               />
             )}
           </aside>
-          {gitState === "column" && (
+          {(gitState === "column" || gitState === "row") && (
             <RegionDivider
-              label="Git panel width"
+              label={gitBottom ? "Git panel height" : "Git panel width"}
               region="git"
               side={gitPlacement.side}
-              width={effective.git.width}
-              limits={gitWidth}
-              maximum={draggableMaximum(layout.windowWidth, navigatorRoom + panelRoom, gitWidth)}
-              property="--git-width"
+              size={gitBottom ? layout.gitHeight : effective.git.width}
+              limits={gitBottom ? gitHeight : gitWidth}
+              maximum={gitBottom ? layout.gitHeightMaximum : draggableMaximum(layout.windowWidth, navigatorRoom + panelRoom, gitWidth)}
+              property={gitBottom ? "--resize-git-height" : "--resize-git-width"}
               target={shell}
-              onCommit={layout.commitGitWidth}
+              onCommit={gitBottom ? layout.commitGitHeight : layout.commitGitWidth}
             />
           )}
           <aside
