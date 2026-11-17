@@ -109,10 +109,12 @@ function sameReading(shown: Opened, read: Opened): boolean {
 export function DocumentReader({
   specification,
   document,
+  documents,
   onOpenDocument,
 }: {
   specification: SpecificationRow;
   document: DocumentEntry;
+  documents: readonly DocumentEntry[];
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const path = document.relative_path;
@@ -1230,6 +1232,7 @@ export function DocumentReader({
         {showsDesign && (
           <DesignSurface
             specification={specification}
+            documents={documents}
             path={path}
             revision={result.snapshot.revision}
             title={document.title}
