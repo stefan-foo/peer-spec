@@ -13,7 +13,7 @@ import { StepFailure } from "../window.mjs";
 import { addFixtureProject, FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "repository";
-export const description = "Dock Git and Projects independently. The Git panel scrolls sixteen linked worktrees, filters branches, supports keyboard and branch creation, and opens the New worktree sheet.";
+export const description = "Dock Git to either side or the bottom and resize it independently of Projects. Git scrolls sixteen linked worktrees, filters branches, supports keyboard and branch creation, and opens the New worktree sheet.";
 
 const LINKED = 16;
 const FOOTER_BUTTON = `Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`;
@@ -104,19 +104,87 @@ async function closePopover(window) {
   );
 }
 
-async function dragDock(window, tool, side) {
+async function dragDock(window, tool, side, cancel = false) {
   const from = await window.evaluate(`(() => {
     const rect = document.querySelector('[data-region-move="${tool}"]').getBoundingClientRect();
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   })()`);
-  const to = { x: side === "left" ? 24 : (await window.evaluate("innerWidth")) - 24, y: from.y };
+  const { width, height } = await window.evaluate("({ width: innerWidth, height: innerHeight })");
+  const to = side === "bottom"
+    ? { x: width / 2, y: height - 24 }
+    : { x: side === "left" ? 24 : width - 24, y: Math.min(from.y, height / 2) };
   await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
   await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
   await window.waitUntil(`the ${side} dock target`, () =>
-    window.evaluate(`document.querySelector('.shell').dataset.dockTarget === '${side}'`));
+    window.evaluate(`document.querySelector('.dock-preview')?.dataset.dockTarget === '${side}'`));
+  if (cancel) {
+    await window.screenshot("08a-git-dock-targets");
+    await window.press("Escape");
+  }
   await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
-  await window.waitForSelector(`#shell-${tool}[data-side="${side}"][data-state="column"]`);
+  if (!cancel) {
+    await window.waitForSelector(`#shell-${tool}[data-side="${side}"][data-state="${side === "bottom" ? "row" : "column"}"]`);
+  }
   await dockSettled(window);
+}
+
+const bottomDivider = '.region-divider[data-region="git"][data-side="bottom"]';
+const gitGrip = '#shell-git [data-region-move="git"]';
+const gitHeight = (window) => window.evaluate('document.querySelector("#shell-git").getBoundingClientRect().height');
+
+async function checkBottomDock(window) {
+  await window.click(".repository-panel .ps-search-input");
+  await retype(window, "f07");
+  await dragDock(window, "git", "bottom", true);
+  await window.waitForSelector('#shell-git[data-side="left"][data-state="column"]');
+  await dragDock(window, "git", "bottom");
+  await window.waitUntil("the Git row beneath the workspace with the filtered list preserved", () =>
+    window.evaluate(`(() => {
+      const git = document.querySelector('#shell-git').getBoundingClientRect();
+      const content = document.querySelector('.shell-content').getBoundingClientRect();
+      const projects = document.querySelector('#shell-navigator').getBoundingClientRect();
+      const query = document.querySelector('.repository-panel .ps-search-input').value;
+      return Math.abs(git.top - content.bottom) < 1
+        && Math.abs(git.right - projects.left) < 1 && Math.abs(git.bottom - innerHeight) < 1
+        && query === 'f07' && document.querySelectorAll('.repository-panel [role="option"]').length === 1;
+    })()`));
+  await expectInsideWindow(window, "when docked below the workspace");
+  await window.screenshot("08b-git-bottom-dark");
+
+  const height = await gitHeight(window);
+  const from = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(bottomDivider)}).getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  const to = { x: from.x, y: from.y - 60 };
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+  await window.waitUntil("drag to grow the Git row", async () => (await gitHeight(window)) === height + 60);
+  await window.evaluate(`document.querySelector(${JSON.stringify(bottomDivider)}).focus()`);
+  await window.press("ArrowDown");
+  await window.waitUntil("Down to shrink the Git row", async () => (await gitHeight(window)) === height + 50);
+
+  await window.evaluate(`document.querySelector(${JSON.stringify(gitGrip)}).focus()`);
+  await window.press("ArrowLeft");
+  await window.waitForSelector('#shell-git[data-side="left"][data-state="column"]');
+  await window.press("ArrowDown");
+  await window.waitForSelector('#shell-git[data-side="bottom"][data-state="row"]');
+  await window.waitUntil("the bottom dock to retain its own height", async () => (await gitHeight(window)) === height + 50);
+
+  // The divider should release its preview and the iframe input shield if the panel closes mid-drag.
+  await window.click('.repository-panel .ps-search-input');
+  const handle = { x: from.x, y: from.y - 50 };
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...handle, button: "left", buttons: 1, clickCount: 1 });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x, y: handle.y - 20, button: "left", buttons: 1 });
+  await window.waitUntil("a live resize before closing Git", async () => (await gitHeight(window)) === height + 70);
+  await window.press("Escape");
+  await window.waitUntil("a closed Git row and a cleared resize shield", () =>
+    window.evaluate(`document.querySelector('#shell-git').dataset.state === 'hidden'
+      && !document.querySelector('.shell').hasAttribute('data-resizing')`));
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...handle, button: "left", buttons: 0, clickCount: 1 });
+  await openPopover(window);
+  await window.waitUntil("the reopened Git row to keep the last committed height", async () => (await gitHeight(window)) === height + 50);
 }
 
 async function dockSettled(window) {
@@ -204,12 +272,15 @@ export async function run(app) {
   await dragDock(window, "navigator", "right");
   await window.waitForSelector('#shell-git[data-side="left"][data-state="column"]');
   await window.clickByName("Search projects and specifications", { role: "button" });
+  await window.waitUntil("Projects search to take focus", () =>
+    window.evaluate(`document.activeElement?.matches('#shell-navigator .search-field-input') === true`));
   await window.type("no-matching-project-for-git-dock");
   await window.waitForText("No matches");
   await window.waitForSelector('#shell-git .repository-row-list');
   await window.press("Escape");
   await window.waitForText(FIXTURE_PROJECT_NAME);
   await window.screenshot("08-git-left-projects-right");
+  await checkBottomDock(window);
   await window.clickByName("Close Git", { role: "button" });
   await window.evaluate('document.querySelector(\'#shell-navigator [data-region-move="navigator"]\').focus()');
   await window.press("ArrowLeft");
@@ -220,6 +291,7 @@ export async function run(app) {
   await window.emulateViewport(1280, 600);
   try {
     await openPopover(window);
+    await window.waitForSelector('#shell-git[data-side="bottom"][data-state="row"]');
     await expectInsideWindow(window, "in a 600 px tall window");
     await window.screenshot("09-git-popover-short-window");
     await closePopover(window);
@@ -230,7 +302,7 @@ export async function run(app) {
   // The light appearance.
   await window.setAppearance("Light");
   await openPopover(window);
-  await window.screenshot("10-git-popover-light");
+  await window.screenshot("10-git-bottom-light");
   await closePopover(window);
 }
 

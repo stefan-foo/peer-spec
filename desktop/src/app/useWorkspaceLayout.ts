@@ -14,12 +14,15 @@ import { type MoveDuration, type RegionPositions, first, play } from "./panelMot
 import { usePresentationPreferences } from "./usePresentationPreferences";
 import {
   type DockRegion,
+  type DockEdge,
+  type DockEdges,
   type EffectiveLayout,
   type RegionPlacement,
-  type RegionSide,
   activeDockRegions,
   clampWidth,
   effectiveLayout,
+  gitHeight,
+  gitHeightMaximum,
   gitWidth,
   navigatorWidth,
   panelWidth,
@@ -52,6 +55,10 @@ function windowWidth(): number {
   return window.innerWidth;
 }
 
+function windowHeight(): number {
+  return window.innerHeight;
+}
+
 /** The elements whose moves are animated, in document order (an ancestor before its descendants). */
 export interface LayoutRegions {
   navigator: RefObject<HTMLDivElement | null>;
@@ -67,7 +74,10 @@ export interface WorkspaceLayout {
   /** The edges occupied by the docked tools in this window. */
   navigatorPlacement: RegionPlacement;
   panelPlacement: RegionPlacement;
-  gitPlacement: RegionPlacement;
+  gitPlacement: RegionPlacement<DockEdge>;
+  /** The effective height of Git's bottom row and its current resize limit. */
+  gitHeight: number;
+  gitHeightMaximum: number;
   /** The navigator is shown: beside the document and open, or opened over the content. */
   navigatorVisible: boolean;
   /** The Discussions panel is open (saved) and not set aside for now ({@link setPanelAside}). */
@@ -107,6 +117,7 @@ export interface WorkspaceLayout {
   commitNavigatorWidth: (width: number) => void;
   commitPanelWidth: (width: number) => void;
   commitGitWidth: (width: number) => void;
+  commitGitHeight: (height: number) => void;
 }
 
 /**
@@ -124,10 +135,11 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
   const [saved, setSaved] = useState<SavedLayout | null>(hasHost() ? null : defaultLayout);
   const [failure, setFailure] = useState<string | null>(null);
   const [navigatorShown, setNavigatorShown] = useState(true);
-  const [dockSides, setDockSides] = useState<Record<DockRegion, RegionSide>>({ navigator: "left", panel: "right", git: "right" });
+  const [dockSides, setDockSides] = useState<DockEdges>({ navigator: "left", panel: "right", git: "right" });
   const [dockOrder, setDockOrder] = useState<readonly DockRegion[]>(["navigator", "panel", "git"]);
   const [gitOpen, setGitOpen] = useState(false);
   const [gitWidthChoice, setGitWidthChoice] = useState(gitWidth.default);
+  const [gitHeightChoice, setGitHeightChoice] = useState(gitHeight.default);
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
   // The panel is hidden for now (`panelAside`), and closing it only hides it for now (`panelHeld`).
@@ -138,6 +150,8 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     setPanelAsideNow(aside);
   }, []);
   const width = useSyncExternalStore(subscribeToResize, windowWidth);
+  const height = useSyncExternalStore(subscribeToResize, windowHeight);
+  const gitHeightLimit = gitHeightMaximum(height);
   const { navigator: navigatorRegion, main: mainRegion, panel: panelRegion, git: gitRegion } = regions;
   const pendingMove = useRef<{
     positions: RegionPositions;
@@ -188,7 +202,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
           { open: projects, width: saved.navigator_width },
           { open: docks[dockSides.panel] === "panel", width: saved.discussions_panel_width },
           floatPanel,
-          { open: docks[dockSides.git] === "git", width: gitWidthChoice },
+          { open: dockSides.git !== "bottom" && docks[dockSides.git] === "git", width: gitWidthChoice },
         );
   const preferredLayout = fit(preferredDocks, navigatorActive);
   const navigatorPinnedNow = preferredLayout?.navigator.pinned ?? true;
@@ -210,11 +224,15 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
 
   /** Notes where the regions are drawn before a change the person asked for, so it animates. */
   const move = useCallback(
-    (duration: MoveDuration = "--dur-panel") => {
+    (duration: MoveDuration = "--dur-panel", animateGit = true) => {
       const active = document.activeElement;
       const focusKey = active instanceof HTMLElement ? (active.dataset["focusKey"] ?? null) : null;
+      const git = gitRegion.current;
+      if (!animateGit) {
+        for (const animation of git?.getAnimations() ?? []) animation.cancel();
+      }
       pendingMove.current = {
-        positions: first([navigatorRegion.current, mainRegion.current, panelRegion.current, gitRegion.current]),
+        positions: first([navigatorRegion.current, mainRegion.current, panelRegion.current, animateGit ? git : null]),
         duration,
         focusKey,
       };
@@ -244,9 +262,11 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
   const bringForward = useCallback((region: DockRegion) => {
     setDockOrder((order) => order[0] === region ? order : [region, ...order.filter((tool) => tool !== region)]);
   }, []);
-  const moveDock = (region: DockRegion, side: RegionSide) => {
-    if (side === dockSides[region]) return;
-    move();
+  const moveDock = (region: DockRegion, side: DockEdge) => {
+    if (side === dockSides[region] || (side === "bottom" && region !== "git")) return;
+    // A bottom/side change reshapes Git, so a horizontal slide would sweep the new surface across the reader.
+    const changesAxis = region === "git" && (side === "bottom" || dockSides.git === "bottom");
+    move("--dur-panel", !changesAxis);
     if (region === "navigator") setPeek(true);
     setDockSides((sides) => ({ ...sides, [region]: side }));
     bringForward(region);
@@ -361,9 +381,26 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
 
   return {
     effective,
-    navigatorPlacement: { side: dockSides.navigator, onMove: (side) => moveDock("navigator", side) },
-    panelPlacement: { side: dockSides.panel, onMove: (side) => moveDock("panel", side) },
-    gitPlacement: { side: dockSides.git, onMove: (side) => moveDock("git", side) },
+    navigatorPlacement: {
+      side: dockSides.navigator,
+      onMove: (side) => {
+        moveDock("navigator", side);
+      },
+    },
+    panelPlacement: {
+      side: dockSides.panel,
+      onMove: (side) => {
+        moveDock("panel", side);
+      },
+    },
+    gitPlacement: {
+      side: dockSides.git,
+      onMove: (side) => {
+        moveDock("git", side);
+      },
+    },
+    gitHeight: Math.min(gitHeightChoice, gitHeightLimit),
+    gitHeightMaximum: gitHeightLimit,
     navigatorVisible,
     panelOpen: panelActive,
     gitVisible,
@@ -386,5 +423,6 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     commitNavigatorWidth,
     commitPanelWidth,
     commitGitWidth: setGitWidthChoice,
+    commitGitHeight: setGitHeightChoice,
   };
 }
