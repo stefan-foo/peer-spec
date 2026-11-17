@@ -7,6 +7,7 @@ import {
   documentMinimum,
   draggableMaximum,
   effectiveLayout,
+  gitHeightMaximum,
   navigatorWidth,
   panelWidth,
 } from "./windowLayout";
@@ -89,8 +90,33 @@ describe("width priority", () => {
 
 it("docks Git beside Projects without moving Projects, then reveals Git when Projects moves away", () => {
   const open = { navigator: true, panel: true, git: true };
-  expect(activeDockRegions({ navigator: "left", panel: "right", git: "left" }, ["git", "navigator", "panel"], open))
-    .toEqual({ left: "git", right: "panel" });
-  expect(activeDockRegions({ navigator: "right", panel: "right", git: "left" }, ["navigator", "git", "panel"], open))
-    .toEqual({ left: "git", right: "navigator" });
+  expect(
+    activeDockRegions(
+      { navigator: "left", panel: "right", git: "left" },
+      ["git", "navigator", "panel"],
+      open,
+    ),
+  ).toEqual({ left: "git", right: "panel", bottom: undefined });
+  expect(
+    activeDockRegions(
+      { navigator: "right", panel: "right", git: "left" },
+      ["navigator", "git", "panel"],
+      open,
+    ),
+  ).toEqual({ left: "git", right: "navigator", bottom: undefined });
+});
+
+it("shows Git at the bottom without displacing either side tool", () => {
+  const sides = { navigator: "left", panel: "right", git: "bottom" } as const;
+  const order = ["git", "panel", "navigator"] as const;
+  const open = { navigator: true, panel: true, git: true };
+
+  expect(activeDockRegions(sides, order, open)).toEqual({ left: "navigator", right: "panel", bottom: "git" });
+  expect(activeDockRegions(sides, order, { ...open, git: false })).toEqual({
+    left: "navigator",
+    right: "panel",
+    bottom: undefined,
+  });
+  expect(gitHeightMaximum(600)).toBe(330);
+  expect(gitHeightMaximum(1000)).toBe(480);
 });
