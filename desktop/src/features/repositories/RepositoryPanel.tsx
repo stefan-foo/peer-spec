@@ -514,6 +514,7 @@ export function RepositoryPanel({
             ) : (
               <>
                 <div
+                  className="repository-search"
                   onKeyDown={(event) => {
                     if (working) return;
                     if (event.key === "ArrowDown" && rows.length > 0) {

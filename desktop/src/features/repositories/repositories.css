@@ -151,6 +151,31 @@
   border-radius: var(--radius-medium);
 }
 
+@container git-panel (min-width: 640px) {
+  .repository-panel:has(> .repository-list) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+    grid-template-rows: auto auto minmax(96px, 1fr);
+    align-items: center;
+  }
+
+  .repository-panel > * {
+    grid-column: 1 / -1;
+  }
+
+  .repository-panel > .repository-header {
+    grid-area: 2 / 1;
+  }
+
+  .repository-panel > .repository-search {
+    grid-area: 2 / 2;
+  }
+
+  .repository-panel > .repository-list {
+    align-self: stretch;
+  }
+}
+
 .repository-row-list {
   display: flex;
   flex: 1 1 auto;

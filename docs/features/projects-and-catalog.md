@@ -4,10 +4,12 @@ Projects, specification discovery, catalog search, sorting, renaming and the spe
 
 ## Workspace placement
 
-Drag the grip in **Projects**, **Git**, or **Discussions** to the other edge of the workspace. With the
-grip focused, Left and Right also dock that tool. Dropping on an occupied edge brings the moved tool
-forward. Use the toolbar controls to switch between tools on the same edge. Positions last for the
-current window. Width handles work from either edge, and tools can float over the content in narrow windows.
+Drag the grip in **Projects**, **Git**, or **Discussions** to a highlighted destination. The grip shows
+where the panel will dock before you release it. Press Escape to cancel a drag. With the grip focused,
+use Left or Right to dock at that side. Git also supports Down to dock below the workspace. Dropping on
+an occupied side brings the moved tool forward. Use the toolbar controls to switch between tools on
+the same side. Positions last for the current window. Drag a divider to resize its panel. Side panels
+can float over the content in narrow windows.
 Focused real-window checks: `node scripts/e2e/run.mjs repository discussions-panel design-view` after
 `pwsh scripts/run-desktop.ps1 -BuildOnly`.
 

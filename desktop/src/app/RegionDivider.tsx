@@ -1,8 +1,8 @@
-import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef } from "react";
+import { type KeyboardEvent, type PointerEvent, type RefObject, useLayoutEffect, useRef } from "react";
 
-import { sizeAfterDrag, sizeAfterKey } from "../components/splitMath";
+import { clampSize, sizeAfterDrag, sizeAfterKey } from "../components/splitMath";
 
-import { type DockRegion, type RegionSide, type WidthLimits, clampWidth } from "./windowLayout";
+import { type DockEdge, type DockRegion, type SizeLimits } from "./windowLayout";
 
 /** Props of {@link RegionDivider}. */
 export interface RegionDividerProps {
@@ -10,102 +10,132 @@ export interface RegionDividerProps {
   label: string;
   /** The region and the physical side it lies on. */
   region: DockRegion;
-  side: RegionSide;
-  /** The region's width now. */
-  width: number;
-  limits: WidthLimits;
-  /** The widest the window lets the region be while the document keeps its minimum. */
+  side: DockEdge;
+  /** The region's size along the resize axis. */
+  size: number;
+  limits: SizeLimits;
+  /** The largest the window lets the region be while the document keeps its room. */
   maximum: number;
-  /** The CSS custom property on `target` that lays the region out, written while dragging. */
+  /** The CSS custom property on `target` that overrides the committed size during a drag. */
   property: string;
   target: RefObject<HTMLElement | null>;
-  /** Takes the width the drag or key settled on. */
-  onCommit: (width: number) => void;
+  /** Takes the size the drag or key settled on. */
+  onCommit: (size: number) => void;
+}
+
+interface ResizeDrag {
+  pointer: number;
+  divider: HTMLDivElement;
+  shell: HTMLElement;
+  start: number;
+  startSize: number;
+  size: number;
+}
+
+function clearResize(drag: ResizeDrag, property: string) {
+  drag.shell.style.removeProperty(property);
+  drag.shell.removeAttribute("data-resizing");
+  if (drag.divider.hasPointerCapture(drag.pointer)) {
+    drag.divider.releasePointerCapture(drag.pointer);
+  }
 }
 
 /**
- * The divider of a pinned side region (proposal §7.2): a 1 px line with an 8 px hit area, an ARIA
- * separator. A drag writes the region's width to a CSS custom property on `target` once per
+ * The divider of a pinned region (proposal §7.2): a 1 px line with an 8 px hit area, an ARIA
+ * separator. A drag writes the region's size to a CSS custom property on `target` once per
  * animation frame and reports it only when the pointer is released (REQ-098.3), so no React state
  * changes while it moves. Arrow keys move it by the split view's key steps, Home and End go to the limits,
- * Enter and a double-click restore the default width.
+ * Enter and a double-click restore the default size.
  */
 export function RegionDivider({
   label,
   region,
   side,
-  width,
+  size,
   limits,
   maximum,
   property,
   target,
   onCommit,
 }: RegionDividerProps) {
-  const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
+  const drag = useRef<ResizeDrag | null>(null);
   const frame = useRef<number | null>(null);
+  const bottom = side === "bottom";
   const direction = side === "left" ? 1 : -1;
 
-  useEffect(
+  // Closing or reorienting a dock can remove its divider before pointer capture ends.
+  useLayoutEffect(
     () => () => {
-      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
+      if (frame.current !== null) {
+        window.cancelAnimationFrame(frame.current);
+        frame.current = null;
+      }
+      const current = drag.current;
+      drag.current = null;
+      if (current !== null) clearResize(current, property);
     },
-    [],
+    [property],
   );
 
-  const write = () => {
-    frame.current = null;
-    const current = drag.current;
-    if (current !== null) target.current?.style.setProperty(property, `${String(current.width)}px`);
-  };
-
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    const shell = target.current;
+    if (event.button !== 0 || drag.current !== null || shell === null) return;
     // The drag must not select text.
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { startX: event.clientX, startWidth: width, width };
-    target.current?.setAttribute("data-resizing", "");
+    drag.current = {
+      pointer: event.pointerId,
+      divider: event.currentTarget,
+      shell,
+      start: bottom ? event.clientY : event.clientX,
+      startSize: size,
+      size,
+    };
+    shell.setAttribute("data-resizing", side);
   };
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
-    if (current === null) return;
-    current.width = Math.round(
+    if (current?.pointer !== event.pointerId) return;
+    current.size = Math.round(
       sizeAfterDrag({
-        startSize: current.startWidth,
-        delta: event.clientX - current.startX,
+        startSize: current.startSize,
+        delta: (bottom ? event.clientY : event.clientX) - current.start,
         direction,
         min: limits.minimum,
         max: maximum,
       }),
     );
-    frame.current ??= window.requestAnimationFrame(write);
+    frame.current ??= window.requestAnimationFrame(() => {
+      frame.current = null;
+      current.shell.style.setProperty(property, `${String(current.size)}px`);
+    });
   };
-  const endDrag = () => {
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
-    if (current === null) return;
+    if (current?.pointer !== event.pointerId) return;
     drag.current = null;
     if (frame.current !== null) {
       window.cancelAnimationFrame(frame.current);
       frame.current = null;
     }
-    target.current?.removeAttribute("data-resizing");
-    target.current?.style.setProperty(property, `${String(current.width)}px`);
-    if (current.width !== width) onCommit(current.width);
+    clearResize(current, property);
+    const next = clampSize(current.size, limits.minimum, maximum);
+    if (next !== size) onCommit(next);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const next = sizeAfterKey({
       key: event.key,
       shiftKey: event.shiftKey,
-      orientation: "horizontal",
+      orientation: bottom ? "vertical" : "horizontal",
       direction,
-      size: width,
+      size,
       min: limits.minimum,
       max: maximum,
       defaultSize: limits.default,
     });
     if (next === undefined) return;
     event.preventDefault();
-    if (next !== width) onCommit(next);
+    if (next !== size) onCommit(next);
   };
 
   return (
@@ -114,19 +144,20 @@ export function RegionDivider({
       data-region={region}
       data-side={side}
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={bottom ? "horizontal" : "vertical"}
       aria-label={label}
       aria-valuemin={limits.minimum}
       aria-valuemax={maximum}
-      aria-valuenow={width}
+      aria-valuenow={size}
       tabIndex={0}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onDoubleClick={() => {
-        const restored = clampWidth(limits.default, { ...limits, maximum });
-        if (restored !== width) onCommit(restored);
+        const restored = clampSize(limits.default, limits.minimum, maximum);
+        if (restored !== size) onCommit(restored);
       }}
       onKeyDown={handleKeyDown}
     />
