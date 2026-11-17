@@ -162,6 +162,7 @@ describe("reader change feed", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: {
             relative_path: "tasks.md",
             title: "tasks.md",
@@ -210,6 +211,7 @@ describe("reader heading requests", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: { relative_path: path, title: path, kind: "Markdown", size: 10, viewer: null },
           onOpenDocument: vi.fn(),
         }),
@@ -254,6 +256,7 @@ describe("reader file citations", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: {
             relative_path: "tasks.md",
             title: "tasks.md",
@@ -342,6 +345,7 @@ describe("reader cited lines", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: {
             relative_path: "tasks.md",
             title: "tasks.md",
@@ -395,6 +399,7 @@ describe("reader document links", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: {
             relative_path: "tasks.md",
             title: "tasks.md",
@@ -451,6 +456,7 @@ describe("reader links opened outside the reader", () => {
         null,
         h(DocumentReader, {
           specification,
+          documents: [],
           document: {
             relative_path: "tasks.md",
             title: "tasks.md",
@@ -551,6 +557,7 @@ function repairView() {
       null,
       h(DocumentReader, {
         specification,
+        documents: [],
         document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10, viewer: null },
         onOpenDocument: vi.fn(),
       }),
@@ -803,6 +810,7 @@ describe("reader find bar and Escape", () => {
           null,
           h(DocumentReader, {
             specification,
+            documents: [],
             document: {
               relative_path: "tasks.md",
               title: "tasks.md",
@@ -854,6 +862,7 @@ describe("reader extension viewer", () => {
       null,
       h(DocumentReader, {
         specification,
+        documents: [],
         document: {
           relative_path: "card.hello.json",
           title: "card.hello.json",

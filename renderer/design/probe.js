@@ -499,10 +499,9 @@
   // Scroll events of inner scrollers do not bubble but pass the window while capturing.
   listen.call(window, "scroll", scheduleLayoutReports, { capture: true, passive: true });
 
-  // Scroll (rendered review, REQ-186.1): the document's position, once the host asked for it with
-  // `scrollTo`, at most once per frame. The position a `scrollTo` set is not reported back, so two
-  // sides that follow each other do not echo.
-  let scrollFollowed = false;
+  // Report scroll after a host scroll command or a fragment load. A position set by the host is
+  // not reported back, so two sides of a rendered review do not echo.
+  let scrollFollowed = here.hash !== "";
   let scrollReported = null;
   let scrollScheduled = false;
   function scrollPosition() {
@@ -820,14 +819,16 @@
     const anchor = event.target.closest("a[href], area[href]");
     const url = anchor ? linkTarget(anchor) : null;
     if (url === null) return;
-    const sameDocument = url.origin === here.origin && url.pathname === here.pathname && url.search === here.search;
+    // Custom schemes can have a serialized origin of "null", just like unrelated local URLs.
+    const sameSite = url.protocol === here.protocol && url.host === here.host && !url.username && !url.password;
+    const sameDocument = sameSite && url.pathname === here.pathname && url.search === here.search;
     if (sameDocument && url.hash !== "") return;
     event.preventDefault();
-    if (url.origin === here.origin) {
-      send("link", { kind: "design", url: bounded(url.pathname + url.hash, limits.maximumUrlBytes) });
-    } else {
-      send("link", { kind: "other", url: bounded(url.href, limits.maximumUrlBytes) });
-    }
+    if (!event.isTrusted) return;
+    const target = sameSite ? url.pathname + url.hash : url.href;
+    // Truncating a URL could turn it into a different valid destination.
+    if (encoder.encode(target).length > limits.maximumUrlBytes) return;
+    send("link", { kind: sameSite ? "design" : "other", url: target });
   });
 
   // Previews (design §25): inline values shown while a value is being changed. Each list keeps the

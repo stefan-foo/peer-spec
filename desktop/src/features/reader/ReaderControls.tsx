@@ -39,7 +39,8 @@ export interface ReaderControls {
    * and a source file an extension's viewer draws in Read).
    */
   canSwitchMode: boolean;
-  setMode: (mode: ReaderMode) => void;
+  /** Sets the presentation of the shown document, or of a destination about to open. */
+  setMode: (mode: ReaderMode, target?: DocumentKey) => void;
   /** Magnification of every document view of this window (1 is actual size). */
   zoom: number;
   /** Whether the shown document can be magnified. */
@@ -184,9 +185,9 @@ export function ReaderControlsProvider({
   const viewerShown = drawnByViewer && mode === "read";
 
   const setMode = useCallback(
-    (next: ReaderMode) => {
-      if (document === null) return;
-      setModes((current) => new Map(current).set(modeKey(document.key), next));
+    (next: ReaderMode, target = document?.key) => {
+      if (target === undefined) return;
+      setModes((current) => new Map(current).set(modeKey(target), next));
     },
     [document],
   );
