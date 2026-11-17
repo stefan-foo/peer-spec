@@ -6,6 +6,7 @@ import { openDesignInBrowser } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
 import { useSharing } from "../collaboration/useSharing";
 import { useReaderControls } from "../reader/ReaderControls";
+import type { DocumentKey } from "../reader/readerState";
 import { type DesignSize, declaredWidthSize, fitWidth } from "./designSizes";
 import { type UndoStack, emptyUndoStack } from "./undoStack";
 
@@ -21,6 +22,12 @@ export interface DesignMode {
   /** Leaves design mode, and full screen with it. */
   done: () => void;
   setFullScreen: (on: boolean) => void;
+  /** Prepares a checked HTML link's destination for the reader's normal document selection. */
+  followLink: (target: DocumentKey, fragment: string | null) => void;
+  /** The browser fragment requested by the link to the shown design. */
+  linkedFragment: string | null;
+  /** Point starts on when entering Design mode from the document bar. */
+  startsWithPoint: boolean;
   /**
    * The size of the shown design (REQ-175.2): the one chosen for it while the app runs, in view
    * only too; else the width its viewport meta declares; else the size last used in its
@@ -126,7 +133,12 @@ type SidePanel = "history" | "properties";
 export function DesignModeProvider({ children }: { children: ReactNode }) {
   const { document, mode, setMode } = useReaderControls();
   const shown = document?.kind === "Design" && mode === "read" ? keyOf(document.key) : null;
-  const [active, setActive] = useState<{ key: string; fullScreen: boolean } | null>(null);
+  const [active, setActive] = useState<{ key: string; fullScreen: boolean; startsWithPoint: boolean } | null>(null);
+  const [link, setLink] = useState<{
+    key: string;
+    fragment: string | null;
+    design: { fullScreen: boolean } | null;
+  } | null>(null);
   const [sizes, setSizes] = useState<ReadonlyMap<string, DesignSize>>(new Map());
   const [lastSizes, setLastSizes] = useState<ReadonlyMap<string, DesignSize>>(new Map());
   const [declaredWidths, setDeclaredWidths] = useState<ReadonlyMap<string, number>>(new Map());
@@ -137,11 +149,19 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
   // Edit component waits for the gallery to be shown, and starts design mode on it.
   const [pendingEdit, setPendingEdit] = useState<{ key: string; edit: ComponentEdit } | null>(null);
 
-  // Another document, or this one's source, ends design mode for good: coming back does not restore it.
+  // Design links carry Interact forward. Other document and source choices end Design mode.
+  const linked = link?.key === shown ? link : null;
   const [shownScope, setShownScope] = useState(shown);
   if (shownScope !== shown) {
     setShownScope(shown);
-    setActive(shown !== null && pendingEdit?.key === shown ? { key: shown, fullScreen: false } : null);
+    if (shown !== null && pendingEdit?.key === shown) {
+      setActive({ key: shown, fullScreen: false, startsWithPoint: true });
+    } else if (linked?.design != null) {
+      setActive({ key: linked.key, fullScreen: linked.design.fullScreen, startsWithPoint: false });
+    } else {
+      setActive(null);
+    }
+    if (link !== null && linked === null) setLink(null);
     // Another design shown instead of the gallery: the edit no longer waits.
     if (shown !== null && pendingEdit !== null && pendingEdit.key !== shown) setPendingEdit(null);
     setSidePanel(null);
@@ -149,11 +169,20 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
 
   const designMode = shown !== null && active?.key === shown;
   const fullScreen = designMode && active.fullScreen;
+  const startsWithPoint = !designMode || active.startsWithPoint;
+  const linkedFragment = linked?.fragment ?? null;
+  const followLink = useCallback(
+    (target: DocumentKey, fragment: string | null) => {
+      setMode("read", target);
+      setLink({ key: keyOf(target), fragment, design: designMode ? { fullScreen } : null });
+    },
+    [designMode, fullScreen, setMode],
+  );
 
   const enter = useCallback(() => {
     if (document?.kind !== "Design") return;
     setMode("read");
-    setActive({ key: keyOf(document.key), fullScreen: false });
+    setActive({ key: keyOf(document.key), fullScreen: false, startsWithPoint: true });
   }, [document, setMode]);
   const done = useCallback(() => {
     setActive(null);
@@ -270,7 +299,7 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       const key = keyOf(edit);
       setPendingEdit({ key, edit });
       // Already shown: design mode starts here.
-      if (key === shown) setActive({ key, fullScreen: false });
+      if (key === shown) setActive({ key, fullScreen: false, startsWithPoint: true });
     },
     [shown],
   );
@@ -287,6 +316,9 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       enter,
       done,
       setFullScreen,
+      followLink,
+      linkedFragment,
+      startsWithPoint,
       size,
       setSize,
       ownChanges,
@@ -321,6 +353,9 @@ export function DesignModeProvider({ children }: { children: ReactNode }) {
       enter,
       done,
       setFullScreen,
+      followLink,
+      linkedFragment,
+      startsWithPoint,
       size,
       setSize,
       ownChanges,

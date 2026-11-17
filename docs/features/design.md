@@ -16,6 +16,10 @@ Focused check: `node scripts/e2e/run.mjs design-view`.
 
 Choose **Interact** in the design bar to click buttons, use inputs and run the design’s own interactions without leaving design mode. Point intercepts the pointer only while it is on. Scripts still require a trusted project, and the frame’s existing network/navigation rules still apply.
 
+Click a link to another saved HTML file in the same specification to open it in the reader. This works in Read and with **Interact** in Design mode. Following a link in Design mode keeps Interact on. A link such as `receipt.html#paid` opens the receipt at the named fragment. A link to a missing file or a file outside the specification leaves the current document open.
+
+Focused check: `node scripts/e2e/run.mjs design-navigation`.
+
 The **Export** submenu of the Design menu in the document bar (in full screen, of the **…** menu of the floating bar) holds **PNG…**, **PDF…** and **Print…**.
 
 **PNG…** opens the native Save dialog after taking a picture of the visible design. The picture excludes selection outlines, discussion markers, request controls and result bars. It shows the current viewport and scroll position; it does not stitch a long page. The longest edge is at most 2576 pixels and the PNG is bounded to 32 MiB. Cancelling writes nothing. To access the editable HTML and existing assets, use the reveal entry of the document **…** menu; export does not duplicate the project folder.
