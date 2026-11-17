@@ -6,6 +6,7 @@ import { usePageExport } from "../../app/usePageExport";
 import { Button, InlineNotice } from "../../components";
 import type {
   DesignLink,
+  DocumentEntry,
   OwnChangeReceipt,
   ShownDesignRequest,
   SpecificationRow,
@@ -17,8 +18,8 @@ import {
   postToDesignFrame,
 } from "../../ipc/design";
 import { describeFailure } from "../../ipc/host";
-import { setProjectTrust } from "../../ipc/projects";
 import { exportDesignPdf, printDesign } from "../../ipc/pages";
+import { setProjectTrust } from "../../ipc/projects";
 import { openExternalLink } from "../../ipc/references";
 import {
   useDiscussionActions,
@@ -90,6 +91,7 @@ type LinkPopover = { kind: "external"; url: string } | { kind: "other"; url: str
  */
 export function DesignSurface({
   specification,
+  documents,
   path,
   revision,
   title,
@@ -97,6 +99,8 @@ export function DesignSurface({
   onEscape,
 }: {
   specification: SpecificationRow;
+  /** The inventory that resolves document selections in this specification. */
+  documents: readonly DocumentEntry[];
   /** The design's path in the specification. */
   path: string;
   /** The saved revision shown; a new one reloads the frame. */
@@ -110,6 +114,9 @@ export function DesignSurface({
     designMode,
     fullScreen,
     setFullScreen,
+    followLink,
+    linkedFragment,
+    startsWithPoint,
     size,
     setSize,
     declareViewportWidth,
@@ -189,7 +196,15 @@ export function DesignSurface({
   const openLink = useCallback(
     (link: DesignLink) => {
       if ("Design" in link) {
-        onOpenDocument(specificationId, link.Design.relative_path);
+        const { relative_path: target, fragment } = link.Design;
+        if (target === path) return;
+        if (!documents.some((entry) => entry.relative_path === target && entry.kind === "Design")) {
+          setLinkFailure(`The link points to ${target}, which is not a design file of this specification.`);
+          return;
+        }
+        setLinkFailure(null);
+        followLink({ specificationId, path: target }, fragment);
+        onOpenDocument(specificationId, target);
       } else if ("External" in link) {
         setLinkPopover({ kind: "external", url: link.External.url });
       } else if ("NotOpenable" in link) {
@@ -197,7 +212,7 @@ export function DesignSurface({
       }
       // A fragment link: the frame scrolls to it itself.
     },
-    [specificationId, onOpenDocument],
+    [documents, path, specificationId, followLink, onOpenDocument],
   );
 
   // The room the design is shown in: the stage's padding changes with the size kind and the modes.
@@ -220,9 +235,12 @@ export function DesignSurface({
     [layout?.width, layout?.height, size],
   );
   const draftControls = useDesignDraft(specificationId, path, shownRevision, viewport);
-  // Point is on when design mode starts, so a click points at once.
-  const [barTool, setBarTool] = useState<{ designMode: boolean; on: DesignBarTool | null }>({ designMode, on: "point" });
-  if (barTool.designMode !== designMode) setBarTool({ designMode, on: "point" });
+  const startingTool = startsWithPoint ? "point" : null;
+  const [barTool, setBarTool] = useState<{ designMode: boolean; on: DesignBarTool | null }>({
+    designMode,
+    on: startingTool,
+  });
+  if (barTool.designMode !== designMode) setBarTool({ designMode, on: startingTool });
   const activeTool = barTool.on;
   const editingDesign = designMode && !viewing;
   const pointing = editingDesign && canComment && activeTool === "point";
@@ -359,6 +377,7 @@ export function DesignSurface({
     cancelReattach,
     refreshAccounting,
     openLink,
+    linkedFragment,
     shell: () => surface.current?.closest<HTMLElement>(".shell") ?? null,
     scrollKey: `${specificationId}\u0000${path}`,
   });
@@ -795,7 +814,7 @@ export function DesignSurface({
               }}
               className="design-frame"
               title={title}
-              src={view.url}
+              src={linkedFragment === null ? view.url : `${view.url}#${linkedFragment}`}
               sandbox={view.scripts ? "allow-scripts" : ""}
               referrerPolicy="no-referrer"
               style={{

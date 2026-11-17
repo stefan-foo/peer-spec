@@ -83,8 +83,10 @@ export type SelectedEntry =
       kind: "specification";
       specification: SpecificationRow;
       project: ProjectRow | null;
-      document?: DocumentEntry;
-    };
+    } & (
+      | { document: DocumentEntry; documents: readonly DocumentEntry[] }
+      | { document?: undefined; documents?: undefined }
+    );
 
 const addProjectShortcut = commandShortcutLabel("add_project");
 const searchShortcut = commandShortcutLabel("search_projects");
@@ -326,13 +328,11 @@ export function ProjectSidebar({
         return null;
       }
       const project = presentation.projects.find((candidate) => candidate.id === specification.project_id);
-      const document =
-        target.kind === "document" && documents?.documents.kind === "loaded"
-          ? documents.documents.entries.find((entry) => entry.relative_path === target.path)
-          : undefined;
-      return document === undefined
-        ? { kind: "specification", specification, project: project ?? null }
-        : { kind: "specification", specification, project: project ?? null, document };
+      const entry = { kind: "specification" as const, specification, project: project ?? null };
+      if (target.kind !== "document" || documents?.documents.kind !== "loaded") return entry;
+      const entries = documents.documents.entries;
+      const document = entries.find((candidate) => candidate.relative_path === target.path);
+      return document === undefined ? entry : { ...entry, document, documents: entries };
     },
     [presentation, documents],
   );
