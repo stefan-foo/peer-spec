@@ -182,7 +182,8 @@ mod tests {
         assert_eq!(stream.provisional(), "Now the room");
         stream.started(&item("f", "final_answer", "")).unwrap();
         stream.delta("f", "Done\n<!-- peer").unwrap();
-        assert_eq!(stream.partial(), "Done");
-        assert_eq!(stream.provisional(), "Done");
+        // The answer is plain Markdown; an opening HTML comment is part of the streamed text.
+        assert_eq!(stream.partial(), "Done\n<!-- peer");
+        assert_eq!(stream.provisional(), "Done\n<!-- peer");
     }
 }

@@ -290,7 +290,11 @@ fn side_chat_start_forks_the_parent_session_when_eligible() {
         .unwrap();
     assert!(preamble.contains("side chat"), "{preamble}");
     assert!(preamble.contains("your user"), "{preamble}");
-    assert!(preamble.contains("agent-workspaces"), "{preamble}");
+    let working_directory = crate::platform::canonicalize(&fixture.root.join("spec")).unwrap();
+    assert!(
+        preamble.contains(working_directory.to_str().unwrap()),
+        "{preamble}"
+    );
     let excerpt = app
         .agent_run_input_entry(&run.run_id, "peerspec_side_chat_excerpt")
         .unwrap();
@@ -436,13 +440,19 @@ fn side_chat_start_while_the_parent_is_busy_sends_the_transcript() {
     fixture.bind_forkable_parent("busy-parent-thread");
     let side_chat = fixture.side_chat();
     let parent_run = begin(app, &fixture.parent).unwrap();
-    let run = run_turn(app, &side_chat);
-    assert_not_eligible(&fixture, &side_chat, &run);
+    await_run(app, &parent_run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    // Admission freezes the transcript start while the parent holds the specification. Its
+    // provider can begin once the parent releases the in-place turn.
+    let side_run = begin(app, &side_chat).unwrap();
     completed(&answer_and_finish(app, &parent_run.run_id));
+    let run = answer_and_finish(app, &side_run.run_id);
+    assert_not_eligible(&fixture, &side_chat, &run);
 }
 
 /// REQ-255.2, D15: a parent turn that starts between the side chat's admission and its fork
-/// request runs beside it; both complete and the parent's binding is unchanged.
+/// request is admitted alongside it. Their in-place work runs in order and the parent's binding is unchanged.
 #[test]
 fn side_chat_start_a_parent_turn_racing_the_fork_leaves_the_parent_unchanged() {
     let fixture = Fixture::new();
@@ -456,9 +466,9 @@ fn side_chat_start_a_parent_turn_racing_the_fork_leaves_the_parent_unchanged() {
         run.status == AgentRunStatus::WaitingForAnswers
     });
     let parent_run = begin(app, &fixture.parent).unwrap();
-    await_run(app, &parent_run.run_id, |run| {
-        run.status == AgentRunStatus::WaitingForAnswers
-    });
+    assert!(parent_run.status.is_active());
+    // The waiting parent holds a reservation at fork time, but cannot enter the same real
+    // specification folder until the side chat releases its snapshot.
     completed(&answer_and_finish(app, &side_run.run_id));
     completed(&answer_and_finish(app, &parent_run.run_id));
     assert_eq!(

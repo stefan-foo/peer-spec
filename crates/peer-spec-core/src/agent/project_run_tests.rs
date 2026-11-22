@@ -897,10 +897,31 @@ fn direct_project_edits_remain_discoverable_after_an_empty_reply_fails_the_run()
     );
 }
 
-/// An already running specification turn retains its private-copy evidence after a root turn
-/// removes the canonical folder. Acceptance must not resurrect the deleted specification.
 #[test]
-fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
+fn direct_project_deletion_keeps_a_running_workers_private_copy_proposal() {
+    concurrent_project_deletion(ConcurrentTurn::PrivateWorker);
+}
+
+#[test]
+fn direct_project_deletion_leaves_no_undo_for_an_in_place_turn() {
+    concurrent_project_deletion(ConcurrentTurn::InPlace);
+}
+
+#[test]
+fn direct_project_replacement_preserves_the_new_folder_without_crediting_the_in_place_turn() {
+    concurrent_project_deletion(ConcurrentTurn::ReplacedFolder);
+}
+
+#[derive(Clone, Copy)]
+enum ConcurrentTurn {
+    PrivateWorker,
+    InPlace,
+    ReplacedFolder,
+}
+
+/// The same project deletion while a specification's turn is running. The worker owns its
+/// private evidence. An in-place turn's baseline belongs only to the original folder.
+fn concurrent_project_deletion(turn: ConcurrentTurn) {
     let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
     fixture.configure_fake();
     let app = fixture.app();
@@ -909,6 +930,15 @@ fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
     std::fs::write(folder.join("requirements.md"), "# Before\n").unwrap();
     let spec = app.open_specification(folder.to_str().unwrap()).unwrap();
     app.refresh_project(&fixture.project_id).unwrap();
+    if matches!(turn, ConcurrentTurn::PrivateWorker) {
+        let activity = app.editing_activity(&spec.id).unwrap();
+        app.select_editing_mode(
+            &spec.id,
+            scheduling::EditingMode::SingleWorker,
+            activity.revision,
+        )
+        .unwrap();
+    }
     let draft = app
         .start_chat_draft(
             &DiscussionOwner::specification(&spec.id),
@@ -921,10 +951,27 @@ fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
     let spec_receipt = app
         .submit_and_act(submit(&draft, ComposerRecipient::OwnAgent, false))
         .unwrap();
-    let spec_id = started_run(&spec_receipt.action);
+    let spec_id = match (&spec_receipt.action, turn) {
+        (SubmitAction::Queued { job_id, .. }, ConcurrentTurn::PrivateWorker) => job_id.clone(),
+        (action, _) => started_run(action),
+    };
     let spec_waiting = await_run(app, &spec_id, |run| {
         run.status == AgentRunStatus::WaitingForAnswers
     });
+    if !matches!(turn, ConcurrentTurn::PrivateWorker) {
+        // The write happened under the original identity before the project deleted it.
+        std::fs::write(
+            folder.join("requirements.md"),
+            "# Written during the turn\n",
+        )
+        .unwrap();
+    }
+    // Create this directory before deletion, so the filesystem cannot reuse the old identity.
+    let replacement = fixture.base.join("replacement");
+    if matches!(turn, ConcurrentTurn::ReplacedFolder) {
+        std::fs::create_dir(&replacement).unwrap();
+        std::fs::write(replacement.join("requirements.md"), "# New specification\n").unwrap();
+    }
     let root_receipt = app
         .submit_and_act(submit(
             &fixture.draft("Delete the Concurrent specification"),
@@ -955,6 +1002,35 @@ fn direct_project_deletion_keeps_a_running_specification_turns_proposal() {
             .unwrap()
             .available
     );
+    if !matches!(turn, ConcurrentTurn::PrivateWorker) {
+        if matches!(turn, ConcurrentTurn::ReplacedFolder) {
+            std::fs::rename(&replacement, &folder).unwrap();
+        }
+        answer_with(app, &spec_waiting, r#"{"answer":"Finished."}"#);
+        let settled = await_run(app, &spec_id, |run| {
+            !run.status.is_active()
+                && run
+                    .error
+                    .as_deref()
+                    .is_some_and(|message| message.contains("cannot be undone here"))
+        });
+        assert_eq!(settled.status, AgentRunStatus::Completed);
+        assert!(app.agent_run_proposal(&spec_id).unwrap().is_none());
+        assert!(
+            app.list_proposals(&spec_receipt.conversation_id, 0)
+                .unwrap()
+                .is_empty()
+        );
+        if matches!(turn, ConcurrentTurn::ReplacedFolder) {
+            assert_eq!(
+                std::fs::read(folder.join("requirements.md")).unwrap(),
+                b"# New specification\n"
+            );
+        } else {
+            assert!(!folder.exists());
+        }
+        return;
+    }
     answer_with(app, &spec_waiting, &serde_json::json!({"write":[{"path":"requirements.md","text":"# Proposed revision\n"}],"answer":"Prepared a revision."}).to_string());
     let completed = await_run(app, &spec_id, |run| !run.status.is_active());
     assert_eq!(

@@ -181,23 +181,24 @@ fn merged(mut base: Value, overrides: &Value) -> Value {
     base
 }
 
-/// The telemetry, authentication, configuration-location and temporary-file variables this
-/// process sees, for the logs.
+/// Capture ordinary launch settings and only the presence of authentication variables.
 fn seen_env() -> serde_json::Map<String, Value> {
-    [
+    let mut seen: serde_json::Map<String, Value> = [
         "DISABLE_TELEMETRY",
         "DISABLE_ERROR_REPORTING",
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CONFIG_DIR",
         "CLAUDE_CODE_SIMPLE",
         "TMPDIR",
         "TEMP",
         "TMP",
     ]
-    .iter()
-    .map(|name| ((*name).to_owned(), json!(std::env::var(name).ok())))
-    .collect()
+    .into_iter()
+    .map(|name| (name.to_owned(), json!(std::env::var(name).ok())))
+    .collect();
+    for name in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        seen.insert(name.to_owned(), json!(std::env::var_os(name).is_some()));
+    }
+    seen
 }
 
 /// A model discovery; see the module documentation.
