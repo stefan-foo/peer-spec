@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// How long one check command may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// Largest check output that is read.
+/// Largest check output retained for parsing.
 const OUTPUT_LIMIT: u64 = 64 * 1024;
 
 /// Runs `executable arguments` in `cwd` without a shell and returns whether it succeeded and its
@@ -84,6 +84,31 @@ pub(super) fn version_parts(version: &str) -> Option<[u64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verbose_version_check_finishes_and_keeps_only_the_output_prefix() {
+        let folder = std::env::temp_dir().join(format!("peer-version-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let report = format!("provider 1.2.3 {}", "x".repeat(2 * 1024 * 1024));
+        let executable = crate::test_support::fake_provider::install(
+            &folder,
+            "provider",
+            &serde_json::json!({ "version": report }),
+        );
+        let result = run(
+            "provider",
+            &executable,
+            &["--version"],
+            &folder,
+            &Cancellation::new(),
+            |_| {},
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+        let (success, bytes) = result.unwrap();
+        assert!(success);
+        assert_eq!(bytes.len() as u64, OUTPUT_LIMIT);
+        assert_eq!(parse_version(&bytes).as_deref(), Some("1.2.3"));
+    }
 
     #[test]
     fn versions_are_read_from_either_provider_report() {

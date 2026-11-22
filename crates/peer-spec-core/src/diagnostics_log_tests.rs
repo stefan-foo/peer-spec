@@ -52,6 +52,52 @@ fn credentials_are_removed_and_identifiers_stay_readable() {
 }
 
 #[test]
+fn quoted_credentials_are_removed_as_a_whole_from_text_and_structured_diagnostics() {
+    let redactor = Redactor::new(None);
+    for (input, expected) in [
+        (
+            r#"failed: {"password": "two words! \"quoted\" \\tail", "token_count": 37}"#,
+            r#"failed: {"password": "[redacted]", "token_count": 37}"#,
+        ),
+        (
+            r#"API_KEY = 'punctuation, spaces and \'quotes\'' retry"#,
+            "API_KEY = '[redacted]' retry",
+        ),
+        (r#"token="incomplete value"#, r#"token="[redacted]"#),
+    ] {
+        assert_eq!(redactor.entry_text(input), expected);
+        assert_eq!(redactor.text(expected), expected);
+    }
+    for separator in ["\n", "\r\n", "\t"] {
+        let input = format!("Bearer{separator}example-value");
+        assert_eq!(
+            redactor.text(&input),
+            format!("Bearer{separator}[redacted]")
+        );
+        assert_eq!(
+            redactor.entry_text(&input),
+            format!("Bearer{}[redacted]", " ".repeat(separator.len()))
+        );
+    }
+    assert_eq!(
+        redactor.entry_text("Bea\0rer example-value"),
+        "Bearer [redacted]"
+    );
+    let mut structured = serde_json::json!({
+        "auth": [{"access_token":"two words!"}],
+        "input_tokens": 37, "token_count": "unknown"
+    });
+    let expected = serde_json::json!({
+        "auth": [{"access_token":"[redacted]"}],
+        "input_tokens": 37, "token_count": "unknown"
+    });
+    redactor.value(&mut structured);
+    assert_eq!(structured, expected);
+    redactor.value(&mut structured);
+    assert_eq!(structured, expected);
+}
+
+#[test]
 fn an_entry_is_one_bounded_redacted_line() {
     let directory = temporary_directory();
     let log = ApplicationLog::new(&directory);
@@ -70,6 +116,31 @@ fn an_entry_is_one_bounded_redacted_line() {
     assert!(entry.ends_with('…'));
     assert!(entry.chars().count() < MESSAGE_LIMIT + 100);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn stderr_echo_redacts_and_flattens_application_events() {
+    const CHILD: &str = "PEER_SPEC_TEST_DIAGNOSTICS_STDERR";
+    if std::env::var_os(CHILD).is_some() {
+        record_application_event(LogLevel::Warning, "test!", "retry\nBearer example-value");
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "diagnostics_log::tests::stderr_echo_redacts_and_flattens_application_events",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.trim_end(),
+        "Peer Spec (test): retry Bearer [redacted]"
+    );
 }
 
 #[test]
