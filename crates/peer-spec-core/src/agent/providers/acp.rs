@@ -6,7 +6,7 @@
 //! This module owns the provider-neutral ACP mechanics: the bounded [`client`], the turn driver
 //! ([`turn`]: session setup, streamed text, work steps, usage, permission routing, approvals,
 //! steering and Stop) and the [`file_authority`] that checks file tools against a turn's paths.
-//! A provider that speaks ACP (today only [`super::opencode`]) supplies what differs: its
+//! A provider that speaks ACP ([`super::opencode`] and [`super::antigravity`]) supplies what differs: its
 //! [`ProviderKind`](crate::agent::ProviderKind) for messages and records, its isolated launch
 //! command, its session mode and its reasoning-level preference.
 //!

@@ -259,6 +259,9 @@ fn turn(
         ProviderKind::ClaudeCode => {
             providers::claude::turn::turn(state, run, configuration, capture, stop, commands)
         }
+        ProviderKind::Antigravity => {
+            providers::antigravity::turn(state, run, configuration, capture, stop, commands)
+        }
         ProviderKind::OpenCode => {
             providers::opencode::turn(state, run, configuration, capture, stop, commands)
         }

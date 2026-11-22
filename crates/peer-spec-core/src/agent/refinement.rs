@@ -95,7 +95,7 @@ impl Workbench {
         match model.model.provider {
             ProviderKind::Codex => providers::codex::executable::require_enabled(&provider.codex)?,
             // SPEC-010 E13: prompt refinement with Claude Code is a later increment.
-            ProviderKind::ClaudeCode | ProviderKind::OpenCode => {
+            ProviderKind::ClaudeCode | ProviderKind::OpenCode | ProviderKind::Antigravity => {
                 return Err(super::unavailable(&format!(
                     "{} cannot refine prompts in Peer Spec yet. Choose a Codex model for the prompt refiner in Settings.",
                     model.model.provider.display_name()

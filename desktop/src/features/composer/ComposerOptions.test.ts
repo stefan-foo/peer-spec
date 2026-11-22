@@ -66,20 +66,27 @@ describe("composer model control", () => {
     expect(menu).not.toContain("Refine prompt");
   });
 
-  it("keeps full OpenCode names in the menu and shortens only the selected chip", () => {
+  it.each([
+    [
+      "anthropic/claude-opus-5-5-fast",
+      "Anthropic/Claude Opus 5.5 Fast",
+      "Claude Opus 5.5 Fast",
+      "Opus 5.5 Fast",
+    ],
+    ["google/gemini-2.5-flash", "Google/Gemini 2.5 Flash", "Gemini 2.5 Flash", "Gemini 2.5 Flash"],
+  ])("shows the backend in the menu and selects the qualified ID %s", (id, displayName, full, short) => {
     const model: AgentModel = {
       ...astra,
       provider: "opencode",
-      id: "anthropic/claude-opus-5-5-fast",
-      display_name: "Anthropic/Claude Opus 5.5 Fast",
+      id,
+      display_name: displayName,
     };
     state.snapshot.model = { model: { provider: "opencode", model_id: model.id }, reasoning_effort: "high" };
     state.models.pickable.models = [astra, model];
     const container = render();
     const chip = query(container, "button.composer-chip");
-    // Both forms are in the chip; the composer's width decides which one shows.
-    expect(query(chip, '[data-name="full"]').textContent).toBe("Claude Opus 5.5 Fast");
-    expect(query(chip, '[data-name="short"]').textContent).toBe("Opus 5.5 Fast");
+    expect(query(chip, ".composer-chip-name").textContent).toBe(full);
+    if (short !== full) expect(query(chip, '[data-name="short"]').textContent).toBe(short);
     expect(query(chip, ".composer-chip-level").textContent).toBe("· High");
     expect(chip.getAttribute("aria-label")).toContain(model.display_name);
     click(chip);

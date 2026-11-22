@@ -82,6 +82,10 @@ const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
     content: ClaudeCodeOptions,
     searchTerms: [webAccessLabel, ...modeSearchTerms],
   },
+  antigravity: {
+    content: () => <DetailRow label="Mode" value="Ask only" />,
+    searchTerms: ["Ask only", "Google Antigravity", "Gemini", "agy"],
+  },
   opencode: {
     content: OpenCodeOptions,
     searchTerms: ["Commands", "Not sandboxed", webAccessLabel, ...modeSearchTerms],

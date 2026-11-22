@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentModel } from "../../generated/bindings";
-import { advertisedModel, describeChoice, reasoningLabel } from "./agentChoice";
+import { advertisedModel, describeChoice, hasReasoningLevels, reasoningLabel } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -78,4 +78,11 @@ describe("the reasoning labels", () => {
       "Very high",
     ]);
   });
+});
+
+it("keeps opaque Gemini model IDs and hides an unsupported reasoning picker", () => {
+  const gemini = { ...model("gemini-3.8-flash", ["default"], "default"), provider: "antigravity" as const };
+  expect(advertisedModel([gemini], { provider: "antigravity", model_id: gemini.id })).toBe(gemini);
+  expect(hasReasoningLevels(gemini)).toBe(false);
+  expect(hasReasoningLevels({ ...gemini, reasoning_efforts: ["low", "high"] })).toBe(true);
 });

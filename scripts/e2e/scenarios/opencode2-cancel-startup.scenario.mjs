@@ -40,7 +40,7 @@ export async function run(app) {
   await window.waitUntil("the recovered model to appear in the OpenCode table", () =>
     window.evaluate(`(() => {
       const model = document.querySelector('[aria-label="OpenCode models"] [title="fixture/recovered"]');
-      return model?.checkVisibility() && model.textContent === "Recovered fixture model";
+      return model?.checkVisibility() && model.textContent === "fixture/Recovered fixture model";
     })()`), { timeout: 30_000 });
   const recovered = requests().find((request) => request.method === "GET" && request.path === "/api/model");
   if (!recovered || recovered.pid === held.pid) {

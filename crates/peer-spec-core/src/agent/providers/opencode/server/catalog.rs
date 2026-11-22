@@ -81,6 +81,20 @@ pub(in crate::agent) fn models(
     }
 }
 
+/// A friendly name still identifies the connection used. Some servers supply that prefix already.
+fn model_label(provider: &str, model: &str, name: Option<&str>) -> String {
+    let label = name
+        .filter(|name| name.len() <= 256)
+        .map(str::trim)
+        .map(|name| match name.split_once('/') {
+            Some((prefix, label)) if prefix.eq_ignore_ascii_case(provider) => label,
+            _ => name,
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or(model);
+    format!("{provider}/{label}")
+}
+
 fn parse(listing: &Value) -> Result<Vec<CatalogModel>, WorkbenchError> {
     let invalid = || unavailable("OpenCode sent an invalid model list.");
     let entries = listing["data"].as_array().ok_or_else(invalid)?;
@@ -134,11 +148,7 @@ fn parse(listing: &Value) -> Result<Vec<CatalogModel>, WorkbenchError> {
         models.push(CatalogModel {
             model: AgentModel {
                 provider: ProviderKind::OpenCode,
-                display_name: entry["name"]
-                    .as_str()
-                    .filter(|name| !name.trim().is_empty() && name.len() <= 256)
-                    .unwrap_or(&id)
-                    .to_owned(),
+                display_name: model_label(provider_id, model_id, entry["name"].as_str()),
                 id,
                 description: "OpenCode's connected backend.".into(),
                 reasoning_efforts: efforts,
@@ -203,6 +213,29 @@ mod tests {
         assert_eq!(models[2].model.reasoning_efforts, ["default"]);
         assert_eq!(models[2].model.default_reasoning_effort, "default");
         assert_eq!(models[2].model.image_input, InputSupport::Unsupported);
+    }
+
+    #[test]
+    fn model_labels_identify_the_backend_once_and_keep_the_opaque_id() {
+        let models = parse(&json!({"data": [
+            {"enabled":true,"providerID":"google","id":"flash","name":"Gemini Flash","variants":[]},
+            {"enabled":true,"providerID":"opencode","id":"flash","name":"Gemini Flash","variants":[]},
+            {"enabled":true,"providerID":"google","id":"pro","name":"Google/Gemini Pro","variants":[]},
+            {"enabled":true,"providerID":"gateway","id":"google/pro","variants":[]}
+        ]})).unwrap();
+        let labels: Vec<_> = models
+            .iter()
+            .map(|entry| (entry.model.id.as_str(), entry.model.display_name.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("google/flash", "google/Gemini Flash"),
+                ("opencode/flash", "opencode/Gemini Flash"),
+                ("google/pro", "google/Gemini Pro"),
+                ("gateway/google/pro", "gateway/google/pro")
+            ]
+        );
     }
 
     #[test]

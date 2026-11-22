@@ -191,6 +191,7 @@ fn start(
         directory,
         cancellation,
     )
+    .map(|(client, _)| client)
 }
 
 /// The shared 2.x server of `executable`, started on first use.
@@ -323,7 +324,9 @@ pub(in crate::agent) fn turn(
             &capture.place().mcp_servers()?,
         )?,
         preference: preferred_efforts,
-        mode: invocation::AGENT,
+        session: acp_turn::Session::Workspace {
+            mode: invocation::AGENT,
+        },
         web: settings.opencode_web,
     };
     acp_turn::turn(state, run, configuration, capture, stop, commands, agent)

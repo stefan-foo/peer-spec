@@ -500,6 +500,8 @@ pub enum ApiKeySignIn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderProtection {
+    /// The provider runs without command tools in Peer Spec.
+    NoCommands,
     /// Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
     /// sandbox is unavailable is refused.
     Sandboxed { check: ProtectionCheck },

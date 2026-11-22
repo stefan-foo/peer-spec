@@ -817,6 +817,24 @@ describe("the To chip", () => {
     return { session, host, submitted, preferences };
   }
 
+  it("posts the first message as an Answer when its chosen provider's capability read is still pending", async () => {
+    const { session, host, submitted } = await postingSession({ ...draft, conversation_id: null });
+    const model = { model: { provider: "antigravity", model_id: "gemini" }, reasoning_effort: "default" } as const;
+    let finish!: (result: ComposerState) => void;
+    const reading = new Promise<ComposerState>((resolve) => { finish = resolve; });
+    host.api.composerStateForDraft = () => reading;
+    session.setModel(model);
+    session.setProjection({ text: "Why does the retry stop?", mentions: [] });
+    expect(session.getSnapshot().state).toBeNull();
+    const sending = session.submit();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(submitted).toHaveLength(0);
+    finish({ ...state, selection: model, agent_mode_unavailable: "ProviderAnswersOnly" });
+    await sending;
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({ choice: model, answer_only: true });
+  });
+
   it("pins typed extension commands before submitting and retains the draft when validation fails", async () => {
     const { session, host, submitted } = await postingSession();
     const source = "[/event-demo:design](peer-command:event-demo/design)";

@@ -49,9 +49,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    Access, AgentConfiguration, AgentMode, AgentModel, ClaudeCodeSettings, CodexSettings,
-    CompactCommand, CompactUnavailableReason, InputSupport, ModelRef, ProviderKind, choice,
-    compaction, persistence,
+    Access, AgentConfiguration, AgentMode, AgentModel, CompactCommand, CompactUnavailableReason,
+    InputSupport, ModelRef, ProviderKind, choice, compaction, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -331,8 +330,13 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         Some(provider) => facts.settings.resolved(&facts.preferences, provider),
         None => Access::new(facts.preferences.mode.unwrap_or_default()),
     };
+    let answers_only = selected_provider.is_some_and(ProviderKind::answers_only);
     let send_unavailable = if !agent || follows_turn {
         None
+    } else if answers_only && is_worker_submission {
+        Some(SendUnavailableReason::ModeUnavailable {
+            detail: "Choose a model that can edit for this worker session.".into(),
+        })
     } else if agent
         && mode_change_pending
         && facts.waiting_job_id.is_none()
@@ -367,7 +371,9 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         next_submission_queued: queues,
         waiting_job_id: facts.waiting_job_id.clone(),
         send_unavailable,
-        agent_mode_unavailable: facts.agent_mode_unavailable,
+        agent_mode_unavailable: facts
+            .agent_mode_unavailable
+            .or((agent && answers_only).then_some(AgentModeUnavailableReason::ProviderAnswersOnly)),
         attachments_unavailable: facts.attachments_unavailable,
         offers_visibility_choice: facts.offers_visibility_choice,
         audience: facts.audience,
@@ -895,7 +901,11 @@ impl Workbench {
         settings: &persistence::ProviderSettings,
         owner: &DiscussionOwner,
     ) -> Result<Provider, WorkbenchError> {
-        if !settings.codex.enabled && !settings.claude.enabled && !settings.opencode.enabled {
+        if !settings.codex.enabled
+            && !settings.claude.enabled
+            && !settings.opencode.enabled
+            && !settings.antigravity.enabled
+        {
             return Ok(Provider::NoneEnabled);
         }
         let Some(model) = &settings.default_model else {
@@ -916,14 +926,7 @@ impl Workbench {
                         (ProviderKind::Codex, Some(detail)) if settings.codex.enabled => {
                             Readiness::Unavailable(detail.clone())
                         }
-                        _ => self.readiness(
-                            kind,
-                            &configuration,
-                            &settings.codex,
-                            &settings.claude,
-                            &settings.opencode,
-                            owner,
-                        )?,
+                        _ => self.readiness(kind, &configuration, settings, owner)?,
                     },
                 ))
             })
@@ -945,13 +948,11 @@ impl Workbench {
         &self,
         provider: ProviderKind,
         configuration: &AgentConfiguration,
-        codex: &CodexSettings,
-        claude: &ClaudeCodeSettings,
-        opencode: &super::ProviderProgram,
+        settings: &persistence::ProviderSettings,
         owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
-            ProviderKind::Codex if !codex.enabled => Ok(Readiness::Unavailable(
+            ProviderKind::Codex if !settings.codex.enabled => Ok(Readiness::Unavailable(
                 "Codex is turned off. Turn it on in Settings, or choose another model.".into(),
             )),
             ProviderKind::Codex => {
@@ -974,8 +975,8 @@ impl Workbench {
                     }
                 }
             }
-            ProviderKind::ClaudeCode if claude.enabled => {
-                Ok(match self.core.claude_models().known(claude) {
+            ProviderKind::ClaudeCode if settings.claude.enabled => {
+                Ok(match self.core.claude_models().known(&settings.claude) {
                     Some(known) => Readiness::Discovered(known.models()),
                     None => Readiness::Undiscovered,
                 })
@@ -984,7 +985,14 @@ impl Workbench {
                 "Claude Code is turned off. Turn it on in Settings, or choose another model."
                     .into(),
             )),
-            ProviderKind::OpenCode if opencode.enabled => Ok(Readiness::Undiscovered),
+            ProviderKind::Antigravity if settings.antigravity.enabled => {
+                Ok(Readiness::Undiscovered)
+            }
+            ProviderKind::Antigravity => Ok(Readiness::Unavailable(
+                "Google Antigravity is turned off. Turn it on in Settings or choose another model."
+                    .into(),
+            )),
+            ProviderKind::OpenCode if settings.opencode.enabled => Ok(Readiness::Undiscovered),
             ProviderKind::OpenCode => Ok(Readiness::Unavailable(
                 "OpenCode is turned off. Turn it on in Settings, or choose another model.".into(),
             )),

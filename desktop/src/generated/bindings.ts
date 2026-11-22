@@ -216,7 +216,9 @@ export type AgentModeUnavailableReason =
  *  A copy of a joined specification in the checkout on its host's code (SPEC-009 D16): the
  *  specification is the host's, so it is read only here. Ask stays available.
  */
-"SharedSpecificationCopy";
+"SharedSpecificationCopy" | 
+/**  The selected model connection can answer questions only. */
+"ProviderAnswersOnly";
 
 /**
  *  One supported model of one provider and its exact advertised reasoning choices. Models of
@@ -4643,7 +4645,7 @@ export type PresentationPreferences = {
 	navigator_pinned?: boolean,
 	/**  The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]). */
 	navigator_width?: number,
-	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	/**  The pinned Discussions panel's width in pixels, 300 to 1600 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
 	/**
 	 *  The width in pixels of side chats on this device (SPEC-033 REQ-254.1), 280 to 960
@@ -5072,7 +5074,9 @@ export type ProviderKind = "codex" |
  *  The user's authenticated OpenCode CLI, driven over ACP. Commands require approval and
  *  run without an OS sandbox. Off until enabled in Settings.
  */
-"opencode";
+"opencode" | 
+/**  Google's own Antigravity CLI for answer-only sessions. */
+"antigravity";
 
 /**  One provider's account limits as the interface shows them (SPEC-012 D3). */
 export type ProviderLimits = {
@@ -5130,6 +5134,8 @@ export type ProviderProgram = {
  *  provider and the OS without starting anything; it claims only protection the core enforces.
  */
 export type ProviderProtection = 
+/**  The provider runs without command tools in Peer Spec. */
+"NoCommands" | 
 /**
  *  Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
  *  sandbox is unavailable is refused.

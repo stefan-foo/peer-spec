@@ -39,6 +39,7 @@ import {
   refusalText,
 } from "./attachmentFiles";
 import {
+  answersOnly as sendsAnswer,
   attachmentsBlockedReason,
   canResumeConversation,
   discussionTurnRunId,
@@ -1197,11 +1198,25 @@ export class ComposerSession {
       refinement: { kind: "idle" },
     });
     try {
-      this.frozen ??= this.freeze(kind);
+      // Keep the choices at the click. Its model may still be waiting for its matching core
+      // capability read, especially on the first message immediately after a model change.
+      const atClick = this.current;
       await this.save();
       if (this.hasUnsaved()) {
         this.patch({ failure: "Message not sent: the draft could not be saved. Your draft is kept." });
         return;
+      }
+      if (this.frozen === null) {
+        let snapshot = atClick;
+        if (snapshot.to.kind === "own_agent" && snapshot.state === null) {
+          // composer_state_for_draft reads local state and cached discovery only. The preference
+          // save above schedules a fresh read after any already in flight for the previous model.
+          if (this.current.state === null && this.stateRead === null) this.requestState();
+          while (this.current.state === null && this.stateRead !== null) await this.stateRead.promise;
+          if (this.current.state === null) return;
+          snapshot = { ...snapshot, state: this.current.state };
+        }
+        this.frozen = this.freeze(kind, snapshot);
       }
       const checked = await this.prepareSelections();
       if (!checked) return;
@@ -1214,14 +1229,14 @@ export class ComposerSession {
     }
   }
 
-  private freeze(kind: SendKind): FrozenSubmission {
-    const { to, model } = this.current;
+  private freeze(kind: SendKind, snapshot: ComposerSnapshot): FrozenSubmission {
+    const { to, model } = snapshot;
     // While the discussion's own turn is in progress the message is its follow-up, handed to it at
     // once when asked to steer; the core submits it now if the turn has just ended.
-    const duringTurn = steersTurn(this.current);
+    const duringTurn = steersTurn(snapshot);
     return {
       to,
-      answerOnly: this.current.answerOnly,
+      answerOnly: to.kind === "own_agent" ? sendsAnswer(snapshot) : snapshot.answerOnly,
       followUp: duringTurn,
       steer: duringTurn && kind === "steer",
       choice:

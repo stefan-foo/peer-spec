@@ -50,10 +50,21 @@ pub(in crate::agent) struct Agent {
     /// The reasoning levels the provider prefers per model. The turn reads the selected model's
     /// levels from its own session, so no separate model discovery runs per turn.
     pub preference: client::EffortPreference,
-    /// The session mode the launch configuration defines; selected and confirmed before the model.
-    pub mode: &'static str,
+    pub session: Session,
     /// The provider's Web access switch.
     pub web: bool,
+}
+
+/// Where a session starts and which operations it may expose.
+pub(in crate::agent) enum Session {
+    /// The provider's controlled workspace agent, selected by its configured mode ID.
+    Workspace { mode: &'static str },
+    /// A provider-native text/image agent with no tools, running outside the repository.
+    Answers {
+        directory: std::path::PathBuf,
+        scratch: std::path::PathBuf,
+        auth_method: Option<&'static str>,
+    },
 }
 
 /// Runs Ask and Request edit through ACP; unsupported actions are refused by the provider
@@ -71,7 +82,7 @@ pub(in crate::agent) fn turn(
         kind,
         command,
         preference,
-        mode,
+        session,
         web,
     } = agent;
     let policy = {
@@ -85,40 +96,74 @@ pub(in crate::agent) fn turn(
     // decides the web tools' permission requests by this turn's switch, so a session resumes
     // with the switch changed (as Claude Code's does). The extensions' MCP servers are, when
     // there are any: a changed set opens a replacement session and replays the local discussion.
-    let mcp_servers = capture.place().mcp_servers()?;
+    let answers_only = matches!(&session, Session::Answers { .. });
+    let (directory, scratch, auth_method, mcp_servers) = match &session {
+        Session::Workspace { .. } => (
+            capture.working_directory(),
+            capture.scratch.as_path(),
+            None,
+            capture.place().mcp_servers()?,
+        ),
+        Session::Answers {
+            directory,
+            scratch,
+            auth_method,
+        } => (
+            directory.as_path(),
+            scratch.as_path(),
+            *auth_method,
+            Vec::new(),
+        ),
+    };
     let mut boundary = json!({"provider":kind.id(),"contract":1,"policy_version":policy.version(),
-        "working_directory":capture.working_directory(),"repository_root":capture.repository.root,
-        "denied_reads":policy.denied_reads});
-    if let Some(project) = &capture.project_directory {
-        boundary["project_write_directory"] = json!(project);
-    }
-    extensions::add_to_boundary(&mut boundary, &mcp_servers);
-    continuity::mark_access(&mut boundary, capture.access);
-    let continuation =
-        continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
-    let mut client = Client::start(
-        kind,
-        command,
-        capture.working_directory(),
-        &capture.scratch,
-        stop.cancellation(),
-    )?;
-    let session_id = match &continuation.thread_id {
-        Some(id) => {
-            client.request(
-                "session/load",
-                json!({"sessionId":id,"cwd":capture.working_directory(),
-                    "mcpServers":client::session_servers(&mcp_servers)}),
-                stop.cancellation(),
-            )?;
-            id.clone()
+        "working_directory":directory});
+    if answers_only {
+        boundary["answer_only"] = json!(true);
+        boundary["mcp_servers"] = json!([]);
+    } else {
+        boundary["repository_root"] = json!(capture.repository.root);
+        boundary["denied_reads"] = json!(policy.denied_reads);
+        if let Some(project) = &capture.project_directory {
+            boundary["project_write_directory"] = json!(project);
         }
+        extensions::add_to_boundary(&mut boundary, &mcp_servers);
+        continuity::mark_access(&mut boundary, capture.access);
+    }
+    let mut continuation =
+        continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
+    let (mut client, initialized) =
+        Client::start(kind, command, directory, scratch, stop.cancellation())?;
+    if answers_only {
+        let (_, version) = crate::agent::providers::antigravity::runtime_version(&initialized)?;
+        crate::agent::providers::antigravity::require_version(version)?;
+        crate::agent::providers::antigravity::authenticate(
+            &mut client,
+            &initialized,
+            auth_method,
+            stop.cancellation(),
+        )?;
+    }
+    if let Some(id) = &continuation.thread_id {
+        let resumed = client.request(
+            "session/load",
+            json!({"sessionId":id,"cwd":directory,"mcpServers":client::session_servers(&mcp_servers)}),
+            stop.cancellation(),
+        );
+        match resumed {
+            // Only a correlated resource-not-found response on the empty, validated workspace
+            // permits replay into a fresh session. No user prompt has been issued.
+            Err(WorkbenchError::ContextRefused(_)) if answers_only => {
+                continuation = continuity::Continuation::new_context();
+            }
+            other => {
+                other?;
+            }
+        }
+    }
+    let session_id = match &continuation.thread_id {
+        Some(id) => id.clone(),
         None => {
-            let session = client.new_session(
-                capture.working_directory(),
-                &mcp_servers,
-                stop.cancellation(),
-            )?;
+            let session = client.new_session(directory, &mcp_servers, stop.cancellation())?;
             let id = client::required_text(kind, &session, "sessionId")?.to_owned();
             // An agent that lists no model has no connected backend: it is not signed in, and
             // no prompt is sent (its own session tells, so no discovery runs per turn).
@@ -139,7 +184,9 @@ pub(in crate::agent) fn turn(
     };
     // Selecting the provider's explicit mode prevents a user's default agent from changing
     // permissions.
-    client.set_option(&session_id, "mode", mode, stop.cancellation())?;
+    if let Session::Workspace { mode } = session {
+        client.set_option(&session_id, "mode", mode, stop.cancellation())?;
+    }
     let model_configuration = client.set_option(
         &session_id,
         "model",
@@ -168,7 +215,7 @@ pub(in crate::agent) fn turn(
         // Set the effort explicitly: a resumed session can retain a prior high/low variant.
         client.set_option(
             &session_id,
-            "effort",
+            client::effort_id(kind, &model_configuration)?,
             &configuration.reasoning_effort,
             stop.cancellation(),
         )?;
@@ -179,7 +226,11 @@ pub(in crate::agent) fn turn(
         web,
         &policy.denied_reads,
     )?;
-    let prompt = prompt(capture, stop.cancellation())?;
+    let prompt = if answers_only {
+        prompt_with_scope(capture, stop.cancellation(), true)?
+    } else {
+        prompt(capture, stop.cancellation())?
+    };
     let blocks = prompt_blocks(
         &prompt,
         &capture.image_inputs()?,
@@ -196,7 +247,11 @@ pub(in crate::agent) fn turn(
         persistence::record_containment(
             &writer.store.connection,
             &run.run_id,
-            &matrix(kind, &policy, capture.access, web),
+            &if answers_only {
+                crate::agent::providers::antigravity::containment(&policy)
+            } else {
+                matrix(kind, &policy, capture.access, web)
+            },
         )?;
         if steering::record_session(&writer.store.connection, run, &[], &session_id, &run.run_id)? {
             crate::agent::publish_follow_ups(&writer, &run.conversation_id)?;
@@ -275,14 +330,32 @@ pub(in crate::agent) fn prompt(
     capture: &Capture,
     cancellation: &Cancellation,
 ) -> Result<String, WorkbenchError> {
+    prompt_with_scope(capture, cancellation, false)
+}
+
+fn prompt_with_scope(
+    capture: &Capture,
+    cancellation: &Cancellation,
+    answers_only: bool,
+) -> Result<String, WorkbenchError> {
     let mut turn = capture.turn_prompt()?;
-    if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
-        turn.push_str(&skills);
+    let context = if answers_only {
+        capture.answer_only_context()?
+    } else {
+        if let Some(skills) = crate::agent::skills::selected_skills_prompt(capture, cancellation)? {
+            turn.push_str(&skills);
+        }
+        capture.additional_context(EditingMeans::UnconfinedCommands, None)?
+    };
+    if answers_only {
+        instructions::record_answer_only_input(capture, &turn, &context)?;
+    } else {
+        instructions::record_effective_input(capture, &turn, &context)?;
     }
-    let context = capture.additional_context(EditingMeans::UnconfinedCommands, None)?;
-    instructions::record_effective_input(capture, &turn, &context)?;
     let mut prompt = String::new();
-    if capture.instructions_delivery()? == instructions::AgentInstructionsDelivery::Initial {
+    if !answers_only
+        && capture.instructions_delivery()? == instructions::AgentInstructionsDelivery::Initial
+    {
         prompt.push_str(&instructions::instructions_message());
     }
     prompt.push_str(&turn);
@@ -402,6 +475,13 @@ impl Live {
                 Ok(Err(reason)) => return Err(unavailable(&reason)),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if self.client.provider() == ProviderKind::Antigravity {
+                        // The prompt was sent. A broken pipe cannot establish whether Google
+                        // processed or billed it, even when no text was received.
+                        return Err(unavailable(
+                            "Antigravity disconnected before it confirmed the answer. You can send another message when ready.",
+                        ));
+                    }
                     return Err(crate::agent::turn_failure(
                         crate::TurnFailureKind::Transient,
                         &format!(
@@ -865,6 +945,10 @@ impl Live {
             ))
         })?;
         let params = &frame["params"];
+        if self.client.provider() == ProviderKind::Antigravity {
+            // This session has no tool authority, even if its process asks for an approval.
+            return self.reply(id, None);
+        }
         if params["sessionId"] != self.session_id {
             return self.reply(id, None);
         }

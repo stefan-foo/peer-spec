@@ -47,9 +47,12 @@ export function reasoningLabel(effort: string): string {
   return capitalize(effort);
 }
 
-/** OpenCode retains a no-override value internally for models that have no reasoning setting. */
+/** Providers with optional reasoning can retain a no-override value for models without that setting. */
 export function hasReasoningLevels(model: AgentModel): boolean {
-  return model.provider !== "opencode" || model.reasoning_efforts.some((level) => level !== "default");
+  return (
+    (model.provider !== "opencode" && model.provider !== "antigravity") ||
+    model.reasoning_efforts.some((level) => level !== "default")
+  );
 }
 
 /** The two pop-ups of a model choice: what they list and show. */

@@ -62,7 +62,7 @@ impl Client {
         directory: &Path,
         scratch: &Path,
         cancellation: &Cancellation,
-    ) -> Result<Self, WorkbenchError> {
+    ) -> Result<(Self, Value), WorkbenchError> {
         let mut client = Self {
             process: JsonProcess::spawn(command, directory, scratch, provider.display_name())?,
             next_id: 0,
@@ -79,7 +79,7 @@ impl Client {
             )));
         }
         client.images = prompt_images(&initialized);
-        Ok(client)
+        Ok((client, initialized))
     }
 
     /// Whether the agent takes image blocks in a prompt (`promptCapabilities.image` of its
@@ -166,6 +166,12 @@ impl Client {
                 .recv_timeout(Duration::from_millis(50))
             {
                 Ok(Ok(frame)) if frame["id"] == id && frame.get("method").is_none() => {
+                    if self.provider == ProviderKind::Antigravity
+                        && method == "session/load"
+                        && frame["error"]["code"].as_i64() == Some(-32002)
+                    {
+                        return Err(crate::agent::continuity::refused());
+                    }
                     return response(self.provider, frame);
                 }
                 Ok(Ok(frame)) => self.reject_request(&frame)?,
@@ -272,7 +278,7 @@ fn offered_efforts(
     }
     let current = configuration["configOptions"]
         .as_array()
-        .and_then(|options| options.iter().find(|option| option["id"] == "effort"))
+        .and_then(|options| options.iter().find(|option| is_effort(provider, option)))
         .and_then(|option| option["currentValue"].as_str());
     let selected = preferred
         .iter()
@@ -369,22 +375,16 @@ pub(in crate::agent) fn model_options(
     let config = session["configOptions"]
         .as_array()
         .ok_or_else(|| unavailable(&format!("{name} did not report its model configuration.")))?;
-    let model = config
-        .iter()
-        .find(|option| option["id"] == "model" && option["type"] == "select")
-        .ok_or_else(|| unavailable(&format!("{name} did not report a model selector.")))?;
-    let options = model["options"]
-        .as_array()
-        .ok_or_else(|| unavailable(&format!("{name} sent an invalid model selector.")))?;
-    if options.len() > 4096 {
-        return Err(unavailable(&format!(
-            "{name} listed more than 4096 models."
-        )));
-    }
-    let mut models = Vec::new();
-    for option in options {
+    let mut selectors = config.iter().filter(|option| option["id"] == "model");
+    let model = selectors
+        .next()
+        .filter(|option| option["type"] == "select" && selectors.next().is_none())
+        .ok_or_else(|| unavailable(&format!("{name} did not report a unique model selector.")))?;
+    let values = select_values(provider, model, 4096)?;
+    let mut models = Vec::with_capacity(values.len());
+    for option in values {
         let id = required_text(provider, option, "value")?;
-        if !id.contains('/')
+        if (provider == ProviderKind::OpenCode && !id.contains('/'))
             || models
                 .iter()
                 .any(|(value, _): &(String, String)| value == id)
@@ -398,6 +398,68 @@ pub(in crate::agent) fn model_options(
     Ok(models)
 }
 
+/// ACP select options can be grouped. OpenCode's verified selector has a flat list.
+fn select_values<'a>(
+    provider: ProviderKind,
+    selector: &'a Value,
+    limit: usize,
+) -> Result<Vec<&'a Value>, WorkbenchError> {
+    let invalid = || {
+        unavailable(&format!(
+            "{} sent an invalid or oversized selector.",
+            provider.display_name()
+        ))
+    };
+    let entries = selector["options"]
+        .as_array()
+        .filter(|entries| entries.len() <= limit)
+        .ok_or_else(invalid)?;
+    let mut values = Vec::new();
+    for entry in entries {
+        if provider == ProviderKind::Antigravity && entry.get("options").is_some() {
+            let group = entry["options"]
+                .as_array()
+                .filter(|group| !group.is_empty() && group.len() <= limit - values.len())
+                .ok_or_else(invalid)?;
+            if entry.get("value").is_some() {
+                return Err(invalid());
+            }
+            values.extend(group);
+        } else {
+            if values.len() == limit {
+                return Err(invalid());
+            }
+            values.push(entry);
+        }
+    }
+    Ok(values)
+}
+
+/// Antigravity names the thinking selector by category and supplies its configId at runtime.
+fn is_effort(provider: ProviderKind, option: &Value) -> bool {
+    if provider == ProviderKind::Antigravity {
+        option["category"] == "thought_level"
+    } else {
+        option["id"] == "effort"
+    }
+}
+
+pub(super) fn effort_id(
+    provider: ProviderKind,
+    configuration: &Value,
+) -> Result<&str, WorkbenchError> {
+    let selector = configuration["configOptions"]
+        .as_array()
+        .and_then(|options| options.iter().find(|option| is_effort(provider, option)))
+        .ok_or_else(|| {
+            unavailable(&format!(
+                "{} did not report a reasoning selector.",
+                provider.display_name()
+            ))
+        })?;
+    required_text(provider, selector, "id")
+}
+
 fn confirm_option(
     provider: ProviderKind,
     response: &Value,
@@ -405,9 +467,11 @@ fn confirm_option(
     value: &str,
 ) -> Result<(), WorkbenchError> {
     if !response["configOptions"].as_array().is_some_and(|options| {
-        options
-            .iter()
-            .any(|option| option["id"] == id && option["currentValue"] == value)
+        let mut matches = options.iter().filter(|option| option["id"] == id);
+        matches
+            .next()
+            .is_some_and(|option| option["currentValue"] == value)
+            && matches.next().is_none()
     }) {
         return Err(unavailable(&format!(
             "{} did not confirm the requested agent, model or reasoning level. No prompt was sent.",
@@ -429,20 +493,23 @@ pub(super) fn efforts(
         .ok_or_else(|| unavailable(&format!("{name} did not report its model configuration.")))?;
     let selectors: Vec<_> = options
         .iter()
-        .filter(|option| option["id"] == "effort")
+        .filter(|option| is_effort(provider, option))
         .collect();
     let Some(selector) = selectors.first() else {
         return Ok(vec!["default".into()]);
     };
-    if selectors.len() != 1 || selector["type"] != "select" {
+    let id = required_text(provider, selector, "id")?;
+    if selectors.len() != 1 || selector["type"] != "select" || matches!(id, "model" | "mode") {
         return Err(unavailable(&format!(
             "{name} sent an invalid reasoning selector."
         )));
     }
-    let values = selector["options"]
-        .as_array()
-        .filter(|values| !values.is_empty() && values.len() <= 64)
-        .ok_or_else(|| unavailable(&format!("{name} sent invalid reasoning levels.")))?;
+    let values = select_values(provider, selector, 64)?;
+    if values.is_empty() {
+        return Err(unavailable(&format!(
+            "{name} sent invalid reasoning levels."
+        )));
+    }
     let mut efforts = Vec::new();
     for option in values {
         let value = required_text(provider, option, "value")?;
@@ -455,7 +522,8 @@ pub(super) fn efforts(
     }
     let current = required_text(provider, selector, "currentValue")?;
     if !efforts.iter().any(|effort| effort == current)
-        || !efforts.iter().any(|effort| effort == "default")
+        || (provider != ProviderKind::Antigravity
+            && !efforts.iter().any(|effort| effort == "default"))
     {
         return Err(unavailable(&format!(
             "{name} sent an invalid default reasoning level."

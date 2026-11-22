@@ -70,17 +70,26 @@ pub(in crate::agent) struct FakeAgent {
 }
 
 impl FakeAgent {
-    pub fn new(mut script: Value) -> Self {
+    pub fn new(script: Value) -> Self {
+        Self::for_provider(
+            ProviderKind::OpenCode,
+            "anthropic/claude-sonnet-4-6",
+            script,
+        )
+    }
+
+    pub fn for_provider(provider: ProviderKind, model: &str, mut script: Value) -> Self {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        let folder = std::env::temp_dir().join(format!("peer-opencode-{}", uuid::Uuid::new_v4()));
+        let folder =
+            std::env::temp_dir().join(format!("peer-{}-{}", provider.id(), uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
         let requests = folder.join("requests.jsonl");
         std::fs::write(&requests, b"").unwrap();
         script["requests"] = json!(requests);
-        let executable = fake_provider::install(&folder, "opencode", &script);
+        let executable = fake_provider::install(&folder, provider.id(), &script);
         app.save_provider_program(
-            ProviderKind::OpenCode,
+            provider,
             ProviderProgram {
                 enabled: true,
                 executable_path: Some(executable.to_string_lossy().into_owned()),
@@ -90,8 +99,8 @@ impl FakeAgent {
         // Retain an older installation's persisted Default to exercise admission compatibility.
         app.save_default_model(&InlineChatDefaults {
             model: crate::agent::ModelRef {
-                provider: ProviderKind::OpenCode,
-                model_id: "anthropic/claude-sonnet-4-6".into(),
+                provider,
+                model_id: model.into(),
             },
             reasoning_effort: "default".into(),
         })
