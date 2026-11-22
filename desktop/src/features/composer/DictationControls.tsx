@@ -49,9 +49,9 @@ export function DictationControls({
           Use Windows speech
         </Button>
       )}
-      {(phase !== "idle" || pack) && (
+      {phase !== "idle" && (
         <Button size="small" variant="borderless" onClick={cancel}>
-          {phase === "idle" || phase === "installing" ? "Dismiss" : "Cancel dictation"}
+          {phase === "installing" ? "Dismiss" : "Cancel dictation"}
         </Button>
       )}
     </>

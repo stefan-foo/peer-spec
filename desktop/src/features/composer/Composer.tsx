@@ -515,8 +515,8 @@ export function Composer({
         </InlineNotice>
       )}
       {dictation.notice && (
-        <InlineNotice severity="information" onDismiss={dictation.cancel}>
-          {dictation.notice}
+        <InlineNotice severity={dictation.notice.severity} onDismiss={dictation.cancel}>
+          {dictation.notice.message}
         </InlineNotice>
       )}
       {peopleFailure !== null && <InlineNotice>{peopleFailure}</InlineNotice>}

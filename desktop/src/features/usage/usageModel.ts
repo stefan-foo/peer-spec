@@ -294,8 +294,8 @@ export interface LimitsModel {
   perBucketTime: boolean;
   /** The held snapshot is old: stale, or past `fresh_until`. */
   stale: boolean;
-  /** The latest refresh's failure, in words; `null` when it did not fail. */
-  failure: string | null;
+  /** The latest refresh outcome that prevented a reading, with its presentation tone. */
+  failure: { text: string; tone: "information" | "error" } | null;
   /** A refresh is running. */
   refreshing: boolean;
   /** Whether Refresh limits may be offered. */
@@ -310,15 +310,13 @@ const nonSubscriptionText: Readonly<Record<NonSubscriptionAuth, string>> = {
   NoOpenAiAuth: "The configured model provider needs no sign-in: no allowance to show",
 };
 
-/** The failure in words, with the core's own bounded detail. */
-function failureText(failure: LimitsFailure, now: Date): string {
-  const lead =
-    failure.kind === "Disabled"
-      ? "Turned off in Settings"
-      : failure.kind === "NotInstalled"
-        ? "Not installed"
-        : "The last refresh failed";
-  return `${lead} (${localInstant(new Date(failure.at), now)}): ${failure.detail}`;
+/** Install and enablement are setup states. Keep the core's detail and time for every outcome. */
+function limitsNotice(failure: LimitsFailure, now: Date): NonNullable<LimitsModel["failure"]> {
+  const time = localInstant(new Date(failure.at), now);
+  if (failure.kind === "Disabled" || failure.kind === "NotInstalled") {
+    return { text: `${failure.detail} · ${time}`, tone: "information" };
+  }
+  return { text: `The last refresh failed (${time}): ${failure.detail}`, tone: "error" };
 }
 
 function windowRow(window: LimitWindow, index: number, now: Date): WindowRow {
@@ -380,7 +378,7 @@ export function limitsModel(provider: ProviderKind, limits: ProviderLimits | nul
     freshness: null as string | null,
     perBucketTime: false,
     stale: false,
-    failure: null as string | null,
+    failure: null,
     refreshing: limits?.refreshing ?? false,
     canRefresh: limits?.refresh === "Available",
     refreshUnavailable:
@@ -391,7 +389,7 @@ export function limitsModel(provider: ProviderKind, limits: ProviderLimits | nul
           : `${providerNames[provider]} reports limits during your runs`,
   };
   if (limits === null) return { ...base, absence: unavailableText };
-  const failure = limits.last_failure === null ? null : failureText(limits.last_failure, now);
+  const failure = limits.last_failure === null ? null : limitsNotice(limits.last_failure, now);
   const state = limits.state;
   if (state === "Unread") {
     return {

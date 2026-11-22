@@ -83,13 +83,13 @@
       return;
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      root.appendChild(element("p", "ps-muted", "Expected a JSON object; showing the value as text."));
+      root.appendChild(element("p", "ps-muted", "JSON value"));
       root.appendChild(element("pre", "ps-card", describe(parsed)));
       return;
     }
     var keys = Object.keys(parsed);
     if (keys.length === 0) {
-      root.appendChild(element("p", "ps-muted", "The object has no keys."));
+      root.appendChild(element("p", "ps-muted", "No properties."));
       return;
     }
     var grid = element("div", "grid");
