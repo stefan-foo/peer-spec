@@ -124,7 +124,14 @@ export function RegionDivider({
     const next = clampSize(current.size, minimum, maximum);
     if (next !== size) onCommit(next);
   };
+  // Reset the preferred size even when this window can only display a smaller one.
+  const restoreDefaultSize = () => onCommit(limits.default);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      restoreDefaultSize();
+      return;
+    }
     const next = sizeAfterKey({
       key: event.key,
       shiftKey: event.shiftKey,
@@ -157,10 +164,7 @@ export function RegionDivider({
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
-      onDoubleClick={() => {
-        const restored = clampSize(limits.default, minimum, maximum);
-        if (restored !== size) onCommit(restored);
-      }}
+      onDoubleClick={restoreDefaultSize}
       onKeyDown={handleKeyDown}
     />
   );
