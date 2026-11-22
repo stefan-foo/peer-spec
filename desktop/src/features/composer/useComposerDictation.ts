@@ -2,13 +2,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { describeFailure } from "../../ipc/host";
 import type { ProjectionEditor } from "./SkillInput";
-import { type DictationRecording, type DictationSupport, localDictationSupport } from "./localDictation";
+import { useDictationAvailability } from "./dictationAvailability";
+import type { DictationRecording } from "./localDictation";
 import { type Projection, editProjectionAt } from "./mentionProjection";
 
-type Pack = Exclude<DictationSupport, { kind: "ready" }>;
 type DictationNotice = { severity: "information" | "error"; message: string };
 
-type Phase = "idle" | "checking" | "installing" | "listening" | "finishing";
+type Phase = "idle" | "listening" | "finishing";
 
 interface Attempt {
   owner: ProjectionEditor;
@@ -23,7 +23,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
   const active = useRef<Attempt | null>(null);
   const caret = useRef<{ projection: Projection; position: number; owner: ProjectionEditor } | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [pack, setPack] = useState<Pack | null>(null);
+  const availability = useDictationAvailability();
   const [notice, setNotice] = useState<DictationNotice | null>(null);
 
   const discard = () => {
@@ -43,7 +43,6 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
     return () => {
       discard();
       setPhase("idle");
-      setPack(null);
       setNotice(null);
     };
   }, [editor, projection, blocked]);
@@ -51,14 +50,22 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
   const cancel = () => {
     discard();
     setPhase("idle");
-    setPack(null);
     setNotice(null);
     field.current?.focus();
   };
 
-  const begin = async (choice: "check" | "windows" | "install") => {
+  const begin = async () => {
+    const recognizer = availability.support?.recognizer;
     const target = field.current;
-    if (blocked || active.current || !target || target.value !== editor.getProjection().text) return;
+    if (
+      blocked ||
+      availability.checking ||
+      !recognizer ||
+      active.current ||
+      !target ||
+      target.value !== editor.getProjection().text
+    )
+      return;
     const attempt: Attempt = {
       owner: editor,
       original: editor.getProjection(),
@@ -66,38 +73,9 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
       end: target.selectionEnd,
     };
     active.current = attempt;
-    setPhase(choice === "install" ? "installing" : "checking");
     setNotice(null);
     try {
-      if (choice === "install" && pack?.kind === "install") {
-        const installed = await pack.install();
-        if (active.current !== attempt) return;
-        if (installed) setPack(null);
-        setNotice(
-          installed
-            ? { severity: "information", message: "Speech pack installed." }
-            : { severity: "error", message: "Couldn’t install the speech pack." },
-        );
-        return;
-      }
-      const support =
-        choice === "windows" && pack?.windows
-          ? { kind: "ready" as const, start: pack.windows }
-          : await localDictationSupport(navigator.language);
-      if (active.current !== attempt) return;
-      if (support.kind !== "ready") {
-        setPack(support);
-        setNotice({
-          severity: "information",
-          message:
-            support.kind === "install"
-              ? `Install the ${navigator.language} speech pack for on-device dictation.`
-              : `Downloading the ${navigator.language} speech pack.`,
-        });
-        return;
-      }
-      setPack(null);
-      attempt.recording = support.start();
+      attempt.recording = recognizer.start();
       setPhase("listening");
       const transcript = (await attempt.recording.result).trim();
       if (active.current !== attempt || attempt.owner.getProjection() !== attempt.original) return;
@@ -141,5 +119,5 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
     }
   };
 
-  return { field, phase, pack, notice, begin, cancel, finish };
+  return { field, phase, availability, notice, begin, cancel, finish };
 }
