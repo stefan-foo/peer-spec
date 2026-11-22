@@ -18,9 +18,9 @@ import {
   FIXTURE_PROJECT_NAME,
   FIXTURE_SPECIFICATION,
   PANEL_TOGGLE,
+  READER_FRAME,
   panelState,
   pinDiscussionsPanel,
-  selectedFileTab,
   setReadingMode,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
@@ -337,7 +337,10 @@ export async function run(app) {
   // D67: a specification without designs shows no design control; the Markdown documents of one that
   // has designs show none either. The Discussions panel is pinned from here on (design mode floats it).
   await window.clickByName(BACKEND_ONLY, { role: "treeitem" });
-  await window.waitUntil("the backend-only specification's documents", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
+  await window.waitUntil("the backend-only document", () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes("Backend only") ?? false`),
+    { timeout: 20_000 },
+  );
   const withoutDesigns = await window.evaluate(`({
     button: document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) !== null,
     bar: document.querySelector(${JSON.stringify(DESIGN_BAR)}) !== null,
@@ -346,10 +349,13 @@ export async function run(app) {
   check(!withoutDesigns.button && !withoutDesigns.bar && withoutDesigns.entries === 0, `A specification without designs shows design controls: ${JSON.stringify(withoutDesigns)}.`);
   await window.screenshot("00-backend-only");
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
-  // A specification not read before opens its design.md; the Markdown document checked here is Requirements.
-  await window.waitUntil("the fixture's documents", async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
-  if ((await selectedFileTab(window)) !== "Requirements") await window.clickByName("Requirements", { role: "tab" });
-  await window.waitUntil("the Requirements tab", async () => (await selectedFileTab(window)) === "Requirements", { timeout: 20_000 });
+  // Both specifications have a Requirements tab. The Design tab belongs to the destination.
+  await window.waitForName("Design", { role: "tab", timeout: 20_000 });
+  await window.clickByName("Requirements", { role: "tab" });
+  await window.waitUntil("the fixture's Requirements document", () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes("E2E-001 Reading fixture") ?? false`),
+    { timeout: 20_000 },
+  );
   await window.screenshot("00-markdown-document");
   check(await window.evaluate(`document.querySelector(${JSON.stringify(DESIGN_BUTTON)}) === null`), "A Markdown document shows the Design button.");
   await showDiscussionsPanel(window);
