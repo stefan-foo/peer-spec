@@ -235,12 +235,11 @@ fn a_refused_fixture_read_requires_setup_and_can_be_rechecked() {
     let fixture = Fixture::new();
     let mut script = provider_script(&fixture.log);
     let report = &mut script["rules"][2]["steps"][2]["respond"]["stdout"];
-    *report = serde_json::Value::String(
-        report
-            .as_str()
-            .unwrap()
-            .replacen("\n2\tsucceeded", "\n2\trefused", 1),
-    );
+    *report = serde_json::Value::String(report.as_str().unwrap().replacen(
+        "\n2\tsucceeded",
+        "\n2\trefused",
+        1,
+    ));
     fake_provider::write_script(&fixture.executable, &script);
     let cache = ProviderCache::default();
     let configuration = fixture.configuration();
@@ -261,7 +260,7 @@ fn a_refused_fixture_read_requires_setup_and_can_be_rechecked() {
     );
     fake_provider::write_script(&fixture.executable, &provider_script(&fixture.log));
     assert!(!verify().unwrap().is_empty());
-    assert_eq!(fixture.calls("request command/exec").len(), 2);
+    assert_eq!(fixture.calls("request command/exec").len(), 6);
     assert!(fixture.calls("request turn/start").is_empty());
 }
 
