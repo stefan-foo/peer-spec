@@ -141,7 +141,7 @@ export async function run(app) {
   const openReview = async (viaRow) => {
     if (viaRow) await window.click(`${CARD} .change-card-file-row`);
     else await clickCardButton(window, "Review");
-    await window.waitForName("Agent change", { role: "dialog" });
+    await window.waitForName("Changes during this turn", { role: "dialog" });
   };
   const closeReview = async () => {
     await window.focusApplicationPage();
