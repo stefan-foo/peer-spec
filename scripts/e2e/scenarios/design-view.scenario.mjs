@@ -234,6 +234,7 @@ async function resizeSweep(window, label) {
  * The panel floats under both bars at every width. Done and the size control remain reachable.
  */
 async function assertPanelBelowBars(window) {
+  const viewport = await window.evaluate("({ width: innerWidth, height: innerHeight })");
   for (const width of [1400, 900, 760]) {
     await window.emulateViewport(width, 800);
     const found = await window.evaluate(`(() => {
@@ -263,32 +264,21 @@ async function assertPanelBelowBars(window) {
     await window.screenshot(`03-panel-below-bars-${String(width)}`);
   }
   await window.emulateViewport(null);
+  await window.waitUntil("the native viewport to return after the width checks", () =>
+    window.evaluate(`innerWidth === ${viewport.width} && innerHeight === ${viewport.height}`));
 }
 
 async function assertPanelMovesWithoutResizing(window) {
-  await window.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  const frameSize = () => window.evaluate(`(() => {
-    const frame = document.querySelector(${JSON.stringify(DESIGN_FRAME)});
-    const { width, height } = frame.getBoundingClientRect();
-    return [width, height].map(Math.round);
+  // In Fit width the iframe adopts the stage size after its ResizeObserver fires.
+  const fittedSize = () => window.evaluate(`(() => {
+    const stage = document.querySelector(".design-stage[data-fit]");
+    const frame = stage?.querySelector(${JSON.stringify(DESIGN_FRAME)});
+    if (!frame) return null;
+    const box = frame.getBoundingClientRect();
+    const room = stage.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1 || Math.abs(box.width - room.width) > 1 || Math.abs(box.height - room.height) > 1) return null;
+    return [Math.round(box.width), Math.round(box.height)].join(" × ");
   })()`);
-  const before = await frameSize();
-  const move = '#shell-panel button[data-region-move="panel"]';
-  const from = await window.evaluate(`(() => {
-    const rect = document.querySelector(${JSON.stringify(move)}).getBoundingClientRect();
-    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-  })()`);
-  const left = await window.evaluate('document.querySelector(".shell-body").getBoundingClientRect().left');
-  const panelLeft = await window.evaluate('document.querySelector("#shell-panel").getBoundingClientRect().left');
-  const to = { x: left + 24, y: from.y };
-  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
-  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
-  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x - 30, y: from.y, button: "left", buttons: 1 });
-  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
-  await window.waitUntil("the left destination to show during the drag", () =>
-    window.evaluate(`document.querySelector(".dock-preview")?.dataset.dockTarget === "left"
-      && Math.abs(document.querySelector("#shell-panel").getBoundingClientRect().left - ${panelLeft}) < 1`));
-  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
   const onSide = async (side) => {
     await window.waitForSelector(`#shell-panel[data-state="overlay"][data-side="${side}"]`);
     await window.waitUntil("the panel move to settle", () => window.evaluate(`
@@ -296,10 +286,32 @@ async function assertPanelMovesWithoutResizing(window) {
         .flatMap(region => region.getAnimations()).every(animation => animation.playState !== 'running')
     `));
   };
+  await onSide("right");
+  const before = await window.waitUntil("the fit-width preview to fill the stage before moving Discussions", fittedSize);
+  const sameSize = (action) => window.waitUntil(`${action} to keep the preview at ${before}`, async () => (await fittedSize()) === before);
+  const move = '#shell-panel button[data-region-move="panel"]';
+  const center = (selector) => window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+    return rect?.width && rect.height ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+  })()`);
+  const from = await window.waitUntil("the Discussions grip to be drawn", () => center(move));
+  const panelLeft = await window.evaluate('document.querySelector("#shell-panel").getBoundingClientRect().left');
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...from });
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...from, button: "left", buttons: 1, clickCount: 1 });
+  await window.waitForSelector(".dock-preview");
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x - 30, y: from.y, button: "left", buttons: 1 });
+  // The target spans the outer shell, including Projects. Aim at the actual visible drop zone.
+  const leftTarget = '.dock-preview .dock-target[data-edge="left"]';
+  const to = await window.waitUntil("the left drop zone to be drawn", () => center(leftTarget));
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...to, button: "left", buttons: 1 });
+  await window.waitForSelector('.dock-preview[data-dock-target="left"]');
+  const duringDrag = await window.evaluate('document.querySelector("#shell-panel").getBoundingClientRect().left');
+  check(Math.abs(duringDrag - panelLeft) < 1, `Discussions moved before release (left edge ${panelLeft} to ${duringDrag}).`);
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
   await onSide("left");
   await window.waitForSelector('#shell-navigator[data-side="left"]');
   await window.screenshot("03-discussions-left");
-  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Moving Discussions resized the preview.");
+  await sameSize("moving Discussions");
 
   const navigatorDivider = '[aria-label="Navigator width"]';
   await window.evaluate(`document.querySelector(${JSON.stringify(navigatorDivider)}).focus()`);
@@ -322,10 +334,10 @@ async function assertPanelMovesWithoutResizing(window) {
 
   await window.click(PANEL_TOGGLE);
   await window.waitUntil("Discussions to close", async () => (await panelState(window)) === "hidden");
-  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Closing Discussions resized the preview.");
+  await sameSize("closing Discussions");
   await window.click(PANEL_TOGGLE);
   await onSide("left");
-  check(JSON.stringify(await frameSize()) === JSON.stringify(before), "Opening Discussions resized the preview.");
+  await sameSize("opening Discussions");
   await window.evaluate(`document.querySelector(${JSON.stringify(move)}).focus()`);
   await window.press("ArrowRight");
   await onSide("right");
@@ -423,8 +435,8 @@ export async function run(app) {
   check(done === "Done", `In design mode the main action reads ${JSON.stringify(done)}; expected Done.`);
   await window.waitUntil("the blocked requests to be counted", async () => (await blockedControlText(window)) !== null, { timeout: 15_000 });
   await window.screenshot("03-design-mode");
-  await assertPanelBelowBars(window);
   await assertPanelMovesWithoutResizing(window);
+  await assertPanelBelowBars(window);
   await window.press("Escape");
   await window.waitForSelector(`${DESIGN_BUTTON}:not([data-active])`);
   check((await panelState(window)) === "column", `After Done the panel is ${JSON.stringify(await panelState(window))}; expected it pinned.`);
