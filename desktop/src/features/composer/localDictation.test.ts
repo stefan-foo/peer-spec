@@ -12,6 +12,7 @@ class Speech {
   static install = vi.fn(() => Promise.resolve(true));
   static starts: Speech[] = [];
   private local = false;
+  continuous = false;
   get processLocally() {
     return this.local;
   }
@@ -48,14 +49,22 @@ it("enables local processing before listening and inserts only final words", asy
   const engine = Speech.starts[0];
   if (!engine) throw new Error("Recognition did not start");
   expect(engine.processLocally).toBe(true);
+  expect(engine.continuous).toBe(true);
   engine.onresult?.({
     results: [
       { isFinal: true, 0: { transcript: "Hello" } },
       { isFinal: false, 0: { transcript: "wrong" } },
     ],
   });
+  // Continuous recognition sends a cumulative result list for later phrases.
+  engine.onresult?.({
+    results: [
+      { isFinal: true, 0: { transcript: "Hello" } },
+      { isFinal: true, 0: { transcript: "again" } },
+    ],
+  });
   await recording.end(false);
-  expect(await recording.result).toBe("Hello");
+  expect(await recording.result).toBe("Hello again");
   expect(recognizeLocalDictation).not.toHaveBeenCalled();
 });
 
