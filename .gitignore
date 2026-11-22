@@ -11,3 +11,18 @@ target/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pfx
+*.p12
+*.key
+*.key.pem
+*.key.der
+*.private.pem
+*.minisign.key
+id_rsa
+id_ed25519
