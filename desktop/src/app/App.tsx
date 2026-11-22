@@ -42,7 +42,7 @@ import { WindowControls } from "./WindowControls";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
-import { draggableMaximum, gitHeight, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
+import { draggableMaximum, floatingPanelSpace, gitHeight, gitWidth, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -440,10 +440,24 @@ function Workbench({
   const navigatorRoom = navigatorState === "column" ? effective.navigator.width : 0;
   const panelRoom = panelState === "column" ? effective.panel.width : 0;
   const gitRoom = gitState === "column" ? effective.git.width : 0;
+  const oppositeNavigator =
+    navigatorState === "overlay" && navigatorPlacement.side !== panelPlacement.side ? effective.navigator.width : 0;
+  const floating = floatingPanelSpace(
+    layout.windowWidth - navigatorRoom,
+    Math.max(oppositeNavigator, gitRoom),
+    gitState === "overlay" ? effective.git.width : 0,
+  );
+  const panelMaximum = panelState === "overlay"
+    ? floating.maximum
+    : draggableMaximum(layout.windowWidth, navigatorRoom + gitRoom, panelWidth);
+  const shownPanelWidth = panelState === "overlay"
+    ? Math.min(layout.preferredPanelWidth, panelMaximum)
+    : effective.panel.width;
+  const shownGitWidth = panelState === "overlay" && gitState === "overlay" ? floating.git : effective.git.width;
   const shellStyle = {
     "--navigator-width-choice": `${String(effective.navigator.width)}px`,
-    "--panel-width-choice": `${String(effective.panel.width)}px`,
-    "--git-width-choice": `${String(effective.git.width)}px`,
+    "--panel-width-choice": `${String(shownPanelWidth)}px`,
+    "--git-width-choice": `${String(shownGitWidth)}px`,
     "--git-height-choice": `${String(layout.gitHeight)}px`,
   } as CSSProperties;
   const shownPath =
@@ -604,19 +618,6 @@ function Workbench({
               onStarted={started}
             />
           </div>
-          {panelState === "column" && !threadExpanded && (
-            <RegionDivider
-              label="Discussions panel width"
-              region="panel"
-              side={panelPlacement.side}
-              size={effective.panel.width}
-              limits={panelWidth}
-              maximum={draggableMaximum(layout.windowWidth, navigatorRoom + gitRoom, panelWidth)}
-              property="--resize-panel-width"
-              target={shell}
-              onCommit={layout.commitPanelWidth}
-            />
-          )}
           <aside
             ref={panelRegion}
             id="shell-panel"
@@ -627,6 +628,19 @@ function Workbench({
             data-hidden-region={panelState === "hidden" || undefined}
             inert={panelState === "hidden"}
           >
+            {panelState !== "hidden" && !threadExpanded && (
+              <RegionDivider
+                label="Discussions panel width"
+                region="panel"
+                side={panelPlacement.side}
+                size={shownPanelWidth}
+                limits={panelWidth}
+                maximum={panelMaximum}
+                property="--resize-panel-width"
+                target={shell}
+                onCommit={layout.commitPanelWidth}
+              />
+            )}
             {panelAvailable && (
               <PanelContent
                 needsYou={needsYou}

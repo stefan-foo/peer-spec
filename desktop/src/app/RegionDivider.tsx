@@ -41,7 +41,7 @@ function clearResize(drag: ResizeDrag, property: string) {
 }
 
 /**
- * The divider of a pinned region (proposal §7.2): a 1 px line with an 8 px hit area, an ARIA
+ * The divider of a docked or floating region (proposal §7.2): a 1 px line with an 8 px hit area, an ARIA
  * separator. A drag writes the region's size to a CSS custom property on `target` once per
  * animation frame and reports it only when the pointer is released (REQ-098.3), so no React state
  * changes while it moves. Arrow keys move it by the split view's key steps, Home and End go to the limits,
@@ -61,6 +61,8 @@ export function RegionDivider({
   const drag = useRef<ResizeDrag | null>(null);
   const frame = useRef<number | null>(null);
   const bottom = side === "bottom";
+  // On a small workspace two floating tools can leave less than the preferred minimum.
+  const minimum = Math.min(limits.minimum, maximum);
   const direction = side === "left" ? 1 : -1;
 
   // Closing or reorienting a dock can remove its divider before pointer capture ends.
@@ -101,7 +103,7 @@ export function RegionDivider({
         startSize: current.startSize,
         delta: (bottom ? event.clientY : event.clientX) - current.start,
         direction,
-        min: limits.minimum,
+        min: minimum,
         max: maximum,
       }),
     );
@@ -119,7 +121,7 @@ export function RegionDivider({
       frame.current = null;
     }
     clearResize(current, property);
-    const next = clampSize(current.size, limits.minimum, maximum);
+    const next = clampSize(current.size, minimum, maximum);
     if (next !== size) onCommit(next);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -129,7 +131,7 @@ export function RegionDivider({
       orientation: bottom ? "vertical" : "horizontal",
       direction,
       size,
-      min: limits.minimum,
+      min: minimum,
       max: maximum,
       defaultSize: limits.default,
     });
@@ -146,7 +148,7 @@ export function RegionDivider({
       role="separator"
       aria-orientation={bottom ? "horizontal" : "vertical"}
       aria-label={label}
-      aria-valuemin={limits.minimum}
+      aria-valuemin={minimum}
       aria-valuemax={maximum}
       aria-valuenow={size}
       tabIndex={0}
@@ -156,7 +158,7 @@ export function RegionDivider({
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
       onDoubleClick={() => {
-        const restored = clampSize(limits.default, limits.minimum, maximum);
+        const restored = clampSize(limits.default, minimum, maximum);
         if (restored !== size) onCommit(restored);
       }}
       onKeyDown={handleKeyDown}

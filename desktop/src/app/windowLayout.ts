@@ -20,9 +20,9 @@ export interface SizeLimits {
 export const navigatorWidth: SizeLimits = { minimum: 200, maximum: 360, default: 248 };
 
 /** The Discussions panel's width limits and default, as the core keeps them (`DISCUSSIONS_PANEL_WIDTH`). */
-export const panelWidth: SizeLimits = { minimum: 300, maximum: 520, default: 360 };
-/** Git's dock uses the same width range as Discussions. */
-export const gitWidth = panelWidth;
+export const panelWidth: SizeLimits = { minimum: 300, maximum: 1600, default: 360 };
+/** The Git dock has its own compact range. */
+export const gitWidth: SizeLimits = { minimum: 300, maximum: 520, default: 360 };
 
 export const gitHeight: SizeLimits = { minimum: 230, maximum: 480, default: 280 };
 
@@ -140,6 +140,18 @@ export function effectiveLayout(
     remaining -= restored;
   }
   return { navigator, panel, git };
+}
+
+/**
+ * Floating tools share the workspace below the title bar (after the navigator column). Leave
+ * both 8px outer insets and a 48px strip of workspace reachable. Two floating tools can each
+ * use half the remaining space; Discussions may also take the room a narrower Git panel leaves.
+ */
+export function floatingPanelSpace(workspace: number, oppositeDock: number, floatingGit: number) {
+  const available = Math.max(0, Math.floor(workspace) - 2 * 8 - 48);
+  const git = Math.min(floatingGit, Math.floor(available / 2));
+  const maximum = Math.max(0, Math.min(panelWidth.maximum, available - Math.max(oppositeDock, git)));
+  return { maximum, git };
 }
 
 /**

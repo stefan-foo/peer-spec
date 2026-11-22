@@ -48,6 +48,58 @@ const settled = (window) =>
     window.evaluate(`document.getAnimations().every((animation) => animation.playState !== "running")`),
   );
 
+const WIDTH_DIVIDER = '#shell-panel [role="separator"][aria-label="Discussions panel width"]';
+const savedWidth = async (window) => (await invoke(window, "presentation_preferences")).discussions_panel_width;
+
+async function dragPanelTo(window, width) {
+  await settled(window);
+  const grip = await window.evaluate(`(() => {
+    const divider = document.querySelector(${JSON.stringify(WIDTH_DIVIDER)});
+    const rect = divider.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+      width: Number(divider.getAttribute("aria-valuenow")), growsRight: divider.dataset.side === "left" };
+  })()`);
+  const x = grip.x + (width - grip.width) * (grip.growsRight ? 1 : -1);
+  const mouse = { button: "left", clickCount: 1, y: grip.y };
+  await window.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse, buttons: 1, x: grip.x });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...mouse, buttons: 1, x });
+  await window.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse, buttons: 0, x });
+  await window.waitUntil(`the resized ${width}px Discussions panel to be drawn and saved`, async () =>
+    Math.abs((await regions(window)).panelWidth - width) <= 1 && await savedWidth(window) === width);
+}
+
+/** Resizing a narrow floating panel starts at its visible width. Merely resizing the window never saves it. */
+async function resizeWideDiscussion(window) {
+  await viewport(window, 1600, 820);
+  await window.waitForSelector('#shell-panel[data-state="column"]');
+  await dragPanelTo(window, 700);
+  if ((await regions(window)).content < 560) throw new StepFailure("Dragging Discussions narrowed the document below 560px.");
+  await window.screenshot("07-discussions-700-docked");
+
+  await viewport(window, 700, 760);
+  await window.waitForSelector('#shell-panel[data-state="overlay"]');
+  const fitted = (await regions(window)).panelWidth;
+  if (fitted <= 520 || fitted >= 700 || await savedWidth(window) !== 700) {
+    throw new StepFailure(`The narrow window showed a ${fitted}px overlay or lost the saved 700px choice.`);
+  }
+  await viewport(window, 1600, 820);
+  await window.waitUntil("the docked discussion to regain 700px", async () =>
+    (await regions(window)).panelWidth === 700);
+  await viewport(window, 700, 760);
+  await window.waitForSelector('#shell-panel[data-state="overlay"]');
+  await dragPanelTo(window, 588);
+  await window.evaluate(`document.querySelector(${JSON.stringify(WIDTH_DIVIDER)}).focus()`);
+  await window.press("ArrowLeft");
+  await window.waitUntil("the right overlay to grow 10px from its keyboard divider", async () =>
+    (await regions(window)).panelWidth === 598 && await savedWidth(window) === 598);
+  await window.screenshot("08-discussions-598-floating");
+  await viewport(window, 1600, 820);
+  await window.waitUntil("the wide window to keep the width chosen while floating", async () => {
+    const view = await regions(window);
+    return view.panel === "column" && view.panelWidth === 598 && view.content >= 560;
+  });
+}
+
 /** Posts a specification-wide comment from the panel's start field, so the list has a thread to open. */
 async function postSpecificationComment(window, text) {
   await window.click(`${PANEL} .discussion-start-field`);
@@ -333,6 +385,7 @@ export async function run(app) {
     await window.waitForName("Close panel", { role: "button" });
     await settled(window);
     await window.screenshot("06-panel-floating-800");
+    await resizeWideDiscussion(window);
   } finally {
     await window.send("Emulation.clearDeviceMetricsOverride");
   }
