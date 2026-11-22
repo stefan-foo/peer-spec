@@ -291,7 +291,9 @@ impl Server {
                     (404, json!({"_tag":"NotFound"}))
                 }
             }
-            ("POST", ["api", "session", id, "prompt"]) => self.prompt(id, &request.body),
+            ("POST", ["api", "session", id, "prompt"]) => {
+                return self.prompt(stream, id, &request.body);
+            }
             ("POST", ["api", "session", id, "compact"]) => self.compact(id, &request.body),
             ("POST", ["api", "session", id, "interrupt"]) => {
                 let mut state = self.state.lock().unwrap();
@@ -344,10 +346,11 @@ impl Server {
         }
     }
 
-    fn prompt(self: &Arc<Self>, session: &str, body: &Value) -> (u16, Value) {
+    fn prompt(&self, stream: TcpStream, session: &str, body: &Value) {
         let mut state = self.state.lock().unwrap();
         if !state.sessions.contains_key(session) {
-            return (404, json!({"_tag":"NotFound"}));
+            drop(state);
+            return respond(stream, 404, &json!({"_tag":"NotFound"}));
         }
         let message = body["id"]
             .as_str()
@@ -356,7 +359,8 @@ impl Server {
         let reply = json!({"data":{"id":message,"sessionID":session,"text":text}});
         if state.running.contains(session) {
             if self.script["steer"] == "refuse" {
-                return (409, json!({"_tag":"ConflictError"}));
+                drop(state);
+                return respond(stream, 409, &json!({"_tag":"ConflictError"}));
             }
             state
                 .steers
@@ -368,7 +372,8 @@ impl Server {
                 json!({"sessionID":session,"inboxID":message}),
             );
             self.changed.notify_all();
-            return (200, reply);
+            drop(state);
+            return respond(stream, 200, &reply);
         }
         let turns = self.script["turns"]
             .as_array()
@@ -387,10 +392,10 @@ impl Server {
             "session.inbox.enqueued",
             json!({"sessionID":session,"inboxID":message}),
         );
-        let server = self.clone();
-        let session = session.to_owned();
-        std::thread::spawn(move || server.execute(&session, &message, &steps));
-        (200, reply)
+        // The script runs on this connection's thread after the submission is acknowledged.
+        // An immediate scripted crash must close the event stream, not race the HTTP reply.
+        respond(stream, 200, &reply);
+        self.execute(session, &message, &steps);
     }
 
     /// Admits a compaction of `session` and runs it on its own thread as `compaction` says.

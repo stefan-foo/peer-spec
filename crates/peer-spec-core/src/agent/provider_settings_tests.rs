@@ -905,7 +905,10 @@ fn codex_api_key_sign_in_passes_the_key_to_codex_and_reads_status_again() {
     let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
     assert_eq!(status(&latest, ProviderKind::Codex), &signed);
     let requests = std::fs::read_to_string(&codex.requests).unwrap();
-    assert_eq!(requests.matches(GOOD_KEY).count(), 1, "{requests}");
+    // Successful sign-in already proves the fake matched the exact trimmed input.
+    // Its on-disk request trace keeps only the field name and the redaction marker.
+    assert!(!requests.contains(GOOD_KEY));
+    assert_eq!(requests.matches(r#""apiKey":"[redacted]""#).count(), 1);
     assert!(!requests.contains(r#""type":"chatgpt""#));
     assert!(!format!("{latest:?}").contains(GOOD_KEY));
     let stored = std::fs::read_dir(fixture.root.join("state"))

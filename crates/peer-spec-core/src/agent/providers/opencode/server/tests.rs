@@ -1001,7 +1001,14 @@ fn a_crashed_server_is_replaced_and_an_idle_one_stops() {
     let crashed = server.finished(AgentActionIntent::Answer);
     assert_eq!(crashed.status, AgentRunStatus::Failed);
     assert!(
-        crashed.error.as_deref().unwrap().contains("OpenCode ended"),
+        marker.is_file(),
+        "the first fake process reached its crash step"
+    );
+    // Windows may report the closed stream before the exited process. Both observations
+    // describe the same transient failure and must permit recovery.
+    assert_eq!(
+        crashed.failure_kind,
+        Some(crate::agent::RunFailureKind::Transient),
         "{:?}",
         crashed.error
     );
