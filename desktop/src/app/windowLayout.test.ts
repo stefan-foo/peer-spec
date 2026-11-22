@@ -7,6 +7,7 @@ import {
   documentMinimum,
   draggableMaximum,
   effectiveLayout,
+  floatingPanelSpace,
   gitHeightMaximum,
   navigatorWidth,
   panelWidth,
@@ -78,13 +79,22 @@ describe("width priority", () => {
     }
   });
 
+  it("fits the discussion overlay to the visible workspace and opposite tools", () => {
+    expect(floatingPanelSpace(800, 0, 0)).toEqual({ maximum: 736, git: 0 });
+    expect(floatingPanelSpace(800, 248, 0)).toEqual({ maximum: 488, git: 0 });
+    expect(floatingPanelSpace(1000, 0, 360)).toEqual({ maximum: 576, git: 360 });
+    expect(floatingPanelSpace(560, 0, 520)).toEqual({ maximum: 248, git: 248 });
+    expect(floatingPanelSpace(2400, 360, 0).maximum).toBe(panelWidth.maximum);
+  });
+
   it("limits a divider drag so that the document keeps its minimum", () => {
     expect(draggableMaximum(1200, 248, panelWidth)).toBe(392);
-    expect(draggableMaximum(2400, 248, panelWidth)).toBe(520);
+    expect(draggableMaximum(2400, 248, panelWidth)).toBe(1592);
+    expect(draggableMaximum(3840, 248, panelWidth)).toBe(1600);
     expect(draggableMaximum(700, 248, panelWidth)).toBe(300);
     expect(draggableMaximum(2400, 360, navigatorWidth)).toBe(360);
     expect(clampWidth(480, navigatorWidth)).toBe(360);
-    expect(clampWidth(720, panelWidth)).toBe(520);
+    expect(clampWidth(720, panelWidth)).toBe(720);
   });
 });
 

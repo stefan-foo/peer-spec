@@ -93,6 +93,8 @@ export interface WorkspaceLayout {
   dismissFailure: () => void;
   /** The window's width, which the dividers limit their drags with. */
   windowWidth: number;
+  /** The saved width, including when the document layout has to show a narrower column. */
+  preferredPanelWidth: number;
   toggleNavigator: () => void;
   /** Opens a navigator that floats over the content, in a narrow window (the edge hover). */
   peekNavigator: () => void;
@@ -409,6 +411,7 @@ export function useWorkspaceLayout(panelAvailable: boolean, floatPanel: boolean,
     failure,
     dismissFailure,
     windowWidth: width,
+    preferredPanelWidth: saved?.discussions_panel_width ?? panelWidth.default,
     toggleNavigator,
     peekNavigator,
     closeNavigatorPeek,

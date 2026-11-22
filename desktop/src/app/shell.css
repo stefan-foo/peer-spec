@@ -334,11 +334,10 @@ body {
 /* Design mode (SPEC-024 REQ-178.6): the floated panel starts below the document bar and the design bar. */
 .shell[data-design-mode] .shell-panel[data-state="overlay"] {
   inset-block-start: calc(2 * var(--size-document-bar-height) + var(--space-2));
-  width: min(var(--dock-width), max(300px, 48%));
 }
 
-.shell[data-panel="overlay"][data-git="overlay"] .shell-panel[data-state="overlay"] {
-  width: min(var(--dock-width), calc(50% - 2 * var(--space-3)));
+.shell[data-design-mode] .shell-git[data-state="overlay"] {
+  width: min(var(--dock-width), max(300px, 48%));
 }
 
 .shell-panel[data-side="left"] {
@@ -406,7 +405,7 @@ body {
 
 /* Keep the hit area inside the panel, clear of the reader's overview track. */
 .region-divider[data-region="panel"] {
-  --divider-offset: calc(var(--panel-width) - var(--size-divider-hit));
+  --divider-offset: calc(100% - var(--size-divider-hit));
 }
 
 .region-divider[data-region="git"] {
