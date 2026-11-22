@@ -375,7 +375,7 @@
   let heightSequence = 0;
   let scrollRequestSequence = 0;
   let reportedHeight = -1;
-  const maximumGeometryMagnitude = protocol.limits.maximumGeometryMagnitude;
+  const maximumDocumentHeight = protocol.limits.maximumDocumentHeight;
 
   // The document's height in this frame's CSS pixels, independent of the frame's own height.
   function documentHeight() {
@@ -383,7 +383,7 @@
     // A horizontal scrollbar of the frame (a document wider than it) takes height as well.
     const scrollbar = Math.max(0, window.innerHeight - document.documentElement.clientHeight);
     const height = Math.ceil(main.getBoundingClientRect().bottom + window.scrollY + scrollbar);
-    return Math.min(maximumGeometryMagnitude, Math.max(0, height));
+    return Math.min(maximumDocumentHeight, Math.max(0, height));
   }
 
   // Posts the document's height when it changed (or `force`), and where to scroll when `scrollTo` is a number.
@@ -405,7 +405,7 @@
   function requestScroll(x, y, smooth) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if (x !== window.scrollX) window.scrollTo({ left: x, top: 0, behavior: "instant" });
-    const target = Math.min(maximumGeometryMagnitude, Math.max(0, y));
+    const target = Math.min(maximumDocumentHeight, Math.max(0, y));
     hostOffset = Math.min(target, Math.max(0, documentHeight() - hostHeight));
     reportDocumentHeight(target, smooth, true);
   }
@@ -481,7 +481,7 @@
     else if (event.key === "PageUp") y = hostOffset - page;
     else if (event.key === " " && !event.ctrlKey && !control) y = hostOffset + (event.shiftKey ? -page : page);
     else if (event.key === "Home") y = 0;
-    else if (event.key === "End") y = maximumGeometryMagnitude;
+    else if (event.key === "End") y = documentHeight();
     if (y === null) return;
     event.preventDefault();
     requestScroll(window.scrollX, y, true);

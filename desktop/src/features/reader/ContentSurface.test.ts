@@ -5,11 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { click, mount, query } from "../../components/mountForTest";
 import { discussionTether } from "../discussions/tetherEnds";
 import { ContentSurface } from "./ContentSurface";
+import type { ContentFrameEvents } from "./contentFrame";
 import { ReadingPositions } from "./readerState";
 
 const mocks = vi.hoisted(() => ({
   call: vi.fn(),
-  events: null as { ready: () => void; rendererMessage: (name: string, payload: unknown) => void } | null,
+  events: null as ContentFrameEvents | null,
 }));
 
 describe("live discussion work", () => {
@@ -208,6 +209,12 @@ describe("live discussion work", () => {
       await Promise.resolve();
     });
     expect(view.container.textContent).toContain("The agent activity update was rejected by the renderer.");
+    const diagnostic = { kind: "rejected" as const, message: "Invalid frame measurement." };
+    act(() => {
+      mocks.events?.diagnostic(diagnostic);
+      mocks.events?.diagnostic(diagnostic);
+    });
+    expect(view.container.textContent?.split(diagnostic.message)).toHaveLength(2);
     view.unmount();
   });
 });
@@ -313,12 +320,12 @@ describe("reader inline slot wiring", () => {
     act(() => {
       mocks.events?.rendererMessage("scrollOverview", {
         generation: "1",
-        height: 1000,
+        height: 1_226_327,
         markers: { c1: { start: 0.2, end: 0.5 } },
       });
       mocks.events?.rendererMessage("inlineSlots", {
         generation: "1",
-        slots: [{ id: "p1", x: 0, y: 600, width: 300, height: 80 }],
+        slots: [{ id: "p1", x: 0, y: 1_200_000, width: 300, height: 80 }],
       });
     });
     expect(query(view.container, "nav").getAttribute("aria-label")).toContain(
@@ -337,7 +344,7 @@ describe("reader inline slot wiring", () => {
       await Promise.resolve();
       mocks.events?.rendererMessage("scrollOverview", {
         generation: "1",
-        height: 1000,
+        height: 1_226_327,
         markers: { c1: { start: 0.2, end: 0.5 } },
       });
     });
