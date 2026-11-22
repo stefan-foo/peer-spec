@@ -109,7 +109,7 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
           infoTitle={`How to sign in to ${name}`}
           info={
             status.provider === "opencode"
-              ? "Run this command in a terminal to add or change a model backend connection. OpenCode keeps your credentials and uses existing connections automatically. Choose Check again afterward to refresh the available models."
+              ? "Run this command in a terminal to add or change a model backend connection. For DeepSeek, select DeepSeek and enter your API key in the terminal. OpenCode stores the key. In Peer Spec, choose Check again, then select a model starting with deepseek/ in the composer."
               : `Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`
           }
         />

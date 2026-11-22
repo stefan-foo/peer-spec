@@ -17,12 +17,16 @@
 //!
 //! - `version`: the reported version.
 //! - `log`: a file that gets one JSON line per server start (`{"start": {"argv", "env", "pid"}}`,
-//!   `env` holding the `OPENCODE_*`/`XDG_CONFIG_HOME` variables it saw, the password as
-//!   `"<set>"`) and per request (`{"method", "path", "query", "body", "pid"}`).
+//!   `env` holding the tested launch settings and only a presence marker for the password)
+//!   and per request (`{"method", "path", "query", "body", "pid"}`). Session environment values
+//!   are replaced with presence markers.
 //! - `startup`: `"exit"` exits before printing the address.
 //! - `info_unavailable`: how many `/api/info` reads answer 503 first.
 //! - `models`: the `data` of `GET /api/model` (default: one enabled `opencode/free` model with
 //!   `low` and `high` variants, text input, a 200000-token window).
+//! - `initial_model_lists`: successive catalog snapshots served before `models`.
+//! - `empty_plugin_lists`: initial inventory requests before the built-in plugin is active.
+//!   `models_before_plugins`: the partial model list until that activation.
 //! - `saved`: the `data` of `GET /api/permission/saved` (default none).
 //! - `turns`: the steps of each prompt that starts a session execution, by its index in the
 //!   process (the last entry repeats; default `[[{"text": "Fake OpenCode answer"}]]`).
@@ -74,14 +78,12 @@ fn main() {
     }
     let server = Arc::new(Server::new(script, version));
     let env: BTreeMap<String, String> = std::env::vars()
-        .filter(|(key, _)| key.starts_with("OPENCODE_") || key == "XDG_CONFIG_HOME")
-        .map(|(key, value)| {
-            let value = if key.contains("PASSWORD") {
-                "<set>".into()
-            } else {
-                value
-            };
-            (key, value)
+        .filter_map(|(key, value)| match key.as_str() {
+            "OPENCODE_PASSWORD" => Some((key, "<set>".into())),
+            "OPENCODE_DISABLE_PROJECT_CONFIG"
+            | "OPENCODE_DISABLE_CLAUDE_CODE"
+            | "OPENCODE_CONFIG_CONTENT" => Some((key, value)),
+            _ => None,
         })
         .collect();
     server.log(json!({"start":{"argv":args,"env":env,"pid":std::process::id()}}));
@@ -139,6 +141,8 @@ struct State {
     prompts: usize,
     compactions: usize,
     info_reads: u64,
+    model_reads: usize,
+    plugin_reads: u64,
 }
 
 struct Server {
@@ -192,16 +196,26 @@ impl Server {
     }
 
     fn connection(self: Arc<Self>, stream: TcpStream) {
-        let Some(request) = read_request(&stream, &self.password) else {
+        let Some(mut request) = read_request(&stream, &self.password) else {
             return;
         };
+        if !request.authorized {
+            return respond(stream, 401, &json!({"_tag":"Unauthorized"}));
+        }
+        // The fake acknowledges this endpoint without using its variables. Never persist the
+        // developer's environment in fixture logs or desktop end-to-end artifacts.
+        if request.method == "PUT"
+            && request.path.ends_with("/environment")
+            && let Some(variables) = request.body["variables"].as_object_mut()
+        {
+            for value in variables.values_mut() {
+                *value = json!("<set>");
+            }
+        }
         self.log(
             json!({"method":request.method,"path":request.path,"query":request.query,
             "body":request.body,"pid":std::process::id()}),
         );
-        if !request.authorized {
-            return respond(stream, 401, &json!({"_tag":"Unauthorized"}));
-        }
         let segments: Vec<&str> = request.path.trim_start_matches('/').split('/').collect();
         let (status, body) = match (request.method.as_str(), segments.as_slice()) {
             ("GET", ["api", "event"]) => return self.events(stream),
@@ -217,10 +231,33 @@ impl Server {
                     )
                 }
             }
-            ("GET", ["api", "model"]) => (
-                200,
-                json!({"data": self.script.get("models").cloned().unwrap_or_else(default_models)}),
-            ),
+            ("GET", ["api", "plugin"]) => {
+                let mut state = self.state.lock().unwrap();
+                state.plugin_reads += 1;
+                let plugins = if state.plugin_reads
+                    <= self.script["empty_plugin_lists"].as_u64().unwrap_or(0)
+                {
+                    json!([])
+                } else {
+                    json!([{"id":"fixture","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}])
+                };
+                (200, json!({"data":plugins}))
+            }
+            ("GET", ["api", "model"]) => {
+                let mut state = self.state.lock().unwrap();
+                let activating =
+                    state.plugin_reads <= self.script["empty_plugin_lists"].as_u64().unwrap_or(0);
+                let models = self
+                    .script
+                    .get("models_before_plugins")
+                    .filter(|_| activating)
+                    .or_else(|| self.script["initial_model_lists"].get(state.model_reads))
+                    .or_else(|| self.script.get("models"))
+                    .cloned()
+                    .unwrap_or_else(default_models);
+                state.model_reads += 1;
+                (200, json!({"data": models}))
+            }
             ("GET", ["api", "permission", "saved"]) => (
                 200,
                 json!({"data": self.script.get("saved").cloned().unwrap_or_else(|| json!([]))}),

@@ -208,7 +208,7 @@ fn usage(cost: Value) -> Value {
 
 #[test]
 fn discovery_of_version_2_lists_the_servers_models_with_their_variants() {
-    let server = FakeServer::with_turns(json!([]));
+    let server = FakeServer::new(json!({"initial_model_lists":[[]]}));
     let status = server
         .app
         .check_provider(ProviderKind::OpenCode, &Cancellation::new())
@@ -240,6 +240,57 @@ fn discovery_of_version_2_lists_the_servers_models_with_their_variants() {
         .check_provider(ProviderKind::OpenCode, &Cancellation::new())
         .unwrap();
     assert_eq!(server.starts().len(), 1);
+}
+
+#[test]
+fn check_again_lists_the_connected_backend_after_partial_plugin_activation() {
+    let free = json!({"id":"free","providerID":"opencode","enabled":true,"variants":[]});
+    let deepseek = json!({"id":"direct","providerID":"deepseek","enabled":true,"variants":[]});
+    let server = FakeServer::new(json!({
+        "empty_plugin_lists":1,
+        "models_before_plugins":[free],
+        "models":[free, deepseek]
+    }));
+    let status = server
+        .app
+        .check_provider(ProviderKind::OpenCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(status.state, InstallState::Ready);
+    let setup = crate::execution::tests::block_on(server.app.latest_agent_setup()).unwrap();
+    let ids: Vec<_> = setup.models.iter().map(|model| model.id.as_str()).collect();
+    assert!(ids.contains(&"opencode/free"));
+    assert!(ids.contains(&"deepseek/direct"));
+    assert!(server.requests("POST", "/api/session").is_empty());
+}
+
+#[test]
+fn a_cold_catalog_waits_for_the_selected_backend_and_submits_its_default_once() {
+    let partial = json!([{"id":"free","providerID":"opencode","enabled":true,"variants":[]}]);
+    let deepseek = json!({"id":"deepseek-v4-pro","providerID":"deepseek","enabled":true,
+        "variants":[{"id":"default"}],"capabilities":{"input":["text"]}});
+    let server = FakeServer::new(json!({
+        "initial_model_lists":[partial],
+        "models":[partial[0], deepseek]
+    }));
+    server
+        .app
+        .save_default_model(&InlineChatDefaults {
+            model: crate::agent::ModelRef {
+                provider: ProviderKind::OpenCode,
+                model_id: "deepseek/deepseek-v4-pro".into(),
+            },
+            reasoning_effort: "default".into(),
+        })
+        .unwrap();
+    let run = server.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let sessions = server.requests("POST", "/api/session");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        sessions[0]["body"]["model"],
+        json!({"providerID":"deepseek","id":"deepseek-v4-pro"})
+    );
+    assert_eq!(server.requests("POST", "/prompt").len(), 1);
 }
 
 #[test]
@@ -280,7 +331,15 @@ fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
     );
     assert_eq!(created[0]["body"]["permissions"][0]["effect"], "deny");
     let environment = &server.requests("PUT", "/environment")[0]["body"]["variables"];
-    assert!(environment["TMPDIR"].is_string() && environment.get("OPENCODE_PASSWORD").is_none());
+    assert_eq!(environment["TMPDIR"], "<set>");
+    assert!(environment.get("OPENCODE_PASSWORD").is_none());
+    assert!(
+        environment
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|value| value == "<set>")
+    );
     let prompt = &server.requests("POST", "/prompt")[0]["body"];
     assert!(prompt["id"].as_str().unwrap().starts_with("msg_"));
     server.reply_to_continue();
@@ -380,29 +439,52 @@ fn full_access_opens_a_native_session_instead_of_resuming_legacy_full_access() {
 }
 
 #[test]
-fn edits_inside_the_workspace_become_a_proposal_and_others_are_refused() {
+fn an_outside_edit_waits_for_permission_and_a_specification_edit_is_recorded() {
+    let outside =
+        std::env::temp_dir().join(format!("peer-opencode2-outside-{}", uuid::Uuid::new_v4()));
+    let updated = "# Updated\nReview me.\n";
     let server = FakeServer::with_turns(json!([[
-        {"tool":{"name":"edit","input":{"filePath":"../../outside.md"}},
-         "permission":{"action":"edit","resources":["../../outside.md"]},
-         "write":{"path":"../../outside.md","text":"Must not be written."}},
+        {"tool":{"name":"edit","input":{"filePath":outside}},
+         "permission":{"action":"edit","resources":[outside]},
+         "write":{"path":outside,"text":"Must not be written."}},
         {"tool":{"name":"edit","input":{"filePath":"README.md"}},
          "permission":{"action":"edit","resources":["README.md"]},
-         "write":{"path":"README.md","text":"# Proposed\nReview me.\n"}},
-        {"text":"Changed the workspace for review."}
+         "write":{"path":"README.md","text":updated}},
+        {"text":"Updated the specification."}
     ]]));
-    let before = std::fs::read(server.fixture.root.join("spec/README.md")).unwrap();
-    let run = server.finished(AgentActionIntent::RequestEdit);
-    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let run = server.ask(AgentActionIntent::RequestEdit);
+    let waiting = server.wait(&run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    assert!(!outside.exists());
+    server.answer(
+        &waiting,
+        vec![AgentAnswer {
+            question_id: "approval".into(),
+            answers: vec!["Deny".into()],
+        }],
+    );
+    let finished = server.wait(&run.run_id, |run| !run.status.is_active());
     assert_eq!(
-        std::fs::read(server.fixture.root.join("spec/README.md")).unwrap(),
-        before
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    assert!(!outside.exists());
+    assert_eq!(
+        std::fs::read_to_string(server.fixture.root.join("spec/README.md")).unwrap(),
+        updated
     );
     assert!(
-        server
-            .app
-            .agent_run_proposal(&run.run_id)
-            .unwrap()
-            .is_some()
+        eventually(|| {
+            server
+                .app
+                .agent_run_proposal(&run.run_id)
+                .unwrap()
+                .is_some_and(|change| change.applied_in_place)
+        }),
+        "the worker publishes the turn change after the provider completes"
     );
     let replies: Vec<_> = server
         .requests("POST", "/reply")

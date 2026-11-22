@@ -388,6 +388,11 @@ describe("Providers page sign-in", () => {
     const details = query(view.container, ".provider-details");
     expect(details.textContent).toContain("Managed by OpenCode");
     expect(details.textContent).toContain("opencode auth login");
+    click(query(details, 'button[aria-label="How to sign in to OpenCode"]'));
+    const guidance = query(details, ".ps-info-popover").textContent;
+    expect(guidance).toContain("select DeepSeek and enter your API key in the terminal");
+    expect(guidance).toContain("Check again");
+    expect(guidance).toContain("deepseek/");
     expect(details.textContent).not.toContain("Use API key");
     view.unmount();
   });

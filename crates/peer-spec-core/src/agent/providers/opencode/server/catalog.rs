@@ -5,9 +5,10 @@
 //! choice keeps its meaning). Its reasoning levels are its `variants`; a model without variants
 //! offers the no-override level `default`. Its image input follows `capabilities.input`.
 use super::Server;
-use crate::WorkbenchError;
 use crate::agent::{AgentModel, InputSupport, ProviderKind, unavailable};
+use crate::{Cancellation, WorkbenchError};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 /// One offered model with its context window, which usage readings are measured against.
 #[derive(Clone, Debug)]
@@ -19,9 +20,41 @@ pub(in crate::agent) struct CatalogModel {
     pub model_id: String,
 }
 
-/// The server's enabled models. A malformed or oversized list is refused, never shortened.
-pub(in crate::agent) fn models(server: &Server) -> Result<Vec<CatalogModel>, WorkbenchError> {
-    parse(&server.http().get("/api/model", "its model list")?)
+/// Reads a fresh snapshot. A cold server can offer built-in models before connected backends
+/// activate. Discovery waits for the first plugin inventory like OpenCode's one-shot client;
+/// a turn waits for its specific model. Polling ends five seconds after the first catalog read.
+/// Later plugin updates can still change the catalog. A warm discovery reads just the models.
+pub(in crate::agent) fn models(
+    server: &Server,
+    selected: Option<&str>,
+    cancellation: &Cancellation,
+) -> Result<Vec<CatalogModel>, WorkbenchError> {
+    let started = server.catalog_started.get_or_init(Instant::now);
+    let deadline = *started + Duration::from_secs(5);
+    let mut waiting_for_plugins = selected.is_none() && Instant::now() < deadline;
+    loop {
+        cancellation.check()?;
+        if waiting_for_plugins {
+            // The plugin inventory is an optional startup hint. If the server cannot provide
+            // it, the model endpoint still supplies the actual catalog or its typed failure.
+            waiting_for_plugins = match server.http().get("/api/plugin", "its plugin inventory") {
+                Ok(inventory) => inventory["data"].as_array().is_some_and(Vec::is_empty),
+                Err(_) => false,
+            };
+            cancellation.check()?;
+        }
+        let models = parse(&server.http().get("/api/model", "its model list")?)?;
+        cancellation.check()?;
+        let ready = match selected {
+            Some(id) => models.iter().any(|entry| entry.model.id == id),
+            None => !waiting_for_plugins && !models.is_empty(),
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if ready || remaining.is_zero() {
+            return Ok(models);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
 }
 
 fn parse(listing: &Value) -> Result<Vec<CatalogModel>, WorkbenchError> {
@@ -55,7 +88,7 @@ fn parse(listing: &Value) -> Result<Vec<CatalogModel>, WorkbenchError> {
         for variant in entry["variants"].as_array().ok_or_else(invalid)? {
             let level = variant["id"]
                 .as_str()
-                .filter(|level| !level.is_empty() && level.len() <= 64 && *level != "default")
+                .filter(|level| !level.is_empty() && level.len() <= 64)
                 .ok_or_else(invalid)?;
             if efforts.iter().any(|known| known == level) {
                 return Err(unavailable("OpenCode listed a duplicate reasoning level."));
