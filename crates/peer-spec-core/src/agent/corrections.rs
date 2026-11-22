@@ -181,14 +181,14 @@ impl Workbench {
         // A follow-up, a decision or a fix admitted by another call may have come while the
         // validators ran; the rest of the origin cannot change.
         let conversation_id = origin.run.conversation_id.as_str();
-        let summary = crate::review::scheduling_summary(&state.store, &origin.proposal_id)?;
-        let open = if summary.applied_in_place {
-            crate::review::fix_may_follow(&summary)
-        } else {
-            crate::review::carried_proposal(&transaction, &origin.proposal_id)?.pending
-        };
-        if !open || !still_open(&state, run_id, conversation_id, origin.refused.as_deref())? {
+        if !crate::review::correction_target_is_open(&transaction, &origin.proposal_id)?
+            || !still_open(&state, run_id, conversation_id, origin.refused.as_deref())?
+        {
             return Ok(false);
+        }
+        // A validator's background request does not reserve a future slot at capacity.
+        if !self.has_agent_capacity(&transaction)? {
+            return Err(super::capacity_reached());
         }
         let message_version =
             crate::conversations::required_conversation(&transaction, conversation_id)?

@@ -238,7 +238,7 @@ impl Access {
 /// The former combined access level, retained only to read historical evidence. A capture
 /// admitted before the two choices were separate and a `settings.toml` that still holds
 /// `[agent] access` name one.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LegacyAccessLevel {
     ReviewChanges,

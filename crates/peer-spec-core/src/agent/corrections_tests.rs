@@ -94,12 +94,16 @@ fn begin(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
 /// Answers the waiting fake turn `run_id` so that it writes `rules` to `rules.yaml`, and waits
 /// for its end.
 fn answer(app: &Workbench, run_id: &str, rules: &str) -> AgentRun {
+    answer_file(app, run_id, "rules.yaml", rules)
+}
+
+fn answer_file(app: &Workbench, run_id: &str, path: &str, text: &str) -> AgentRun {
     let run = waiting(app, run_id);
     let request = run.question_request.unwrap();
     let draft = app
         .read_agent_question_draft(run_id, &request.request_id)
         .unwrap();
-    let reply = json!({"write": [{"path": "rules.yaml", "text": rules}]});
+    let reply = json!({"write": [{"path": path, "text": text}]});
     let draft = app
         .save_agent_question_draft(
             run_id,
@@ -205,8 +209,8 @@ fn stop_everything(app: &Workbench) {
 
 /// A refused change goes back to the agent as attempt 1: a turn of the person's own message in
 /// the same context, whose request says it comes from Peer Spec and lists every error with its
-/// line and column; nothing is posted as the person's words. Its fix revises the refused
-/// proposal, and settling the same run again starts nothing.
+/// line and column; nothing is posted as the person's words. The fix records its own turn
+/// change, and settling the same run again starts nothing.
 #[test]
 fn a_refused_change_goes_back_to_the_agent_as_attempt_1() {
     let (fixture, app, _) = setup(refusing());
@@ -222,8 +226,9 @@ fn a_refused_change_goes_back_to_the_agent_as_attempt_1() {
         "{:?}",
         origin.error
     );
-    let refused = proposal(&app, &origin.run_id);
     let fix = fix_of(&app, &origin.run_id).expect("a fix follows the refused change");
+    let refused = proposal(&app, &origin.run_id);
+    assert!(refused.applied_in_place);
 
     let running = waiting(&app, &fix);
     assert_eq!(
@@ -269,14 +274,12 @@ fn a_refused_change_goes_back_to_the_agent_as_attempt_1() {
 
     let fixed = answer(&app, &fix, "enabled: true\n");
     assert_eq!(fixed.status, AgentRunStatus::Completed, "{:?}", fixed.error);
-    let revision = proposal(&app, &fix);
-    assert_eq!(
-        revision.predecessor_id.as_deref(),
-        Some(refused.proposal_id.as_str())
-    );
     assert_eq!(fix_of(&app, &fix), None, "the fixed change passes");
+    let revision = proposal(&app, &fix);
+    assert!(revision.applied_in_place);
+    assert_ne!(revision.proposal_id, refused.proposal_id);
     let preview = app.preview_proposal(&revision.proposal_id).unwrap();
-    assert!(preview.acceptance_digest.is_some(), "{preview:?}");
+    assert_eq!(preview.acceptance_diagnostic, None);
     assert_eq!(preview.exhausted_fix_attempts, None);
 
     assert!(
@@ -287,7 +290,7 @@ fn a_refused_change_goes_back_to_the_agent_as_attempt_1() {
     stop_everything(&app);
 }
 
-/// Refused three times, the change waits for the person with its problems and Accept disabled:
+/// After three fixes, the in-place change keeps its problems for the person to review:
 /// exactly three fixes, no fourth. A new message of the person starts the count again.
 #[test]
 fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
@@ -323,7 +326,8 @@ fn three_refused_fixes_leave_the_change_to_the_person_until_they_write() {
             .unwrap()
             .contains("Rules check found 2 problems in rules.yaml")
     );
-    assert_eq!(waits.status, ProposalStatus::Pending);
+    assert!(waits.applied_in_place);
+    assert_eq!(waits.status, ProposalStatus::Accepted);
 
     post(&app, &fixture, "Try once more");
     let again = begin(&app, &fixture);
@@ -461,31 +465,106 @@ fn a_stopped_fix_ends_the_chain() {
     stop_everything(&app);
 }
 
-/// Rejecting the refused change while its fix runs ends the chain: the fix's change is not fixed
-/// again.
+/// An ordered queue holds the correction while the person undoes its origin. Dispatch skips
+/// the stale fix without running the agent or pausing later work.
 #[test]
-fn rejecting_during_a_fix_ends_the_chain() {
-    let (fixture, app, _) = setup(refusing());
+fn undo_before_dispatch_withdraws_the_queued_validator_correction() {
+    let (fixture, app, program) = setup(json!({"exit_code": 1}));
     let origin = begin(&app, &fixture);
     let origin = answer(&app, &origin.run_id, "bad: 0\n");
-    let refused = proposal(&app, &origin.run_id);
-    let fix = fix_of(&app, &origin.run_id).unwrap();
-    waiting(&app, &fix);
-    app.reject_proposal(
-        &refused.proposal_id,
-        &refused.group_digest,
-        &refused.base_revision,
+    assert_eq!(fix_of(&app, &origin.run_id), None);
+    let change = proposal(&app, &origin.run_id);
+    assert!(change.applied_in_place);
+    let spec = &fixture.specification_id;
+    let activity = app.editing_activity(spec).unwrap();
+    let activity = app
+        .select_editing_mode(
+            spec,
+            crate::agent::scheduling::EditingMode::SequentialSessions,
+            activity.revision,
+        )
+        .unwrap();
+    app.pause_editing_queue(spec, activity.revision).unwrap();
+    crate::plugins::test_support::write_script(&program, &refusing());
+    assert!(
+        app.start_validator_correction(&origin.run_id, false)
+            .unwrap()
+    );
+    let fix = row_of(&app, &origin.run_id).unwrap();
+    assert_eq!(app.agent_run(&fix).unwrap().status, AgentRunStatus::Queued);
+    app.undo_turn_change(
+        &change.proposal_id,
+        &[],
+        &crate::review::UndoChoices::default(),
     )
     .unwrap();
-    let ended = answer(&app, &fix, "bad: 1\n");
-    assert_eq!(ended.status, AgentRunStatus::Completed, "{:?}", ended.error);
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: false\n"
+    );
+    let activity = app.editing_activity(spec).unwrap();
+    app.resume_editing_queue(spec, activity.revision, false)
+        .unwrap();
+    let skipped = await_run(&app, &fix, |run| run.status == AgentRunStatus::Stopped);
+    assert!(skipped.error.unwrap().contains("no longer current"));
+    let activity = app.editing_activity(spec).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(
+        activity
+            .jobs
+            .iter()
+            .find(|job| job.job_id == fix)
+            .unwrap()
+            .state,
+        crate::agent::scheduling::EditingJobState::Skipped
+    );
     assert_eq!(fix_of(&app, &fix), None);
     assert_eq!(rows(&app).len(), 1);
     stop_everything(&app);
 }
 
-/// A fix that cannot be admitted (every provider slot in use) is no failure of the run it
-/// follows: that run stays completed and its change waits for review.
+/// Only an applied edit to a path in the original change makes its validator prompt stale.
+#[test]
+fn a_later_edit_of_the_same_file_supersedes_the_validator_target() {
+    let (fixture, app, program) = setup(json!({"exit_code": 1}));
+    let origin = begin(&app, &fixture);
+    let origin = answer(&app, &origin.run_id, "bad: first\n");
+    assert_eq!(fix_of(&app, &origin.run_id), None);
+    let target = proposal(&app, &origin.run_id);
+    let still_open = || {
+        crate::review::correction_target_is_open(
+            &app.writer().unwrap().store.connection,
+            &target.proposal_id,
+        )
+        .unwrap()
+    };
+
+    post(&app, &fixture, "Update the introduction");
+    let unrelated = begin(&app, &fixture);
+    let unrelated = answer_file(&app, &unrelated.run_id, "README.md", "# New introduction\n");
+    assert_eq!(fix_of(&app, &unrelated.run_id), None);
+    assert!(still_open());
+
+    post(&app, &fixture, "Replace the rules");
+    let replacement = begin(&app, &fixture);
+    let replacement = answer(&app, &replacement.run_id, "enabled: true\n");
+    assert_eq!(fix_of(&app, &replacement.run_id), None);
+    assert!(!still_open());
+    crate::plugins::test_support::write_script(&program, &refusing());
+    assert!(
+        !app.start_validator_correction(&origin.run_id, false)
+            .unwrap()
+    );
+    assert!(rows(&app).is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
+        "enabled: true\n"
+    );
+    stop_everything(&app);
+}
+
+/// With all slots occupied, the origin stays completed and the automatic correction does not
+/// reserve a queue position.
 #[test]
 fn no_capacity_leaves_the_origin_completed() {
     let (fixture, app, program) = setup(json!({"exit_code": 1}));
@@ -533,16 +612,14 @@ fn no_capacity_leaves_the_origin_completed() {
         app.agent_run(&origin.run_id).unwrap().status,
         AgentRunStatus::Completed
     );
-    assert_eq!(
-        proposal(&app, &origin.run_id).status,
-        ProposalStatus::Pending
-    );
+    assert!(proposal(&app, &origin.run_id).applied_in_place);
     app.writer()
         .unwrap()
         .store
         .connection
         .execute("DELETE FROM agent_reservations WHERE owner_id='test'", [])
         .unwrap();
+    stop_everything(&app);
 }
 
 /// A problem's message stays one line of the request, cut to its limit instead of leaving the

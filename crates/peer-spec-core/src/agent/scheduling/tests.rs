@@ -777,7 +777,7 @@ fn scheduling_dependencies_keep_specifications_independent() {
 #[test]
 fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_review() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     let first = enqueue(&app, &fixture.conversation_id, None);
     let second_chat = new_conversation(&app, &fixture.specification_id, "Inspect the saved result");
     let second = enqueue(&app, &second_chat, None);
@@ -1100,7 +1100,7 @@ fn scheduling_worker_context_rotates_only_for_a_provider_or_an_unusable_context(
 #[test]
 fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_dependents() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
     let first = enqueue(&app, &fixture.conversation_id, None);
     let chat = new_conversation(&app, &fixture.specification_id, "Depend on complete result");
     let second = enqueue(&app, &chat, Some(&first.run_id));
@@ -1405,7 +1405,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.conversation_id,
             "Comment: keep the original title",
         );
-        app.save_default_access(crate::agent::Access::ASK).unwrap();
+        app.save_default_access(crate::agent::Access::FULL).unwrap();
         let version = app
             .read_conversation(&fixture.conversation_id)
             .unwrap()
@@ -1431,7 +1431,10 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             dispatched.captured_message_version,
             job.captured_message_version
         );
-        assert_eq!(manifest["access"], "review_changes");
+        let frozen: serde_json::Value = serde_json::from_str(&original).unwrap();
+        let access = &frozen["manifest"]["access"];
+        assert_ne!(access, &serde_json::to_value(crate::agent::Access::FULL).unwrap());
+        assert_eq!(&manifest["access"], access);
         // The capture record names messages by version; their text is in the admission input,
         // which dispatch refreshed with the later messages.
         let admitted = admitted_text(&db, &job.run_id);
@@ -2750,7 +2753,7 @@ fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
     output::commit(&app.core, &run, &output).unwrap();
 }
 
-/// Sequential sessions: discussion A's job waits for review with a pending proposal, discussion
+/// Single worker: discussion A's job waits for review with a pending proposal, discussion
 /// B's job is queued behind it, and A's follow-up is enqueued as A's revision job. Returns
 /// (A's waiting job, B's job, A's revision job).
 fn revision_queue(fixture: &ProposalFixture, app: &Workbench) -> (AgentRun, AgentRun, AgentRun) {
@@ -2813,7 +2816,7 @@ mod revision_dispatch {
     #[test]
     fn a_revision_job_runs_ahead_of_its_waiting_job() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
         let (waiting, queued, revision) = revision_queue(&fixture, &app);
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -2858,7 +2861,7 @@ mod revision_dispatch {
     #[test]
     fn a_stopped_revision_supersedes_its_waiting_job() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
         let (waiting, _, revision) = revision_queue(&fixture, &app);
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -2884,7 +2887,7 @@ mod revision_dispatch {
     #[test]
     fn a_revision_that_publishes_nothing_keeps_the_queue_waiting() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
         let (waiting, queued, revision) = revision_queue(&fixture, &app);
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -3116,4 +3119,69 @@ fn retraction_moves_excerpt_replies_into_the_draft_and_quotes_read_the_source_wi
         .find(|message| message.id == sent.message_id)
         .unwrap();
     assert_eq!(sent.excerpt_replies, draft.excerpt_replies);
+}
+
+/// A pre-upgrade review-only request can be dispatched after restart. Its old authority
+/// survives the refreshed admission, workspace decision, and final capture.
+#[test]
+fn queued_legacy_review_authority_survives_dispatch() {
+    for legacy_access in [
+        serde_json::Value::Null,
+        serde_json::json!("review_changes"),
+        serde_json::json!({"mode":"ask","specification_changes":"review"}),
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let job = enqueue(&app, &fixture.conversation_id, None);
+        app.scheduling.stop_and_join().unwrap();
+        let db = fixture.database();
+        let mut input: serde_json::Value =
+            serde_json::from_str(&admitted_text(&db, &job.run_id)).unwrap();
+        let manifest = input["manifest"].as_object_mut().unwrap();
+        if legacy_access.is_null() {
+            manifest.remove("access");
+        } else {
+            manifest.insert("access".into(), legacy_access.clone());
+        }
+        let original = input.to_string();
+        let digest = crate::files::digest(original.as_bytes());
+        for update in [
+            "UPDATE editing_jobs SET input=?2,digest=?3 WHERE id=?1",
+            "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+        ] {
+            assert_eq!(
+                db.execute(update, params![job.run_id, original, digest])
+                    .unwrap(),
+                1
+            );
+        }
+        drop(app);
+        let app = fixture.app();
+        app.save_default_access(crate::agent::Access::FULL).unwrap();
+        unpause_without_dispatch(&app, &fixture.specification_id);
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        let run = action_tests::await_terminal(&app, &job.run_id);
+        assert!(
+            matches!(run.capture, AgentCaptureState::Ready { .. }),
+            "{run:?}"
+        );
+        assert_retained_queue_authority(&db, &job.run_id, &original);
+        let text: String = db
+            .query_row(
+                "SELECT manifest FROM agent_captures WHERE run_id=?1",
+                [&job.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let captured: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(captured["access"], legacy_access);
+        assert!(captured["workspace"].is_object());
+        assert!(captured["in_place"].is_null());
+        assert!(
+            !capture::identity(&app.writer().unwrap(), &run)
+                .unwrap()
+                .applies_edits_automatically()
+        );
+    }
 }

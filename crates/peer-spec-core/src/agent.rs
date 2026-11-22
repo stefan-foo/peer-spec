@@ -1151,6 +1151,26 @@ impl Workbench {
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
+        if let Some(target) = request
+            .queued
+            .as_ref()
+            .and_then(capture::FrozenInput::correction_target)
+            && !crate::review::correction_target_is_open(&transaction, target)?
+        {
+            let specification_id = scheduling::withdraw_unstarted_job(
+                &transaction,
+                request.run_id,
+                "The change this automatic fix was queued for is no longer current",
+                true,
+            )?;
+            let run = persistence::load(&transaction, request.run_id)?.ok_or_else(|| {
+                WorkbenchError::RecoveryRequired("The withdrawn automatic fix has no run.".into())
+            })?;
+            transaction.commit()?;
+            persistence::publish_run(&state, request.run_id)?;
+            scheduling::publish_editing(&state, &specification_id)?;
+            return Ok(run);
+        }
         match self.admit_captured(&state, &transaction, request, preparation)? {
             Admitted::Existing(run) => Ok(*run),
             Admitted::Pending(pending) => {
