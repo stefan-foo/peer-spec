@@ -389,4 +389,20 @@ export async function run(app) {
   } finally {
     await window.send("Emulation.clearDeviceMetricsOverride");
   }
+
+  await app.restart();
+  const reopened = app.window;
+  try {
+    await viewport(reopened, 600, 760);
+    await reopened.waitForSelector('#shell-panel[data-state="overlay"]');
+    await reopened.waitUntil("the reopened narrow window to fit the saved discussion width", async () => {
+      const { panelWidth } = await regions(reopened);
+      return panelWidth > 300 && panelWidth < 598 && await savedWidth(reopened) === 598;
+    });
+    await viewport(reopened, 1600, 820);
+    await reopened.waitUntil("the reopened docked panel to restore the chosen width", async () =>
+      (await regions(reopened)).panelWidth === 598);
+  } finally {
+    await reopened.send("Emulation.clearDeviceMetricsOverride");
+  }
 }
