@@ -112,13 +112,13 @@ impl Boundary {
             return Ok(());
         }
         Err(WorkbenchError::ContextRefused(
-            "The repository or agent permission settings changed. Start a new agent context explicitly.".into(),
+            "The repository or agent permission settings changed. The next discussion turn will start a fresh context under the current settings.".into(),
         ))
     }
 
     /// Whether only the app-supplied extension tools or full access changed. A replacement
     /// session replays the discussion in that case; every other security setting still requires
-    /// an explicit reset.
+    /// verified setup under a new context.
     pub fn needs_replacement(&self, requested: &Value) -> Result<bool, WorkbenchError> {
         if security_request(&self.requested)? == security_request(requested)? {
             return Ok(false);
