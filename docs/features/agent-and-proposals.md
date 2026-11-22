@@ -394,6 +394,8 @@ Focused checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- native_fu
 
 If Windows cannot enter the sandbox check’s working directory (error 267), Peer Spec retries the check from its disposable scratch folder. The same read, write and network restrictions must pass before the turn starts.
 
+If the Windows sandbox refuses to read Peer Spec’s test repository or capture, the discussion offers **Open settings**. The check uses disposable files inside a private run folder. Check which Codex executable Peer Spec uses, review its elevated sandbox setup in Codex, and retry to run the check again. Verify with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib a_refused_fixture_read_requires_setup_and_can_be_rechecked`.
+
 On Windows, a Codex provider process omits an inherited `CODEX_WINDOWS_REGISTERED_CORE` launch marker: Peer Spec starts its own provider process and does not have Codex desktop's registered app identity. Starting Peer Spec from a Codex desktop shell therefore uses the configured sandbox normally and still requires the complete protection check. Other environment variables and the configured permissions are preserved. Focused regression: `pwsh scripts/test-core.ps1 -p peer-spec-core an_independent_app_server_does_not_inherit_codex_desktop_registration`.
 
 **Policy version 3** is the only one that runs. A discussion with a session bound under an older policy automatically starts a fresh context on its next turn and retains its posted history. A changed repository or permission boundary is checked before a session can resume (see [What agents are told](#what-agents-are-told)). Runs start in the workspace. Codex does not load the repository's `AGENTS.md` files from its read grant, so Peer Spec passes the ones from the repository root down to the specification's parent in the run's context (`peerspec_repository_instructions`): in full on a context's first turn, whenever they changed and after the provider reports a compaction, and as a short note that they are unchanged otherwise (the context's `delivered` record keeps what it has received; see [What agents are told](#what-agents-are-told)); the specification folder's own files are in the workspace copy. Sandboxed turns keep repository files read-only outside their writable roots unless a native exception is approved; exact specification captures still protect reviewed proposal acceptance. Codex continuity persists across Ask actions and provider processes. The instruction toggle remains removed.
@@ -998,8 +1000,8 @@ Completed turns leave their answer and any suggested changes in the transcript, 
 Failed turns keep their reason in the failed state of the transcript's work line and offer **Retry**
 and **Dismiss**, with **Open settings** when the provider is not set up (the renderer posts `runFailureAction`; a worker run's line in Activity
 offers **Open settings** only). A queued request's failure (Sequential or One session) offers
-**Open settings** and **Dismiss**: Dismiss runs the request again at its place and resumes the paused
-queue in one core command, and **Start new session** on a refused context starts the new context and
+**Retry** when the request can run again, and **Open settings** when the provider needs setup. Retry runs the
+request again at its place and resumes an eligible queue. **Start new session** on a refused context starts the new context and
 then does the same. A dismissed or retried failure no longer pauses the queue. Core:
 `pwsh scripts/test-core.ps1 -p peer-spec-core dismissing_a_queued_failure`. Codex authentication, usage or rate
 limits, full context, sandbox and connection errors have specific guidance when Codex reports a

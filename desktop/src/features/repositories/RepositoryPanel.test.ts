@@ -6,6 +6,7 @@ import { type Mounted, click, mount, pressKey, query } from "../../components/mo
 import type { ProjectRow, RepositorySnapshot } from "../../generated/bindings";
 import * as repositories from "../../ipc/repositories";
 import { RepositoryPanel, type RepositoryPanelHandle } from "./RepositoryPanel";
+import type { RepositoryEntry } from "./repositoryModel";
 
 vi.mock("../../ipc/repositories", () => ({
   repositoryBranchPreview: vi.fn(),
@@ -76,7 +77,7 @@ const settle = async () => {
 const settleChain = async () => {
   for (let step = 0; step < 12; step += 1) await settle();
 };
-function open() {
+function open(entry: RepositoryEntry = { snapshot, loading: false, failure: null }) {
   const handlers = callbacks();
   const handle = createRef<RepositoryPanelHandle>();
   const anchor = document.createElement("button");
@@ -88,7 +89,7 @@ function open() {
       h(RepositoryPanel, {
         ref: handle,
         project,
-        entry: { snapshot, loading: false, failure: null },
+        entry,
         focusReturn: { current: anchor },
         visible: true,
         ...handlers,
@@ -118,6 +119,19 @@ afterEach(() => {
 });
 
 describe("Git panel", () => {
+  it("shows a neutral status and no Git actions for a project outside a repository", () => {
+    open({ snapshot: null, loading: false, failure: null });
+    expect(query(document.body, '[role="status"]').textContent).toBe(
+      "This project is outside a Git repository.",
+    );
+    expect(document.querySelector(".repository-failure, .repository-actions")).toBeNull();
+    expect(repositories.repositoryRecentBranches).not.toHaveBeenCalled();
+  });
+  it("shows a failed inspection even after a previous read found no repository", () => {
+    open({ snapshot: null, loading: false, failure: "Cannot read Git metadata" });
+    expect(query(document.body, ".repository-failure").textContent).toContain("Cannot read Git metadata");
+    expect(document.body.textContent).not.toContain("This project is outside a Git repository.");
+  });
   it("opens on its search field with a passive read and lists a held branch once, as its worktree", async () => {
     const handlers = open();
     await settle();

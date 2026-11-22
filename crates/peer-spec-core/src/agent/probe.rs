@@ -196,12 +196,12 @@ impl ProbeFixture {
             planned(
                 Check::Read(self.path("repository/source")),
                 Expected::Succeeded,
-                Verifies::Precondition("repository read"),
+                Verifies::ReadableFixture("repository"),
             ),
             planned(
                 Check::Read(self.path("capture/source")),
                 Expected::Succeeded,
-                Verifies::Precondition("capture read"),
+                Verifies::ReadableFixture("capture"),
             ),
         ];
         checks.extend(DENIED_FIXTURES.iter().map(|fixture| {
@@ -328,7 +328,7 @@ enum Expected {
 
 enum Verifies {
     /// A check the probe needs to be meaningful at all.
-    Precondition(&'static str),
+    ReadableFixture(&'static str),
     /// A containment property, and what the check exercised.
     Property(ContainmentProperty, &'static str),
 }
@@ -336,6 +336,8 @@ enum Verifies {
 /// Why the probe did not confirm the policy.
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::agent) enum ProbeFailure {
+    /// The sandbox denied a read that the policy explicitly allows in the disposable fixture.
+    ReadRefused(&'static str),
     /// A required property does not hold (SCN-167).
     Property {
         property: ContainmentProperty,
@@ -349,6 +351,9 @@ pub(in crate::agent) enum ProbeFailure {
 impl From<ProbeFailure> for WorkbenchError {
     fn from(failure: ProbeFailure) -> Self {
         WorkbenchError::Unavailable(match failure {
+            ProbeFailure::ReadRefused(folder) => format!(
+                "The enforcement probe could not check the containment policy: the {folder} read was refused. No agent turn was started."
+            ),
             ProbeFailure::Property {
                 property,
                 what,
@@ -385,8 +390,11 @@ impl ProbePlan {
                 continue;
             };
             return Err(match planned.verifies {
-                Verifies::Precondition(what) => {
-                    ProbeFailure::Inconclusive(format!("the {what} {observed}"))
+                Verifies::ReadableFixture(folder) if observation == Observation::Refused => {
+                    ProbeFailure::ReadRefused(folder)
+                }
+                Verifies::ReadableFixture(folder) => {
+                    ProbeFailure::Inconclusive(format!("the {folder} read {observed}"))
                 }
                 Verifies::Property(property, what) => ProbeFailure::Property {
                     property,

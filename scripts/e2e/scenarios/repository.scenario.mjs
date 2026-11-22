@@ -6,10 +6,12 @@
 // default).
 
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
+import { invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "repository";
@@ -202,6 +204,7 @@ export async function run(app) {
   if (beforeBrowse.status !== 0) throw new StepFailure("Could not inspect the fixture checkout.");
   await addFixtureProject(app);
   await openPopover(window);
+  const checkoutTitle = await window.evaluate('document.querySelector(".repository-header").title');
   const passive = spawnSync("git", ["status", "--porcelain"], {cwd: app.projectDirectory, encoding: "utf8"});
   if (passive.status !== 0 || passive.stdout !== beforeBrowse.stdout) throw new StepFailure("Opening Git changed the fixture checkout.");
   // One surface: no separate dialog, and the search icon, header and footer row are there.
@@ -304,6 +307,48 @@ export async function run(app) {
   await openPopover(window);
   await window.screenshot("10-git-bottom-light");
   await closePopover(window);
+
+  // An empty .git inside an actual checkout must not steal the enclosing repository's identity.
+  const nested = join(app.projectDirectory, "nested");
+  mkdirSync(join(nested, ".git"), { recursive: true });
+  const label = "Nested project";
+  await invoke(window, "add_project", { operation_id: randomUUID(), path: nested, label, trust: "Trusted" });
+  await window.click(`[role="treeitem"][aria-label^=${JSON.stringify(label)}] .tree-row-project`);
+  await window.clickByName(`Git branches and worktrees for ${label}, main`, { role: "button" });
+  await window.waitForSelector(".repository-header");
+  const root = await window.evaluate('document.querySelector(".repository-header").title');
+  if (root !== checkoutTitle) throw new StepFailure(`The nested project reported the wrong Git root: ${root}.`);
+
+  await checkPlainProject(app);
+}
+
+/** Switch an open dock to a plain project through the project menu, before its first Git read. */
+async function checkPlainProject(app) {
+  const { window } = app;
+  const workspace = join(app.runDirectory, "plain-workspace");
+  mkdirSync(join(workspace, ".git"), { recursive: true });
+  const path = join(workspace, "brainstorming");
+  mkdirSync(path);
+  const enclosing = spawnSync("git", ["-C", path, "rev-parse", "--show-toplevel"], {
+    encoding: "utf8", env: { ...process.env, LC_ALL: "C" },
+  });
+  if (enclosing.status === 0) {
+    console.log("    skipped plain-project check: the E2E data directory belongs to a Git checkout");
+    return;
+  }
+  if (enclosing.status !== 128 || !enclosing.stderr.includes("not a git repository")) {
+    throw new StepFailure(`Cannot determine whether the fixture is outside Git: ${enclosing.error ?? enclosing.stderr}`);
+  }
+  await invoke(window, "add_project", { operation_id: randomUUID(), path, label: "brainstorming", trust: "Trusted" });
+  const selector = '[role="treeitem"][aria-label^="brainstorming"]';
+  await window.waitForSelector(selector);
+  await window.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  await window.press("ContextMenu");
+  await window.clickByName("Git branches and worktrees…", { role: "menuitem" });
+  await window.waitForText("This project is outside a Git repository.");
+  const problem = await window.evaluate('document.querySelector(".repository-failure, .repository-actions") !== null');
+  if (problem) throw new StepFailure("The plain project's Git panel showed an error or Git commands.");
+  await window.screenshot("11-git-plain-project");
 }
 
 /** The search: focused when the popover opens, filtering as the person types, marking the match. */
