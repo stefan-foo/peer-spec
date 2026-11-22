@@ -15,7 +15,10 @@
   var undoButton = document.getElementById("undo");
   var fullScreenButton = document.getElementById("full-screen");
 
-  var source = "";
+  var source = null;
+  var parsed = null;
+  var parseError = null;
+  var keyRanges = new Map();
   var capabilities = { ask: false, fullScreen: false };
   var fullScreen = false;
   // The selected card's key and the discussion the last request went to.
@@ -36,23 +39,46 @@
     return String(value);
   }
 
-  /** The UTF-16 range of `"key"` in the source, the passage a request is about. */
-  function rangeOf(key) {
-    var quoted = JSON.stringify(key);
-    var start = source.indexOf(quoted);
-    return start < 0 ? null : { start_utf16: start, end_utf16: start + quoted.length };
+  /** Keeps each displayed key's original UTF-16 span, including its JSON escapes.
+   * JSON.parse has already validated the grammar. Only string tokens after the opening brace
+   * or a comma at depth one can name a card. Repeated keys use the last member, as JSON.parse does.
+   */
+  function readSource(text) {
+    if (text === source) return;
+    source = text;
+    keyRanges.clear();
+    try {
+      parsed = JSON.parse(text);
+      parseError = null;
+    } catch (error) {
+      parsed = null;
+      parseError = error.message;
+    }
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      var tokens = /"(?:\\.|[^"\\])*"|[{}\[\],:]/g;
+      var depth = 0;
+      var previous = "";
+      var match;
+      while ((match = tokens.exec(text)) !== null) {
+        var token = match[0];
+        if (depth === 1 && token[0] === '"' && (previous === "{" || previous === ",")) {
+          keyRanges.set(JSON.parse(token), { start_utf16: match.index, end_utf16: tokens.lastIndex });
+        }
+        if (token === "{" || token === "[") depth++;
+        if (token === "}" || token === "]") depth--;
+        previous = token;
+      }
+    }
+    if (!keyRanges.has(selected)) selected = null;
   }
 
   function draw() {
     root.replaceChildren();
-    var parsed;
-    try {
-      parsed = JSON.parse(source);
-    } catch (error) {
+    if (parseError !== null) {
       var problem = element("div", "error");
       problem.setAttribute("role", "alert");
       problem.appendChild(element("strong", "", "This file is not valid JSON"));
-      problem.appendChild(element("p", "", error.message));
+      problem.appendChild(element("p", "", parseError));
       root.appendChild(problem);
       return;
     }
@@ -66,7 +92,6 @@
       root.appendChild(element("p", "ps-muted", "The object has no keys."));
       return;
     }
-    if (selected !== null && keys.indexOf(selected) < 0) selected = null;
     var grid = element("div", "grid");
     keys.forEach(function (key) {
       var card = element("section", "ps-card card");
@@ -121,8 +146,8 @@
   }
 
   function ask(conversation) {
-    var range = selected === null ? null : rangeOf(selected);
-    if (range === null) return;
+    var range = keyRanges.get(selected);
+    if (!range) return;
     askStatus.textContent = "Sending…";
     PeerSpecViewer.ask(range, askText.value, { conversation: conversation }).then(
       function (receipt) {
@@ -175,7 +200,7 @@
   });
 
   PeerSpecViewer.onLoad(function (load) {
-    source = load.document.source;
+    readSource(load.document.source);
     capabilities = load.capabilities;
     fullScreen = load.fullScreen;
     asks = load.asks;
