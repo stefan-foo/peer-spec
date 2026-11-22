@@ -2267,7 +2267,10 @@ fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
     let chat = new_conversation(&app, &fixture.specification_id, "The next request");
     let second = enqueue(&app, &chat, None);
     unpause_without_dispatch(&app, &fixture.specification_id);
-    ended(&app, &first, "Running", AgentRunStatus::Failed);
+    let mut attempt = first.clone();
+    attempt.provisional_text = "Partial output from the failed attempt".into();
+    attempt.failure_kind = Some(crate::agent::RunFailureKind::Other);
+    ended(&app, &attempt, "Running", AgentRunStatus::Failed);
     assert!(matches!(
         claim(&app, &fixture.specification_id),
         dispatch::HeadClaim::Idle
@@ -2289,9 +2292,26 @@ fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
     );
 
     make_unavailable(&app, &fixture.specification_id);
+    let before_retry = app.conversation_snapshot(&first.conversation_id).unwrap();
+    let cursor = app.latest_change_sequence();
     let retried = app
         .retry_editing_job(&first.run_id, failed.version, &retry_id)
         .unwrap();
+    let after_retry = app.conversation_snapshot(&first.conversation_id).unwrap();
+    assert!(await_notice(&app, cursor, |kind| matches!(kind,
+        ChangeKind::ConversationChanged { conversation_id, .. } if conversation_id == &first.conversation_id)));
+    assert_eq!(after_retry.latest_run_id.as_deref(), Some(retry_id.as_str()));
+    assert_eq!(
+        after_retry.conversation.message_version,
+        before_retry.conversation.message_version
+    );
+    let replacement = app.agent_run(&retry_id).unwrap();
+    assert!(replacement.provisional_text.is_empty());
+    assert_eq!(replacement.failure_kind, None);
+    assert_eq!(
+        app.agent_run(&first.run_id).unwrap().provisional_text,
+        attempt.provisional_text
+    );
     assert!(!retried.paused);
     assert_eq!(retried.pause_reason, None);
     assert_eq!(retried.blocker, None);

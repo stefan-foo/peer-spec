@@ -359,6 +359,7 @@ describe("Play", () => {
     expect(advise({ ...play, state: null }).canSend).toBe(false);
     expect(advise({ ...play, activeRunId: "r1" }).canSend).toBe(false);
     expect(canResumeConversation(snapshot(play))).toBe(true);
+    expect(advise({ ...play, runFailureBusy: true }).canSend).toBe(false);
     expect(canResumeConversation(snapshot({ ...play, messageVersion: null }))).toBe(false);
     expect(advise(play, true).canSend).toBe(false);
   });

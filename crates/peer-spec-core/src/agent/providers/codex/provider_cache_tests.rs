@@ -227,6 +227,44 @@ fn windows_probe_recovers_from_an_inaccessible_working_directory() {
     assert!(fixture.calls("request turn/start").is_empty());
 }
 
+/// A denied read of a fixture that must be readable needs setup. A failed check is never
+/// cached as a successful one, so a retry after setup runs it again.
+#[cfg(windows)]
+#[test]
+fn a_refused_fixture_read_requires_setup_and_can_be_rechecked() {
+    let fixture = Fixture::new();
+    let mut script = provider_script(&fixture.log);
+    let report = &mut script["rules"][2]["steps"][2]["respond"]["stdout"];
+    *report = serde_json::Value::String(
+        report
+            .as_str()
+            .unwrap()
+            .replacen("\n2\tsucceeded", "\n2\trefused", 1),
+    );
+    fake_provider::write_script(&fixture.executable, &script);
+    let cache = ProviderCache::default();
+    let configuration = fixture.configuration();
+    let policy = ContainmentPolicy::current(&fixture.root).unwrap();
+    let stop = StopCheckpoint::from(&crate::Cancellation::new());
+    let verify = || {
+        cache.runtime(
+            &configuration,
+            &policy,
+            &fixture.executable,
+            &fixture.scratch(),
+            &stop,
+        )
+    };
+    assert!(
+        matches!(verify(), Err(WorkbenchError::ProviderSetupRequired(message))
+        if message.contains("test repository") && message.contains("No agent turn was started"))
+    );
+    fake_provider::write_script(&fixture.executable, &provider_script(&fixture.log));
+    assert!(!verify().unwrap().is_empty());
+    assert_eq!(fixture.calls("request command/exec").len(), 2);
+    assert!(fixture.calls("request turn/start").is_empty());
+}
+
 /// DR-07: the probe runs once while its key is unchanged, and again when the policy's rules
 /// change.
 #[test]

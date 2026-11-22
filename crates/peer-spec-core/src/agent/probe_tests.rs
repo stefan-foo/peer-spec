@@ -60,16 +60,22 @@ fn a_failed_check_names_its_property() {
 }
 
 #[test]
-fn a_failed_precondition_or_a_foreign_report_is_inconclusive() {
+fn a_refused_fixture_read_is_distinct_from_an_unreadable_report() {
     let (parent, fixture) = fixture();
     let plan = fixture.plan(HostOs::Windows);
     let mut lines: Vec<String> = plan.report(None).lines().map(str::to_owned).collect();
     // Line 3 is the repository read (after the header, the scratch and the workspace writes).
     lines[3] = "2\trefused".into();
-    assert!(matches!(
+    assert_eq!(
         plan.evaluate(&lines.join("\n")),
-        Err(ProbeFailure::Inconclusive(reason)) if reason.contains("repository read")
-    ));
+        Err(ProbeFailure::ReadRefused("repository"))
+    );
+    lines[3] = "2\tsucceeded".into();
+    lines[4] = "3\trefused".into();
+    assert_eq!(
+        plan.evaluate(&lines.join("\n")),
+        Err(ProbeFailure::ReadRefused("capture"))
+    );
     let other_version = plan.report(None).replacen(
         &format!(" {}\n", peer_spec_probe::PROBE_VERSION),
         " 999\n",

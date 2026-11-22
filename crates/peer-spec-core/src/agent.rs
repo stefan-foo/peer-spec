@@ -1543,6 +1543,7 @@ impl Workbench {
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
+        run_summaries::turn_changed(transaction, conversation_id)?;
         // After the run row exists: the record names the run that holds it.
         if workspace_owner.is_some() {
             workspace::reserve(transaction, &run.context_id, run_id)?;

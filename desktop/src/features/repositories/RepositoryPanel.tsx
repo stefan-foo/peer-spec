@@ -458,7 +458,7 @@ export function RepositoryPanel({
   };
 
   const busy = entry.loading;
-  const shownFailure = commandFailure?.message ?? entry.failure ?? recentFailure;
+  const shownFailure = commandFailure?.message ?? entry.failure ?? (readable ? recentFailure : null);
   const newWorktreeSource = readable ? (current?.reference ?? snapshot.branches[0]?.reference) : undefined;
   const sourceReference =
     branchSource ?? current?.reference ?? (readable ? snapshot.branches[0]?.reference : undefined);
@@ -576,9 +576,13 @@ export function RepositoryPanel({
               </>
             )}
           </>
-        ) : (
-          busy && <p className="repository-reading">Reading repository…</p>
-        )}
+        ) : busy ? (
+          <p className="repository-reading">Reading repository…</p>
+        ) : snapshot === null && shownFailure === null ? (
+          <p className="repository-reading" role="status">
+            This project is outside a Git repository.
+          </p>
+        ) : null}
         {shownFailure !== null && (
           <div className="repository-failure">
             <InlineNotice>{shownFailure}</InlineNotice>

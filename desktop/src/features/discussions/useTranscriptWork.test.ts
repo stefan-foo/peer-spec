@@ -349,6 +349,16 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
+  it("follows the replacement when the last work batch still calls the dismissed turn active", async () => {
+    const view = mount(h(Probe, { activeRunId: "r1", latestRunId: "r1" }));
+    await settle();
+    vi.mocked(conversationWorkSteps).mockReturnValue(new Promise(() => undefined));
+    reads.run = { ...run, run_id: "replacement", provisional_text: "Continuing the conversation." };
+    view.rerender(h(Probe, { latestRunId: "replacement" }));
+    expect(view.container.textContent).toContain("Continuing the conversation.");
+    view.unmount();
+  });
+
   it("does not show a previous discussion's admitted stream when navigating during a failed read", async () => {
     vi.mocked(conversationWorkSteps).mockRejectedValue(new Error("Evidence unavailable"));
     const view = mount(h(Probe, { activeRunId: "r1" }));

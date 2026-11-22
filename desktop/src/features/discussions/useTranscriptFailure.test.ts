@@ -9,12 +9,16 @@ import { useTranscriptFailure } from "./useTranscriptFailure";
 
 const mocks = vi.hoisted(() => ({
   runAppCommand: vi.fn(),
-  jobs: [] as { job_id: string }[],
+  jobs: [] as { job_id: string; can_retry: boolean }[],
+  retryJob: vi.fn(),
   session: { retryFailedRun: vi.fn(), startNewSession: vi.fn(), dismissRunFailure: vi.fn() },
 }));
 vi.mock("../../app/appCommands", () => ({ runAppCommand: mocks.runAppCommand }));
 vi.mock("../editing/useEditing", () => ({
-  useSpecificationEditing: () => ({ activity: { jobs: mocks.jobs } }),
+  useSpecificationEditing: () => ({
+    activity: { jobs: mocks.jobs },
+    actions: { retry: mocks.retryJob, getSnapshot: () => ({ commandFailure: null }) },
+  }),
 }));
 vi.mock("../composer/ComposerSessions", () => ({
   useComposerRegistry: () => ({ session: () => mocks.session }),
@@ -42,6 +46,7 @@ function Probe({
 }) {
   const working = {
     runId: "r1",
+    status,
     contextRefused,
     failureKind,
     work: workLineModel(status, null, 0, "", "The provider stopped"),
@@ -59,6 +64,7 @@ const actions = () => (result()?.working as { actions?: readonly string[] } | nu
 
 beforeEach(() => {
   mocks.jobs = [];
+  mocks.retryJob.mockReset().mockResolvedValue(true);
   mocks.session.retryFailedRun.mockReset();
   mocks.session.dismissRunFailure.mockReset();
   mocks.session.startNewSession.mockReset();
@@ -93,8 +99,20 @@ describe("the transcript's failed agent turn", () => {
     view.unmount();
   });
 
-  it("leaves Retry to a queued request's receipt", () => {
-    mocks.jobs = [{ job_id: "r1" }];
+  it("restarts a retryable queued request through its receipt without offering Dismiss", () => {
+    const job = { job_id: "r1", can_retry: true };
+    mocks.jobs = [job];
+    const view = mount(h(Probe, { status: "Failed" }));
+    expect(actions()).toEqual(["retry"]);
+    result()?.act("r1", "retry");
+    result()?.act("r1", "dismiss");
+    expect(mocks.retryJob).toHaveBeenCalledExactlyOnceWith(job);
+    expect(mocks.session.dismissRunFailure).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("keeps Dismiss on an editing receipt that has no queue retry", () => {
+    mocks.jobs = [{ job_id: "r1", can_retry: false }];
     const view = mount(h(Probe, { status: "Failed" }));
     expect(actions()).toEqual(["dismiss"]);
     view.unmount();
@@ -106,8 +124,14 @@ describe("the transcript's failed agent turn", () => {
     view.unmount();
   });
 
+  it("offers Dismiss on an interrupted personal turn that the core cannot retry", () => {
+    const view = mount(h(Probe, { status: "Interrupted" }));
+    expect(actions()).toEqual(["dismiss"]);
+    view.unmount();
+  });
+
   it("offers nothing for a turn the person stopped or a queued request they removed", () => {
-    mocks.jobs = [{ job_id: "r1" }];
+    mocks.jobs = [{ job_id: "r1", can_retry: false }];
     const view = mount(h(Probe, { status: "Stopped" }));
     expect(result()?.working?.work.failure).toBeNull();
     expect(actions()).toBeUndefined();

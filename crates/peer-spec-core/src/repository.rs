@@ -170,8 +170,12 @@ impl Workbench {
     ) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
         let row = project(&self.core.catalog(), project_id)?;
         let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
-        files::open_root(Path::new(&row.path), Some(&identity))?;
-        inspect(&self.git()?, Path::new(&row.path), cancellation)
+        let path = Path::new(&row.path);
+        files::open_root(path, Some(&identity))?;
+        let Some((project_path, root)) = locate_checkout(path)? else {
+            return Ok(None);
+        };
+        inspect_root(&self.git()?, &project_path, &root, cancellation).map(Some)
     }
 
     /// At most `limit` branches recently checked out in the project's worktree, newest first,
@@ -709,7 +713,7 @@ impl Workbench {
                 )
             })?;
         let destination = project_location(Path::new(&tree.path), &snapshot.project_relative_path)?;
-        let target = inspect(&self.git()?, &destination, cancellation)?.ok_or_else(non_git)?;
+        let target = inspect_checkout(&self.git()?, &destination, cancellation)?;
         // Git reports the worktree as it recorded it; the folder is the same when its identity is.
         if target.common_directory != snapshot.common_directory
             || files::canonical_directory(Path::new(&target.root))?.1
@@ -1276,7 +1280,7 @@ fn require_snapshot(
     revision: &str,
     cancellation: &Cancellation,
 ) -> Result<RepositorySnapshot, WorkbenchError> {
-    let snapshot = inspect(git, path, cancellation)?.ok_or_else(non_git)?;
+    let snapshot = inspect_checkout(git, path, cancellation)?;
     if snapshot.revision != revision {
         return Err(WorkbenchError::Conflict(
             "The repository checkout changed. Refresh branches and worktrees before trying again."
@@ -1327,17 +1331,29 @@ fn validate_branch(
     Ok(())
 }
 
-fn inspect(
+/// The canonical project folder and its enclosing worktree root, when there is a candidate.
+fn locate_checkout(path: &Path) -> Result<Option<(PathBuf, PathBuf)>, WorkbenchError> {
+    let (project_path, _) = files::canonical_directory(path)?;
+    Ok(enclosing_root(&project_path)?.map(|root| (project_path, root)))
+}
+
+fn inspect_checkout(
     git: &Git,
     path: &Path,
     cancellation: &Cancellation,
-) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
-    let (project_path, _) = files::canonical_directory(path)?;
-    let Some(root) = enclosing_root(&project_path)? else {
-        return Ok(None);
-    };
-    let (_, root_identity) = files::canonical_directory(&root)?;
-    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+) -> Result<RepositorySnapshot, WorkbenchError> {
+    let (project_path, root) = locate_checkout(path)?.ok_or_else(non_git)?;
+    inspect_root(git, &project_path, &root, cancellation)
+}
+
+fn inspect_root(
+    git: &Git,
+    project_path: &Path,
+    root: &Path,
+    cancellation: &Cancellation,
+) -> Result<RepositorySnapshot, WorkbenchError> {
+    let (_, root_identity) = files::canonical_directory(root)?;
+    let repository = git.at(root, GitAccess::Inspection, cancellation)?;
     let common = repository.text(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         cancellation,
@@ -1444,7 +1460,7 @@ fn inspect(
             cancellation,
         )?
         .is_empty();
-    let root_text = files::path_string(&root)?;
+    let root_text = files::path_string(root)?;
     let common_directory = files::path_string(&common_path)?;
     let revision = files::digest(&serde_json::to_vec(&(
         &root_text,
@@ -1454,7 +1470,7 @@ fn inspect(
         &branch,
         &head,
     ))?);
-    let relative = project_path.strip_prefix(&root).map_err(|_| {
+    let relative = project_path.strip_prefix(root).map_err(|_| {
         WorkbenchError::Conflict("The project moved outside its repository.".into())
     })?;
     // The repository root itself is the empty path; anything below is a specification path.
@@ -1463,7 +1479,7 @@ fn inspect(
     } else {
         files::spec_path(relative)?.into_string()
     };
-    Ok(Some(RepositorySnapshot {
+    Ok(RepositorySnapshot {
         root: root_text,
         common_directory,
         project_relative_path,
@@ -1477,7 +1493,7 @@ fn inspect(
         last_fetch,
         branches,
         worktrees,
-    }))
+    })
 }
 
 /// `git rev-list --left-right --count <range>` for a symmetric `left...right` range, as
@@ -1583,12 +1599,18 @@ pub(crate) fn working_tree_files(
     Ok(Some(paths))
 }
 
-/// The nearest ancestor of the canonical `directory` (itself included) holding a `.git` directory
-/// or file; an irregular `.git` entry is refused.
+/// The nearest ancestor with a candidate checkout. Git skips empty `.git` directories during
+/// discovery. Let Git diagnose nonempty metadata and gitfiles, and refuse irregular entries.
 fn enclosing_root(directory: &Path) -> Result<Option<PathBuf>, WorkbenchError> {
     for ancestor in directory.ancestors() {
-        match std::fs::symlink_metadata(ancestor.join(".git")) {
-            Ok(m) if m.is_dir() || m.is_file() => return Ok(Some(ancestor.to_path_buf())),
+        let marker = ancestor.join(".git");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(m) if m.is_dir() => {
+                if std::fs::read_dir(&marker)?.next().transpose()?.is_some() {
+                    return Ok(Some(ancestor.to_path_buf()));
+                }
+            }
+            Ok(m) if m.is_file() => return Ok(Some(ancestor.to_path_buf())),
             Ok(_) => {
                 return Err(WorkbenchError::InvalidInput(
                     "The .git entry is not a regular file or directory.".into(),

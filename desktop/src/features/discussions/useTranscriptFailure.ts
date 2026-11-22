@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import type { ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
+import type { AgentRunStatus, ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import type { RunFailureAction } from "../agent/runPresentation";
 import type { WorkLineModel } from "../agent/workLineModel";
@@ -17,8 +17,7 @@ import type { TranscriptMarkers } from "./transcriptMarkup";
  * the person stopped, or a queued request they removed, is not a failure and offers nothing.
  * Retry, Start new session and Dismiss are the discussion composer's own commands (`retryFailedRun`,
  * `startNewSession`, `dismissRunFailure`), which guard against a second request in flight and report their failures
- * above the composer. A queued request offers no Retry here: the core runs it again and resumes its queue on
- * Dismiss (and on Start new session, after the new context). Open settings is offered only when the
+ * above the composer. An eligible queued request offers its queue's versioned Retry. Open settings is offered only when the
  * provider is not set up (`failure_kind` `ProviderSetup`), where the settings are the remedy.
  */
 export function useTranscriptFailure(
@@ -26,6 +25,7 @@ export function useTranscriptFailure(
   conversationId: string | null,
   working: {
     runId: string;
+    status: AgentRunStatus;
     contextRefused: boolean;
     failureKind: RunFailureKind | null;
     work: WorkLineModel;
@@ -36,8 +36,7 @@ export function useTranscriptFailure(
   const { replyDraft } = useOwnerDrafts();
   const registry = useComposerRegistry();
   const editing = useSpecificationEditing(specificationId);
-  const queued =
-    working !== null && editing.activity?.jobs.some((job) => job.job_id === working.runId) === true;
+  const job = editing.activity?.jobs.find((entry) => entry.job_id === working?.runId);
   const dismissed =
     working !== null && snapshot?.latest_run_id === working.runId && snapshot.latest_run_failure_dismissed;
   const shown = useMemo((): TranscriptMarkers["working"] => {
@@ -45,19 +44,26 @@ export function useTranscriptFailure(
     if (dismissed) return null;
     const actions: RunFailureAction[] = [];
     if (working.contextRefused) actions.push("newSession");
-    else if (!queued) actions.push("retry");
+    else if ((job === undefined && working.status === "Failed") || job?.can_retry) actions.push("retry");
     if (working.failureKind === "ProviderSetup") actions.push("openSettings");
-    actions.push("dismiss");
+    if (!job?.can_retry) actions.push("dismiss");
     return { runId: working.runId, work: working.work, actions };
-  }, [working, dismissed, queued]);
+  }, [working, dismissed, job]);
   const act = useCallback(
     (runId: string, action: RunFailureAction) => {
+      if (conversationId === null || shown?.runId !== runId || !shown.actions?.includes(action)) return;
       if (action === "openSettings") {
         runAppCommand("open_settings");
         return;
       }
-      // Only the failure the transcript shows, of this discussion.
-      if (conversationId === null || shown?.runId !== runId || shown.work.failure === null) return;
+      const queue = editing.actions;
+      if (action === "retry" && job?.can_retry && queue !== null) {
+        void queue.retry(job).then((retried) => {
+          const failure = queue.getSnapshot().commandFailure;
+          if (!retried && failure !== null) onFailure(failure);
+        });
+        return;
+      }
       replyDraft(conversationId).then(
         (draft) => {
           const session = registry.session(draft);
@@ -70,7 +76,7 @@ export function useTranscriptFailure(
         },
       );
     },
-    [conversationId, shown, replyDraft, registry, onFailure],
+    [conversationId, shown, job, editing.actions, replyDraft, registry, onFailure],
   );
   return { working: shown, act };
 }

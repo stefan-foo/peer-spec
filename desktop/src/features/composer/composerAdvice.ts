@@ -197,6 +197,7 @@ export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
     !submissionPending &&
     showsResumeAction(snapshot) &&
     !continuing &&
+    !snapshot.runFailureBusy &&
     messageVersion !== null &&
     state !== null &&
     blockingReason(snapshot, state) === null &&

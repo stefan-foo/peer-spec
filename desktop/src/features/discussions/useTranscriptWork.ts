@@ -118,8 +118,8 @@ export function useTranscriptWork(
     remembered !== null &&
     latestRunId !== null &&
     remembered !== latestRunId &&
-    rememberedStatus !== undefined &&
-    !isActiveStatus(rememberedStatus);
+    (current?.runs.has(latestRunId) === false ||
+      (rememberedStatus !== undefined && !isActiveStatus(rememberedStatus)));
   const admittedRunId = activeRunId ?? (superseded ? null : remembered);
   const followedRunId = admittedRunId ?? latestRunId;
   useEffect(
@@ -156,6 +156,7 @@ export function useTranscriptWork(
         (admittedRunId !== null && (status === "Completed" || status === "Stopped")))
         ? {
             runId: followedRunId,
+            status,
             contextRefused: ownRun?.context_refused === true,
             failureKind: ownRun?.failure_kind ?? null,
             work: workLineModel(

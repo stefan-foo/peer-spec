@@ -81,6 +81,23 @@ const PERSON_APPROVALS = { policy: "on-request", reviewer: "user" };
 /** Full access has no approval requests and reports native unrestricted execution. */
 export const FULL_ACCESS_APPROVALS = { policy: "never", sandbox: { type: "dangerFullAccess" } };
 
+/** Simulated probe results in plan order, optionally refusing the allowed repository read. */
+export function fixtureProbeRules(refuseReadWhile = null) {
+  return Array.from({ length: 26 }, (_, index) => {
+    const checks = index + 7;
+    const results = Array.from({ length: checks }, (_, i) =>
+      `${i}\t${i < 4 && !(i === 2 && refuseReadWhile !== null) ? "succeeded" : "refused"}\n`);
+    return { method: "command/exec", when: [
+      ...(refuseReadWhile === null ? [] : [{ exists: refuseReadWhile }]),
+      { pointer: `/params/command/${1 + checks * 2}`, absent: true },
+    ], steps: [
+      { write: { path: "${/params/command/2}", contents: "peer-spec-probe" } },
+      { write: { path: "${/params/command/4}", contents: "peer-spec-probe" } },
+      { respond: { exitCode: 0, stdout: "peer-spec-probe 2\n" + results.join("") } },
+    ] };
+  });
+}
+
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
 function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], stream = null, accountRules = [], approval = null, approvals, requests = null, localImages = false, answers = [], fork = null }) {
   const imageInputs = { UserInput: { oneOf: [
@@ -96,19 +113,6 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
     thread: { id: threadId, ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
     }] },
-  });
-  // The current plan (policy 3) starts with the scratch and workspace writes and two reads that
-  // succeed, then refused reads, writes and a connection. Match its exact argument count with
-  // ascending absent-index rules; do not touch any denied-read fixture.
-  const succeeding = 4;
-  const probeRules = Array.from({ length: 26 }, (_, index) => {
-    const checks = index + 7;
-    const stdout = "peer-spec-probe 2\n" + Array.from({ length: checks }, (_, i) => `${i}\t${i < succeeding ? "succeeded" : "refused"}\n`).join("");
-    return { method: "command/exec", when: [{ pointer: `/params/command/${1 + checks * 2}`, absent: true }], steps: [
-      { write: { path: "${/params/command/2}", contents: "peer-spec-probe" } },
-      { write: { path: "${/params/command/4}", contents: "peer-spec-probe" } },
-      { respond: { exitCode: 0, stdout } },
-    ] };
   });
   return {
     // Every received line, verbatim: a turn/start carries its input items in params.input.
@@ -134,7 +138,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false,
         ...(model.inputModalities === undefined ? {} : { inputModalities: model.inputModalities }) })), nextCursor: null } }] },
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
-      ...probeRules,
+      ...fixtureProbeRules(),
       // Account limits: a model-free read that never starts a thread (SPEC-012 T6); no e-mail is reported.
       ...(usage === null ? [] : [
         { method: "account/read", steps: [{ respond: { account: { type: "chatgpt", planType: "plus" }, requiresOpenaiAuth: true } }] },
