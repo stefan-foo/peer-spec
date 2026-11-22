@@ -177,9 +177,9 @@ Validation: from `desktop/`, `npx vitest run src/features/composer src/features/
 
 Select words in the message box and choose **Dictate**. **Finish dictation** replaces those words with the transcript. With an empty selection, speech is inserted at the cursor. Review or edit the result before choosing **Send**. **Cancel dictation** leaves the draft as it was. Changing the draft or leaving the composer discards a pending recording so a late result cannot overwrite another edit.
 
-Dictation uses the device's language and processes audio locally. When the browser offers a language pack, **Install speech pack** requests the download. Windows also offers **Use Windows speech** when a pack is available to download. The native recognizer uses an installed Windows speech language and stops recording after one minute. If Windows asks for a recognizer, add **Speech recognition** for the language under **Settings → Time & language → Language & region → Language options**. Speech availability depends on the platform and language.
+Dictation uses the device's language and processes audio locally. When the browser offers a language pack, **Install speech pack** requests the download. Windows also offers **Use Windows speech** when a pack is available to download. The native recognizer uses an installed Windows speech language. Both recognizers stop recording after one minute. If Windows asks for a recognizer, add **Speech recognition** for the language under **Settings → Time & language → Language & region → Language options**. Speech availability depends on the platform and language.
 
-Focused interface checks from `desktop/` are `npx vitest run src/features/composer/localDictation.test.ts src/features/composer/useComposerDictation.test.ts`.
+Focused interface checks from `desktop/` are `npx vitest run src/features/composer/localDictation.test.ts src/features/composer/useComposerDictation.test.ts`. Run `node scripts/e2e/run.mjs dictation` from the repository root for the mounted selection, cancellation and draft-switching checks.
 
 ## Composer attachments (desktop)
 

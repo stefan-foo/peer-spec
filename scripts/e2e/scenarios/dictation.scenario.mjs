@@ -31,13 +31,22 @@ function installTestSpeech() {
     static async install() { throw new Error("The installed test recognizer needs no download."); }
     start() {
       if (!this.processLocally) throw new Error("Local capture was not selected.");
+      if (!this.continuous) throw new Error("The composer stopped at the first speech pause.");
+      // Capture callbacks at start to simulate events already queued when abort detaches them.
+      this.receive = this.onresult;
+      this.complete = this.onend;
+      this.results = [];
       sessions.push(this);
     }
-    stop() { this.finished = true; this.deliver("new words"); }
+    stop() { this.finished = true; this.deliver("words"); }
     abort() { this.aborted = true; }
+    hear(text) {
+      this.results.push({ isFinal: true, 0: { transcript: text } });
+      this.receive({ results: this.results });
+    }
     deliver(text) {
-      this.onresult({ results: [{ isFinal: true, 0: { transcript: text } }] });
-      this.onend();
+      this.hear(text);
+      this.complete();
     }
   }
   Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: TestSpeech });
@@ -81,6 +90,8 @@ export async function run(app) {
   await textIs(window, "Keep old tail");
   await window.evaluate(`document.querySelector(${JSON.stringify(INPUT)}).setSelectionRange(5, 8)`);
   await begin(window, 1);
+  await window.evaluate('window.testDictationSessions[0].hear("new")');
+  await textIs(window, "Keep old tail");
   await window.clickByName("Finish dictation", { role: "button" });
   await textIs(window, "Keep new words tail");
   const caretRestored = await window.evaluate(`(() => {
