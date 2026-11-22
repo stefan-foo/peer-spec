@@ -139,7 +139,7 @@ fn record_failure(
     }
     // Marked whether or not a stop raced the refusal: the next admission ends a refused context
     // instead of sending another turn into it.
-    run.context_refused = matches!(error, WorkbenchError::ContextRefused(_));
+    run.context_refused |= matches!(error, WorkbenchError::ContextRefused(_));
 }
 
 /// How long an automatic retry of a failed turn waits before it starts (`retries`), unless the
@@ -294,6 +294,19 @@ mod tests {
         );
         assert_eq!(unavailable.status, AgentRunStatus::Failed);
         assert!(!unavailable.context_refused);
+        // A full session discovered after delivery must rotate even though its failed
+        // request is ineligible for replay.
+        let mut exhausted = unavailable;
+        exhausted.context_refused = true;
+        record_failure(
+            &mut exhausted,
+            &WorkbenchError::Unavailable("The agent context is full.".into()),
+            &stop,
+            &Cancellation::new(),
+        );
+        assert!(exhausted.context_refused);
+        assert_eq!(exhausted.failure_kind, Some(RunFailureKind::Other));
+
         let cancelled = Cancellation::new();
         cancelled.cancel();
         let stopped = outcome(crate::agent::continuity::refused(), &cancelled);

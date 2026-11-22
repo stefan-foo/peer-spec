@@ -5,7 +5,7 @@
 //! Protocol discovery and the disposable probe permit compatible upgrades. Peer Spec never calls
 //! `process/spawn` or `thread/shellCommand`, which run without Codex's sandbox (T0.9).
 use super::executable::{self, verify_binary};
-use super::transport::Transport;
+use super::transport::{self, SetupResponse, Transport};
 use crate::WorkbenchError;
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
@@ -96,12 +96,31 @@ pub(in crate::agent) fn verify_runtime(
     let parent = scratch
         .parent()
         .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
-    let fixture = ProbeFixture::create(parent)?;
-    let result = run_probe(executable, probe, &fixture, configuration, policy, stop);
-    let cleanup = fixture.remove();
-    result?;
-    cleanup?;
-    Ok(matrix(policy, platform::HOST_OS))
+    let mut retried = false;
+    loop {
+        stop.check()?;
+        let fixture = ProbeFixture::create(parent)?;
+        let result = run_probe(executable, probe, &fixture, configuration, policy, stop);
+        let cleanup = fixture.remove();
+        let outcome = result?;
+        cleanup?;
+        match outcome {
+            ProbeOutcome::Verified => return Ok(matrix(policy, platform::HOST_OS)),
+            ProbeOutcome::InternalFailure if !retried => retried = true,
+            ProbeOutcome::InternalFailure => {
+                return Err(unavailable(
+                    "Codex could not run Peer Spec's sandbox check after two attempts (RPC code -32603). Update or restart Codex, then retry. No agent turn was started.",
+                ));
+            }
+        }
+    }
+}
+
+/// A completed containment check or an internal refusal of the disposable probe itself.
+/// Property failures, stops, and other protocol errors propagate immediately.
+enum ProbeOutcome {
+    Verified,
+    InternalFailure,
 }
 
 fn run_probe(
@@ -111,7 +130,7 @@ fn run_probe(
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
     stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
+) -> Result<ProbeOutcome, WorkbenchError> {
     let probe_policy = process_policy(&fixture.policy(policy), platform::HOST_OS);
     let plan = fixture.plan(platform::HOST_OS);
     // The probe checks the network-off profile: it proves the sandbox every property relies
@@ -158,13 +177,21 @@ fn run_probe(
             })
         })
         .collect::<Result<Vec<String>, WorkbenchError>>()?;
-    let response = transport.request(
+    let response = match transport.request_or_rejection(
         "command/exec",
         json!({
             "command":command, "cwd":fixture.repository(),
             "permissionProfile":"peer-ask", "timeoutMs":30000
         }),
-    )?;
+    )? {
+        SetupResponse::Accepted(response) => response,
+        SetupResponse::Rejected(error) if transport::probe_internal_failure(&error) => {
+            return Ok(ProbeOutcome::InternalFailure);
+        }
+        SetupResponse::Rejected(error) => {
+            return Err(transport::rpc_rejection("command/exec", &error));
+        }
+    };
     if response["exitCode"] != 0 {
         return Err(ProbeFailure::Inconclusive(format!(
             "the probe exited with {}",
@@ -174,7 +201,7 @@ fn run_probe(
     }
     plan.evaluate(response["stdout"].as_str().unwrap_or_default())?;
     fixture.verify_writes()?;
-    Ok(())
+    Ok(ProbeOutcome::Verified)
 }
 
 /// The integrations `configuration` disables must be reported disabled by the session
@@ -1552,19 +1579,25 @@ mod tests {
     /// A provider whose `command/exec` writes the probe's scratch and workspace files and answers
     /// `report`, with `settings` from `config/read`.
     fn probe_provider(base: &Path, name: &str, settings: Value, report: &str) -> PathBuf {
+        scripted_probe(base, name, settings, vec![probe_response(report)])
+    }
+
+    fn probe_response(report: &str) -> Value {
+        json!({"method": "command/exec", "steps": [
+            // The probe's first checks are the scratch and the workspace writes, so their
+            // paths are arguments 2 and 4.
+            {"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}},
+            {"write": {"path": "${/params/command/4}", "contents": "peer-spec-probe"}},
+            {"respond": {"exitCode": 0, "stdout": report}}
+        ]})
+    }
+
+    fn scripted_probe(base: &Path, name: &str, settings: Value, mut rules: Vec<Value>) -> PathBuf {
+        rules.push(json!({"method": "config/read", "steps": [{"respond": {"config": settings}}]}));
         crate::test_support::fake_provider::install(
             base,
             name,
-            &json!({"log": base.join("calls"), "rules": [
-                {"method": "config/read", "steps": [{"respond": {"config": settings}}]},
-                {"method": "command/exec", "steps": [
-                    // The probe's first checks are the scratch and the workspace writes, so their
-                    // paths are arguments 2 and 4.
-                    {"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}},
-                    {"write": {"path": "${/params/command/4}", "contents": "peer-spec-probe"}},
-                    {"respond": {"exitCode": 0, "stdout": report}}
-                ]}
-            ]}),
+            &json!({"log": base.join("calls"), "rules": rules}),
         )
     }
 
@@ -1639,6 +1672,59 @@ mod tests {
             1,
             "every probe root is removed"
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn transient_probe_failure_retries_only_the_disposable_check() {
+        let base = std::env::temp_dir().join(format!("peer-probe-{}", uuid::Uuid::new_v4()));
+        let scratch = base.join("run/scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let marker = base.join("first-probe");
+        let elevated = json!({"windows": {"sandbox": "elevated"}});
+        let policy = catalog(Vec::new());
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        let rejected = json!({"method":"command/exec","steps":[{"touch":marker},
+            {"error":{"code":-32603,"message":"private provider detail"}}]});
+        let mut recovered = probe_response(&probe_report(None));
+        recovered["when"] = json!([{"exists":marker}]);
+        let provider = scripted_probe(
+            &base,
+            "transient",
+            elevated.clone(),
+            vec![recovered, rejected.clone()],
+        );
+        let verify = |provider: &Path| {
+            verify_runtime(
+                provider,
+                &crate::test_support::fake_provider::executable(),
+                &scratch,
+                &configuration(provider, false),
+                &policy,
+                &stop,
+            )
+        };
+        assert_eq!(
+            verify(&provider).unwrap(),
+            matrix(&policy, platform::HOST_OS)
+        );
+        let persistent = scripted_probe(&base, "persistent", elevated, vec![rejected]);
+        let error = verify(&persistent).unwrap_err().to_string();
+        assert!(
+            error.contains("after two attempts (RPC code -32603)"),
+            "{error}"
+        );
+        assert!(!error.contains("private provider detail"));
+        let log = std::fs::read_to_string(base.join("calls")).unwrap();
+        assert_eq!(
+            log.lines()
+                .filter(|line| *line == "request command/exec")
+                .count(),
+            4,
+            "{log}"
+        );
+        assert!(!log.contains("thread/start"));
+        assert_eq!(std::fs::read_dir(base.join("run")).unwrap().count(), 1);
         std::fs::remove_dir_all(base).unwrap();
     }
 

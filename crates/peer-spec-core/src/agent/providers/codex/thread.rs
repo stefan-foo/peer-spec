@@ -8,7 +8,7 @@ use super::{
     policy,
     provider_cache::ProtocolContract,
     session::drive_turn,
-    transport::{SetupResponse, Transport},
+    transport::{SetupResponse, Transport, rpc_rejection},
 };
 use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
@@ -306,7 +306,25 @@ fn open_thread(
         let state = state.writer()?;
         continuity::pending(&state.store.connection, run)?;
     }
-    let response = match transport.request(method, params) {
+    let response =
+        transport
+            .request_or_rejection(method, params)
+            .and_then(|response| match response {
+                SetupResponse::Accepted(result) => Ok(result),
+                SetupResponse::Rejected(error) => {
+                    if continuation
+                        .thread_id
+                        .as_deref()
+                        .is_some_and(|id| missing_thread(&error, id))
+                    {
+                        // No turn/start was sent. The existing bounded retry can open a fresh context.
+                        Err(continuity::refused())
+                    } else {
+                        Err(rpc_rejection(method, &error))
+                    }
+                }
+            });
+    let response = match response {
         Ok(response) => response,
         Err(error) => {
             let guard = state.writer()?;
@@ -354,6 +372,20 @@ fn open_thread(
         }
     }
     Ok((response, continuation.thread_id.is_some()))
+}
+
+/// Codex uses the generic invalid-request code for a missing rollout. Require its exact message
+/// and the requested ID so authentication, permission and transport failures retain the binding.
+fn missing_thread(error: &Value, id: &str) -> bool {
+    error["code"].as_i64() == Some(-32600)
+        && ["no rollout found for thread id ", "thread not found: "]
+            .iter()
+            .any(|prefix| {
+                error["message"]
+                    .as_str()
+                    .and_then(|message| message.strip_prefix(*prefix))
+                    == Some(id)
+            })
 }
 
 /// Forks the parent's thread `parent` for a side chat's first context (SPEC-033 REQ-255,
