@@ -37,7 +37,7 @@ use http::Http;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,8 @@ pub(in crate::agent) struct Server {
     process: Mutex<JsonProcess<Value>>,
     http: Http,
     program: ProgramIdentity,
+    /// The first catalog read starts plugin activation for this server's metadata location.
+    catalog_started: OnceLock<Instant>,
     /// The environment changes the launch made; a session's commands get them too.
     launch_environment: Vec<(String, String)>,
 }
@@ -124,6 +126,7 @@ impl Server {
             process: Mutex::new(process),
             http,
             program,
+            catalog_started: OnceLock::new(),
             launch_environment,
         })
     }
