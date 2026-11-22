@@ -33,7 +33,8 @@ fn run_in_clean_account(case: &str) -> bool {
 
 fn fake_script(model: &str, prompt: Value) -> Value {
     let mut script = fixture::script(prompt);
-    script["version"] = json!("1.5.14");
+    // A version subprocess is deliberately unusable; the serving ACP process identifies itself.
+    script["version"] = json!("unused");
     let rules = script["rules"].as_array_mut().unwrap();
     let initialized = rules
         .iter_mut()
@@ -80,6 +81,7 @@ fn antigravity_discovers_current_account_models_without_a_prompt_and_handles_sig
     };
     let (status, models) = check();
     assert_eq!(status.state, InstallState::Ready);
+    assert_eq!(status.version.as_deref(), Some("1.5.14"));
     assert_eq!(models[0].id, MODEL);
     assert_eq!(models[0].default_reasoning_effort, "medium");
     assert_eq!(models[0].reasoning_efforts, ["low", "medium"]);
@@ -105,6 +107,32 @@ fn antigravity_discovers_current_account_models_without_a_prompt_and_handles_sig
         fake.frames()
             .iter()
             .all(|f| f["method"] != "session/prompt" && f["method"] != "authenticate")
+    );
+    let opens = fake
+        .frames()
+        .iter()
+        .filter(|f| f["method"] == "session/new")
+        .count();
+    let initialized = changed["rules"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["method"] == "initialize")
+        .unwrap();
+    initialized["steps"][0]["respond"]["agentInfo"]["version"] = json!("1.5.13");
+    fake_provider::write_script(&fake.executable, &changed);
+    assert_eq!(
+        check().0.state,
+        InstallState::TooOld {
+            minimum: "1.5.14".into()
+        }
+    );
+    assert_eq!(
+        fake.frames()
+            .iter()
+            .filter(|f| f["method"] == "session/new")
+            .count(),
+        opens
     );
 }
 
