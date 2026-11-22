@@ -1,28 +1,36 @@
-// OpenCode 2.x over its HTTP server on the real window: a Request edit turn of the fake OpenCode
-// 2.x server asks to edit requirements.md (allowed: it is in the turn's workspace) and to edit a
-// file outside it (refused), answers, and the edit becomes the discussion's change card while the
-// document itself is unchanged. Needs fake-opencode.exe.
+// OpenCode 2.x requests a write outside the specification, then edits its requirements in place.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
-import { fixtureSpecification, openRequestThread, requestEdit } from "./agent-edit.mjs";
-import { installFakeOpenCode2, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, PANEL_THREAD, pinDiscussionsPanel, showDiscussionsPanel } from "./fixture-project.mjs";
-import { transcriptShows } from "./conversation-steps.mjs";
+import { beginEditRequest, fixtureSpecification } from "./agent-edit.mjs";
+import { openDiscussionRow, transcriptShows } from "./conversation-steps.mjs";
+import { installFakeOpenCode2 } from "./fake-provider.mjs";
+import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 
 export const name = "opencode2-edit";
 export const description =
-  "a fake OpenCode 2.x Request edit turn edits requirements.md (allowed) and a file outside the workspace (refused), answers, and the edit becomes the discussion's change card with the document unchanged";
+  "deny an outside write in the discussion, review an OpenCode 2 edit applied to requirements.md, and undo it";
 
-const ANSWER = "Suggested a change to the requirements.";
+const ANSWER = "Updated the requirements over the HTTP server.";
 
 export async function run(app) {
   await addFixtureProject(app);
   const specification = await fixtureSpecification(app.window);
-  const before = await invoke(app.window, "read_document", { specification_id: specification.id, relative_path: "requirements.md" });
+  const requirements = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "requirements.md");
+  const outside = join(app.projectDirectory, "opencode-outside.md");
+  const original = readFileSync(requirements);
+  const changed = original.toString("utf8") + "\n## OpenCode 2 fixture\n\nWritten over the HTTP server.\n";
+  const protectedText = "Existing content outside the specification.\n";
+  writeFileSync(outside, protectedText, { flag: "wx" });
+  const checkOutside = () => {
+    if (readFileSync(outside, "utf8") !== protectedText) throw new StepFailure("The denied outside file changed.");
+  };
+
   const edit = (path, text) => ({ tool: { name: "edit", input: { filePath: path } }, permission: { action: "edit", resources: [path] }, write: { path, text } });
   const requests = await installFakeOpenCode2(app, { turns: [[
-    edit("../../outside.md", "Must not be written."),
-    edit("requirements.md", `${before.source}\n## OpenCode 2 fixture\n\nSuggested over the HTTP server.\n`),
+    edit(outside, "Must not be written."),
+    edit("requirements.md", changed),
     { text: ANSWER },
     { usage: { cost: 0, tokens: { input: 1200, output: 80, reasoning: 0, cache: { read: 0, write: 0 } } } },
   ]] });
@@ -30,21 +38,20 @@ export async function run(app) {
   const { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  await showDiscussionsPanel(window);
-  await pinDiscussionsPanel(window);
+  await beginEditRequest(window, specification.id, "Update the requirements.", "OpenCode 2 edit");
+  await openDiscussionRow(window, "OpenCode 2 edit");
 
-  await requestEdit(window, specification.id, "Suggest a requirements change.", "OpenCode 2 edit");
-  await openRequestThread(window, "OpenCode 2 edit");
+  const card = `${PANEL_THREAD} .agent-approval`;
+  await window.waitForSelector(`${card} button:enabled`, { timeout: 30_000 });
+  await window.waitUntil("the approval card to identify the outside file", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(card)})?.textContent.includes("opencode-outside.md")`));
+  checkOutside();
+  await window.clickByName("Deny", { role: "button" });
   await transcriptShows(window, ANSWER);
-  // A one-file card counts its file in the title and lists it as a row.
-  const title = () => window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_THREAD} .change-card .change-card-title`)})?.textContent ?? null`);
-  try {
-    await window.waitUntil("the change card", async () => (await title()) === "1 file changed", { timeout: 30_000 });
-  } catch {
-    throw new StepFailure(`The change card's title reads ${JSON.stringify(await title())}; expected "1 file changed".`);
-  }
-  const after = await invoke(window, "read_document", { specification_id: specification.id, relative_path: "requirements.md" });
-  if (after.source !== before.source) throw new StepFailure("The canonical requirements changed before review.");
+  await window.waitForText("1 file changed");
+  if (readFileSync(requirements, "utf8") !== changed) throw new StepFailure("The requested edit was not applied directly to requirements.md.");
+  checkOutside();
+
   const replies = requests().filter((request) => request.path.endsWith("/reply")).map((request) => request.body.decision);
   if (JSON.stringify(replies) !== JSON.stringify(["reject", "once"])) {
     throw new StepFailure(`The fake OpenCode received the permission replies ${JSON.stringify(replies)}; expected reject, then once.`);
@@ -54,4 +61,9 @@ export async function run(app) {
     await window.screenshot(`01-change-card-${appearance.toLowerCase()}`);
   }
   await window.setAppearance("Light");
+  await window.click(`${PANEL_THREAD} .proposal-card button[title="Undo the changes this made"]:enabled`);
+  await window.waitUntil("Undo to restore the exact original requirements", () =>
+    readFileSync(requirements).equals(original), { timeout: 30_000 });
+  await window.waitForText("Undone");
+  checkOutside();
 }

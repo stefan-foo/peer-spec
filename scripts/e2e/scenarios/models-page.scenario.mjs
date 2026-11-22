@@ -3,15 +3,17 @@
 // Code keeps its models counted as shown; Hide all and Show all save a whole group; hiding all
 // Codex models but one keeps that one shown, and the last shown model (its eye and its group's Hide
 // all) is refused with a tooltip. The collapse is saved in the presentation preferences (the data
-// directory) and survives a restart. Light and dark screenshots.
+// directory) and survives a restart. A changed provider catalog reaches the Home composer on launch
+// while the person's model visibility choices survive. Light and dark screenshots.
 // Needs fake-codex and fake-claude.
 
+import { FIXTURE_PROJECT_NAME, addFixtureProject } from "./fixture-project.mjs";
 import { StepFailure } from "../window.mjs";
 import { installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
 
 export const name = "models-page";
 export const description =
-  "Settings > Models groups Codex and Claude Code with shown counts, a collapse that survives a restart and Show all / Hide all per group; hiding all Codex models but one keeps one shown and the last shown one is refused with a tooltip; light and dark screenshots (needs fake-codex and fake-claude)";
+  "Settings > Models groups Codex and Claude Code with shown counts, a collapse that survives a restart and Show all / Hide all per group; hiding all Codex models but one keeps one shown and the last shown one is refused with a tooltip; the Home picker reflects added and withdrawn models at launch and keeps deliberate hides; light and dark screenshots (needs fake-codex and fake-claude)";
 
 const VIEW = ".settings-view";
 const TABLE = `${VIEW} [aria-label="Models shown in pickers"]`;
@@ -87,7 +89,7 @@ async function chooseAppearance(window, appearance) {
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
-  await installFakeProvider(app, "A short answer.", { models: CODEX_MODELS });
+  const setModels = await installFakeProvider(app, "A short answer.", { models: CODEX_MODELS });
   await installFakeClaude(app, { auth: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" } });
   // The launch discovers the models of both providers.
   await app.restart();
@@ -159,17 +161,53 @@ export async function run(app) {
     { name: "Claude Code", count: "3 of 3 shown", expanded: "false" },
   ]);
   await saved(page);
+  await page.clickByName("Show Mono", { role: "button" });
+  await waitForGroups(page, "Mono hidden deliberately", [{ name: "Codex", count: "2 of 3 shown" }]);
+  await saved(page);
   await closeSettings(page);
+  await addFixtureProject(app);
 
-  // The collapse is the person's: it survives a restart.
+  // Only the next model/list reply changes. No program change or manual refresh invalidates the catalog.
+  setModels([
+    ...CODEX_MODELS.filter((model) => model.id !== "duo"),
+    { id: "nova", displayName: "Nova", efforts: ["medium"], defaultEffort: "medium" },
+  ]);
   await app.restart();
   page = app.window;
-  await page.waitForText("No projects", { timeout: 20_000 });
+  const project = "main.home .home-project-button";
+  await page.waitForSelector(project, { timeout: 20_000 });
+  if (await page.evaluate(`document.querySelector(${JSON.stringify(project)}).textContent`) !== FIXTURE_PROJECT_NAME) {
+    await page.click(project);
+    await page.clickByName(FIXTURE_PROJECT_NAME, { role: "menuitemradio" });
+  }
+  const chip = "main.home .home-start-composer .composer-options .composer-chip";
+  const menu = '.ps-menu[aria-label="Model and reasoning"]';
+  await page.waitForSelector(chip, { timeout: 60_000 });
+  await page.click(chip);
+  await page.waitUntil("the Home model picker to offer Nova and Trio, with Duo withdrawn and Mono hidden", () =>
+    page.evaluate(`(() => {
+      const models = [...document.querySelectorAll(${JSON.stringify(`${menu} [role=menuitemradio]`)})].map((item) => item.textContent);
+      return models.includes("Nova") && models.includes("Trio") && !models.includes("Duo") && !models.includes("Mono");
+    })()`), { timeout: 60_000 });
+  await page.clickByName("Nova", { role: "menuitemradio" });
+  await page.waitForSelector(`${menu} [role=menuitemradio][aria-checked=true]`);
+  await page.waitUntil("the newly discovered model to be selected", () =>
+    page.evaluate(`document.querySelector(${JSON.stringify(`${menu} [role=menuitemradio][aria-checked=true]`)})?.textContent === "Nova"`));
+  await page.press("Escape");
+  await page.waitUntil("the model picker to close", () =>
+    page.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`));
+
   await openModels(page);
-  await waitForGroups(page, "Claude Code still collapsed after the restart", [
-    { name: "Codex", expanded: "true" },
+  await waitForGroups(page, "Codex visibility and Claude Code collapse retained after restart", [
+    { name: "Codex", count: "2 of 3 shown", expanded: "true" },
     { name: "Claude Code", expanded: "false" },
   ]);
+  const eyes = await page.evaluate(`Object.fromEntries([...document.querySelectorAll(
+    '${TABLE} [aria-label="Codex models"] .settings-model-eye'
+  )].map((eye) => [eye.getAttribute("aria-label"), eye.getAttribute("aria-pressed")]))`);
+  if (eyes["Show Nova"] !== "true" || eyes["Show Mono"] !== "false" || "Show Duo" in eyes) {
+    throw new StepFailure(`Unexpected Codex model visibility after restart: ${JSON.stringify(eyes)}.`);
+  }
   await page.screenshot("05-collapsed-after-restart");
   await closeSettings(page);
 }
