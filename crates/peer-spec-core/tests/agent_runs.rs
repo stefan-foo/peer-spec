@@ -132,8 +132,7 @@ fn id() -> String {
 }
 /// Whether the run's frozen context records `path` at the bytes of `text`: its workspace base
 /// (SPEC-016 DD-02), which the capture keeps as `sources` without copying the specification.
-fn captured(state: &std::path::Path, run_id: &str, path: &str, text: &str) -> bool {
-    use sha2::{Digest, Sha256};
+fn capture_manifest(state: &std::path::Path, run_id: &str) -> serde_json::Value {
     let db = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
     let manifest: String = db
         .query_row(
@@ -142,7 +141,12 @@ fn captured(state: &std::path::Path, run_id: &str, path: &str, text: &str) -> bo
             |r| r.get(0),
         )
         .unwrap();
-    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    serde_json::from_str(&manifest).unwrap()
+}
+
+fn captured(state: &std::path::Path, run_id: &str, path: &str, text: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let manifest = capture_manifest(state, run_id);
     let digest: String = Sha256::digest(text.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -213,11 +217,13 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     f.inject_configuration();
     let conversation = f.submit(None, "Inspect the repaired specification");
     let run_id = id();
-    let oversized_path = f.root.join("spec/oversized.bin");
-    std::fs::File::create(&oversized_path)
-        .unwrap()
-        .set_len(20 * 1024 * 1024 + 1)
-        .unwrap();
+    // Twenty-one levels exceed the source walk's hard bound for every personal turn.
+    let too_deep = f.root.join("spec/nested");
+    let mut leaf = too_deep.clone();
+    for _ in 0..20 {
+        leaf.push("d");
+    }
+    std::fs::create_dir_all(&leaf).unwrap();
     let admitted = f.begin_answer(&conversation, &run_id, 1).unwrap();
     assert_eq!(admitted.capture, AgentCaptureState::Pending);
     let failed = f.await_run(&run_id);
@@ -226,7 +232,14 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     assert!(failed.effective_model.is_none());
     let run_root = f.state.join("agent-runs").join(&run_id);
     assert!(!run_root.exists(), "partial captures must be removed");
-    std::fs::remove_file(oversized_path).unwrap();
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("20 directory levels")),
+        "{failed:?}"
+    );
+    std::fs::remove_dir_all(too_deep).unwrap();
     std::fs::write(f.root.join("spec/README.md"), "# Repaired source\n").unwrap();
 
     let retry = f.begin_answer(&conversation, &run_id, 1).unwrap();
@@ -455,18 +468,43 @@ fn real_luna_max_ask_completes_after_provider_setup() {
 }
 
 #[test]
-fn oversized_capture_and_closed_project_refuse_provider_start() {
+fn oversized_files_are_excluded_from_the_personal_capture() {
     let f = Fixture::new();
     f.inject_configuration();
     let conversation = f.submit(None, "Inspect this specification");
-    let oversized = std::fs::File::create(f.root.join("spec/large.bin")).unwrap();
-    oversized.set_len(200 * 1024 * 1024 + 1).unwrap();
+    std::fs::File::create(f.root.join("spec/large.bin"))
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
     let run = f.begin_answer(&conversation, &id(), 1).unwrap();
     let failed = f.await_run(&run.run_id);
     assert_eq!(failed.status, AgentRunStatus::Failed);
-    assert_eq!(failed.capture, AgentCaptureState::Pending);
+    assert!(matches!(failed.capture, AgentCaptureState::Ready { .. }));
     assert!(failed.effective_model.is_none());
+    let manifest = capture_manifest(&f.state, &run.run_id);
+    assert!(
+        manifest["in_place"]["skipped"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({"relative_path":"large.bin","reason":"TooLarge"}))
+    );
+    let sources = manifest["sources"].as_array().unwrap();
+    assert!(
+        sources
+            .iter()
+            .any(|source| source["relative_path"] == "README.md")
+    );
+    assert!(
+        sources
+            .iter()
+            .all(|source| source["relative_path"] != "large.bin")
+    );
+}
 
+#[test]
+fn a_closed_project_refuses_provider_start() {
+    let f = Fixture::new();
+    f.inject_configuration();
     let project_path = f.root.join("project");
     std::fs::create_dir_all(project_path.join("specs/Review")).unwrap();
     std::fs::write(project_path.join("specs/Review/README.md"), "# Review\n").unwrap();

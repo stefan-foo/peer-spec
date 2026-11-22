@@ -1475,6 +1475,7 @@ fn without_extensions_acp_sessions_carry_only_peer_specs_server() {
             "denied_reads",
             "mcp_servers",
             "policy_version",
+            "project_write_directory",
             "provider",
             "repository_root",
             "working_directory"
