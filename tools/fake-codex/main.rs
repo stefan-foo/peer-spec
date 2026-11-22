@@ -17,7 +17,7 @@
 //! replaced by `.json`; without one, every request is answered with an empty result. Keys:
 //!
 //! - `log`: a file that gets `spawn <arguments>` once and `request <method>` per request.
-//! - `requests`: a file that gets every received line verbatim.
+//! - `requests`: a JSONL capture of received frames with authentication values removed.
 //!   A `turn/start` line carries the turn's input items in `params.input`: the text, then one
 //!   `{"type":"localImage","path":…}` per image the message attached (composer attachments), so a
 //!   scenario asserts the item and the file at its path from this file. Schema generation must
@@ -248,12 +248,15 @@ impl Server {
     }
 
     fn record(&self, line: &str) {
+        let Ok(mut frame) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
         if let Some(path) = &self.requests {
-            let newline = if line.ends_with('\n') { "" } else { "\n" };
-            append(path, &format!("{line}{newline}"));
+            redact_request_credentials(&mut frame);
+            append(path, &format!("{frame}\n"));
         }
-        if let Ok(frame) = serde_json::from_str::<Value>(line)
-            && let (Some(_), Some(method)) = (frame.get("id"), frame["method"].as_str())
+        if frame.get("id").is_some()
+            && let Some(method) = frame["method"].as_str()
         {
             self.append_log(&format!("request {method}"));
         }
@@ -533,6 +536,41 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+/// The recorder observes real loopback capabilities even in a scripted test. Keep their shape
+/// for assertions while removing the values before a file or a failed assertion can expose them.
+fn redact_request_credentials(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(redact_request_credentials),
+        Value::Object(fields) => {
+            let auth_header = fields
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.eq_ignore_ascii_case("authorization"));
+            for (key, child) in fields {
+                if (auth_header && key == "value") || key.eq_ignore_ascii_case("authorization") {
+                    let label = if child
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("Bearer "))
+                    {
+                        "Bearer [redacted]"
+                    } else {
+                        "[redacted]"
+                    };
+                    *child = Value::from(label);
+                } else if matches!(
+                    key.as_str(),
+                    "apiKey" | "api_key" | "accessToken" | "refreshToken"
+                ) {
+                    *child = Value::from("[redacted]");
+                } else {
+                    redact_request_credentials(child);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
