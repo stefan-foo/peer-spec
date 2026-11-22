@@ -103,26 +103,25 @@ impl LatestDiscovery {
     /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
     /// facts) and announces it on `changes`. While the launch discovery runs, the change waits and
     /// applies to its setup when it settles, which may have read the provider before the change.
-    /// Returns `false`, changing nothing, when no discovery settled with a setup: a setup of one
-    /// provider alone would hide the others, so the caller discovers every provider instead.
-    pub(super) fn update(
-        &self,
-        change: impl FnOnce(&mut AgentSetup) + Send + 'static,
-        changes: &ChangeFeed,
-    ) -> bool {
+    /// Returns the unconsumed change if there is no full setup yet. The caller can discover
+    /// the missing providers and apply the facts it already has before publishing the setup.
+    pub(super) fn update<F>(&self, change: F, changes: &ChangeFeed) -> Option<F>
+    where
+        F: FnOnce(&mut AgentSetup) + Send + 'static,
+    {
         {
             let mut slot = recover_lock(&self.slot);
             match &mut slot.state {
                 State::Scheduled | State::Running(_) => {
                     slot.queued.push(Box::new(change));
-                    return true;
+                    return None;
                 }
                 State::Settled(Some(setup)) => change(setup),
-                State::NotStarted | State::Settled(None) => return false,
+                State::NotStarted | State::Settled(None) => return Some(change),
             }
         }
         changes.publish(ChangeKind::AgentSetupChanged {});
-        true
+        None
     }
 
     /// Cancels a running launch discovery (shutdown); a scheduled one never starts, so its
