@@ -145,7 +145,7 @@ pub(in crate::agent) fn discover(
             }
             Some(Transport::Server) => {
                 let lease = checkout(state, &executable, cancellation)?;
-                server::catalog::models(&lease.server)?
+                server::catalog::models(&lease.server, None, cancellation)?
                     .into_iter()
                     .map(|entry| entry.model)
                     .collect()
@@ -296,7 +296,11 @@ pub(in crate::agent) fn turn(
             ));
         }
         let lease = checkout(state, &executable, stop.cancellation())?;
-        let models = server::catalog::models(&lease.server)?;
+        let models = server::catalog::models(
+            &lease.server,
+            Some(&configuration.model.model_id),
+            stop.cancellation(),
+        )?;
         // A server that lists no model has no connected backend: it is not signed in.
         if models.is_empty() {
             return Err(crate::agent::turn_failure(
