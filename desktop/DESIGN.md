@@ -402,6 +402,7 @@ unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside 
 stroked Phosphor weight (1.5 px at 16 px) in `Icon.tsx`: the paperclip, design controls (with the design bar's Export, `square.and.arrow.up`), plain
 answer-only question mark, checked approval shield and open approval lock. Ask keeps the closed
 Phosphor lock. The answer-only question mark is 14 px inside Send; the ordinary arrow stays 12 px.
+The composer uses the Phosphor Microphone glyph for on-device dictation.
 To add another vendored glyph, copy its `regular` and `fill` paths from the package's
 `dist/defs/<Name>.es.js`.
 

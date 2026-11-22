@@ -57,6 +57,11 @@ const textIs = (window, text) => window.waitUntil(`composer text ${JSON.stringif
   window.evaluate(`document.querySelector(${JSON.stringify(INPUT)})?.value === ${JSON.stringify(text)}`));
 
 async function begin(window, count) {
+  const iconOnly = await window.evaluate(`(() => {
+    const button = document.querySelector('button[aria-label="Dictate"]');
+    return button?.textContent.trim() === "" && !!button.querySelector('svg[aria-hidden="true"]');
+  })()`);
+  if (!iconOnly) throw new StepFailure("The idle dictation control does not show a microphone icon with an accessible name.");
   await window.clickByName("Dictate", { role: "button" });
   await window.waitUntil("the next local dictation to start", () => window.evaluate(`window.testDictationSessions.length === ${count}`));
 }
@@ -89,7 +94,9 @@ export async function run(app) {
   await window.type("Keep old tail");
   await textIs(window, "Keep old tail");
   await window.evaluate(`document.querySelector(${JSON.stringify(INPUT)}).setSelectionRange(5, 8)`);
+  await window.screenshot("01-composer-microphone");
   await begin(window, 1);
+  await window.screenshot("02-dictation-listening");
   await window.evaluate('window.testDictationSessions[0].hear("new")');
   await textIs(window, "Keep old tail");
   await window.clickByName("Finish dictation", { role: "button" });

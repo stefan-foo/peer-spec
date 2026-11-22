@@ -1,4 +1,4 @@
-import { Button } from "../../components";
+import { Button, Icon, IconButton } from "../../components";
 import type { useComposerDictation } from "./useComposerDictation";
 
 export function DictationControls({
@@ -9,6 +9,19 @@ export function DictationControls({
   disabled: boolean;
 }) {
   const { phase, pack, begin, cancel, finish } = dictation;
+  if (phase === "idle" && !pack) {
+    return (
+      <IconButton
+        size="small"
+        variant="borderless"
+        label="Dictate"
+        tooltipLabel="Dictate on this device"
+        icon={<Icon name="dictate" size={14} />}
+        disabled={disabled}
+        onClick={() => void begin("check")}
+      />
+    );
+  }
   const waiting = phase === "checking" || phase === "installing" || phase === "finishing";
   let label = "Dictate";
   if (phase === "checking") label = "Checking speech…";
@@ -23,7 +36,7 @@ export function DictationControls({
         size="small"
         variant="borderless"
         disabled={disabled || waiting}
-        title={phase === "idle" && !pack ? "Dictate on this device" : label}
+        title={label}
         onClick={() => {
           if (phase === "listening") void finish();
           else void begin(pack?.kind === "install" ? "install" : "check");
