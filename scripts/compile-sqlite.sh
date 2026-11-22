@@ -27,6 +27,7 @@ read_manifest_value() {
 }
 
 expected_version=$(read_manifest_value SQLITE_VERSION)
+expected_version_number=$(read_manifest_value SQLITE_VERSION_NUMBER)
 expected_source_id=$(read_manifest_value SQLITE_SOURCE_ID)
 expected_c_sha3=$(read_manifest_value SQLITE3_C_SHA3_256)
 actual_c_sha3=$(openssl dgst -sha3-256 "$source_dir/sqlite3.c" | awk '{print $NF}')
@@ -35,8 +36,8 @@ test "$actual_c_sha3" = "$expected_c_sha3" || {
   exit 2
 }
 
-grep -q "SQLITE_VERSION_NUMBER 3053004" "$source_dir/sqlite3.h" || {
-  printf 'Vendored sqlite3.h is not SQLite 3.53.4.\n' >&2
+grep -Eq "^#define SQLITE_VERSION_NUMBER +${expected_version_number}$" "$source_dir/sqlite3.h" || {
+  printf 'Vendored sqlite3.h does not match SQLite %s (%s).\n' "$expected_version" "$expected_version_number" >&2
   exit 2
 }
 
@@ -92,7 +93,7 @@ libdir=\${prefix}/lib
 includedir=\${prefix}/include
 
 Name: sqlite3
-Description: SQLite 3.53.4 vendored static build for Peer Spec
+Description: SQLite $expected_version vendored static build for Peer Spec
 Version: $expected_version
 Libs: -L\${libdir} -lsqlite3
 Cflags: -I\${includedir}

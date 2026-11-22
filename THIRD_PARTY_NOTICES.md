@@ -1,22 +1,14 @@
 # Third-party notices
 
-Peer Spec ships the local renderer resources and the pinned Rust/SQLite build
-listed below. The exact Rust package/version/license inventory is
-`vendor/rust-license-inventory.tsv`; the consolidated license and notice text
-is `vendor/RUST_NOTICES.txt`. Both are generated from the committed
-`Cargo.lock`. The application lock has 120 registry packages and the isolated
-UniFFI generator lock has 80 registry packages. Both exact OSV batch audits
-returned zero advisory IDs and zero missing license expressions:
+Peer Spec ships the local renderer resources and the pinned Rust/SQLite components
+listed below. The release inventory tool reads the committed lockfiles and writes the
+target's third-party notices, exact Rust inventory and SBOM into its release directory.
+See [the inventory tool](scripts/release-inventory.py) and
+[the November 22 dependency review](supply-chain/reviews/2026-11-22-harness-dependencies.md).
 
-- `vendor/rust-osv-audit.txt`
-- `vendor/uniffi-generator-osv-audit.txt`
-The exact Cargo metadata, OSV query/result JSON, and generator license
-inventory used for this review are retained under `vendor/build-metadata/`.
-The app bundle copies `RUST_NOTICES.txt` into its third-party notices so every
-Rust registry package attribution and license text ships with the app.
-The metadata is regenerated with locked offline manifests; its absolute build
-directory fields are audit provenance and are not runtime paths.
-
+The September M1 inventory, notices and OSV results are retained as historical evidence in
+`vendor/build-metadata/`, `vendor/rust-license-inventory.tsv`, `vendor/RUST_NOTICES.txt`,
+and the accompanying audit files.
 
 The build is offline after dependencies are present in Cargo's cache. Runtime
 builds do not download crates or JavaScript, start Node, or fetch a renderer
@@ -28,8 +20,8 @@ The application directly pins these crates in `Cargo.toml`:
 
 | Crate | Version | License expression | Responsibility |
 | --- | --- | --- | --- |
-| `rusqlite` | 0.40.2 | MIT | SQLite access; `bundled` feature is linked to the reviewed vendored SQLite prefix. |
-| `pulldown-cmark` | 0.13.4 | MIT | Markdown parsing. |
+| `rusqlite` | 0.41.0 | MIT | SQLite access; `bundled` feature is linked to the reviewed vendored SQLite prefix. |
+| `pulldown-cmark` | 0.13.6 | MIT | Markdown parsing. |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 | Typed Rust/FFI data serialization. |
 | `serde_json` | 1.0.151 | MIT OR Apache-2.0 | JSON values at owned boundaries. |
 | `sha2` | 0.11.0 | MIT OR Apache-2.0 | SHA-256 source/object identities. |
@@ -70,9 +62,9 @@ replaced by vendor JavaScript.
 
 ## SQLite
 
-`vendor/sqlite` contains the official SQLite 3.53.4 amalgamation and headers.
+`vendor/sqlite` contains the official SQLite 3.54.1 amalgamation and headers.
 SQLite source is public domain. `SOURCE-MANIFEST.txt` records the official
-archive URL, archive SHA-256, source SHA3-256/SHA-256, source ID and header
+archive URL, archive SHA3-256/SHA-256, source SHA3-256/SHA-256, source ID and header
 hashes. The `libsqlite3-sys` wrapper license is retained in
 `libsqlite3-sys-wrapper-LICENSE`.
 
