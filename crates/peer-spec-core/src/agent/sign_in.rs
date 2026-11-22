@@ -309,15 +309,25 @@ impl Workbench {
             &self.agent_setup_directory()?,
             &cancellation.into(),
         )?;
-        let replacement = status.clone();
-        let unapplied = self.agents.latest_discovery.update(
-            move |setup| super::replace_status(setup, &replacement),
-            self.core.changes(),
-        );
-        if unapplied.is_some() {
-            self.discover_agent_with_cancellation(cancellation)?;
+        // The account is observed after the provider confirms the mutation, which can take
+        // minutes. An intervening Check again saw the account before it changed. Order this
+        // result by completion, but never attribute it to a different selected program.
+        let latest = &self.agents.latest_discovery;
+        let read = latest.next_read();
+        let current_program = persistence::settings_at(self.core.directory())?.program(provider)?;
+        if current_program != settings.program(provider)? {
+            return self.refresh_sign_in(provider, cancellation);
         }
-        Ok(status)
+        let (accepted, needs_setup) = latest.update(read, status, None, self.core.changes());
+        if !needs_setup {
+            return Ok(accepted);
+        }
+        let setup = self.discover_agent_read(read, cancellation)?;
+        Ok(setup
+            .providers
+            .into_iter()
+            .find(|entry| entry.provider == provider)
+            .expect("a full discovery includes the signed-in provider"))
     }
 }
 

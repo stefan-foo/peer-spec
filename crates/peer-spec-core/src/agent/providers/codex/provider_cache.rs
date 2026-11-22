@@ -33,9 +33,10 @@
 //!
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! entries, never across hashing, file reads or provider processes; two concurrent misses may both
-//! run the same check, and either result is kept.
+//! run the same check; model reads retain the newest observation when completions arrive out of order.
 use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
+use crate::agent::providers::model_reads::{self, ModelObservation};
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
     AgentConfiguration, AgentModel, SessionSwitches,
@@ -62,7 +63,7 @@ pub(crate) struct ProviderCache {
 
 #[derive(Default)]
 struct CacheState {
-    discoveries: HashMap<DiscoveryKey, Vec<AgentModel>>,
+    discoveries: HashMap<DiscoveryKey, ModelObservation<Vec<AgentModel>>>,
     protocols: HashSet<(ProgramIdentity, ProtocolContract)>,
     /// Whether each checked program's protocol schema lists `thread/fork` (SPEC-033), recorded
     /// by every passed protocol check.
@@ -117,6 +118,7 @@ impl ProviderCache {
         scratch: &Path,
         stop: &StopCheckpoint,
     ) -> Result<Vec<AgentModel>, WorkbenchError> {
+        let read = model_reads::next_read();
         let executable = Path::new(&configuration.executable_path);
         verify_binary(executable)?;
         let key = DiscoveryKey {
@@ -125,16 +127,17 @@ impl ProviderCache {
             cwd: cwd.to_owned(),
         };
         if let Some(models) = self.lock().discoveries.get(&key) {
-            return Ok(models.clone());
+            return Ok(models.models.clone());
         }
         let discovery =
             policy::discover(executable, cwd, scratch, &configuration.switches(), stop)?;
-        let mut state = self.lock();
-        if state.discoveries.len() >= ENTRY_LIMIT {
-            state.discoveries.clear();
-        }
-        state.discoveries.insert(key, discovery.models.clone());
-        Ok(discovery.models)
+        Ok(model_reads::record(
+            &mut self.lock().discoveries,
+            ENTRY_LIMIT,
+            key,
+            read,
+            discovery.models,
+        ))
     }
 
     /// The cached model list for `configuration` in `cwd`, without hashing the executable, reading
@@ -152,7 +155,10 @@ impl ProviderCache {
             configuration,
             cwd: cwd.to_owned(),
         };
-        self.lock().discoveries.get(&key).cloned()
+        self.lock()
+            .discoveries
+            .get(&key)
+            .map(|entry| entry.models.clone())
     }
 
     /// The cached model list for the current executable and configuration from whichever working
@@ -172,7 +178,7 @@ impl ProviderCache {
             .iter()
             .filter(|(key, _)| key.executable == executable && key.configuration == configuration)
             .min_by(|(left, _), (right, _)| left.cwd.cmp(&right.cwd))
-            .map(|(_, models)| models.clone())
+            .map(|(_, entry)| entry.models.clone())
     }
 
     /// The executable identity (from an already memoized digest only) and the configuration
@@ -267,21 +273,23 @@ impl ProviderCache {
     /// executable and configuration reuses it.
     pub(in crate::agent) fn record_discovery(
         &self,
+        read: u64,
         configuration: &AgentConfiguration,
         cwd: &Path,
-        models: &[AgentModel],
-    ) -> Result<(), WorkbenchError> {
+        models: Vec<AgentModel>,
+    ) -> Result<Vec<AgentModel>, WorkbenchError> {
         let key = DiscoveryKey {
             executable: self.executable_identity(Path::new(&configuration.executable_path))?,
             configuration: configuration_digest(&configuration.switches())?,
             cwd: cwd.to_owned(),
         };
-        let mut state = self.lock();
-        if state.discoveries.len() >= ENTRY_LIMIT {
-            state.discoveries.clear();
-        }
-        state.discoveries.insert(key, models.to_vec());
-        Ok(())
+        Ok(model_reads::record(
+            &mut self.lock().discoveries,
+            ENTRY_LIMIT,
+            key,
+            read,
+            models,
+        ))
     }
 
     fn executable_identity(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {

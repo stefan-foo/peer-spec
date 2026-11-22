@@ -32,6 +32,7 @@ impl Fixture {
     fn models(&self, cache: &ClaudeModelCache, freshness: Freshness) -> ClaudeModels {
         cache
             .models(
+                None,
                 &self.executable,
                 &self.folder,
                 &self.folder,
@@ -104,6 +105,35 @@ fn discovery_is_cached_by_program_identity_and_refreshed_on_request() {
     assert!(cache.known(&fixture.settings()).is_some());
 }
 
+/// A focus check republishes cached models; an earlier refresh that subsequently completes
+/// must leave the same list available to new composers and turns.
+#[test]
+fn a_late_refresh_keeps_the_models_a_newer_status_read_accepted() {
+    let fixture = Fixture::new(json!({}));
+    let cache = ClaudeModelCache::default();
+    let current = fixture.models(&cache, Freshness::Cached);
+    let earlier = model_reads::next_read();
+    let settings_read = |read, freshness| {
+        cache
+            .models(
+                Some(read),
+                &fixture.executable,
+                &fixture.folder,
+                &fixture.folder,
+                freshness,
+                &Cancellation::new(),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        settings_read(model_reads::next_read(), Freshness::Cached),
+        current
+    );
+    fake_provider::write_script(&fixture.executable, &json!({"discovery":"refuse"}));
+    assert_eq!(settings_read(earlier, Freshness::Refresh), current);
+    assert_eq!(cache.known(&fixture.settings()), Some(current));
+}
+
 /// The key covers the discovery invocation: an entry for the same program under another
 /// invocation is a miss, and the digest changes with the environment discovery adds.
 #[test]
@@ -119,7 +149,10 @@ fn discovery_is_cached_by_the_discovery_invocation() {
             program,
             configuration: "another invocation",
         },
-        ClaudeModels::curated("stale".into()),
+        ModelObservation {
+            read: model_reads::next_read(),
+            models: ClaudeModels::curated("stale".into()),
+        },
     );
     let models = fixture.models(&cache, Freshness::Cached);
     assert_eq!(models.source, ModelSource::Program);
@@ -177,6 +210,7 @@ fn a_status_without_a_program_to_ask_reports_the_curated_list_and_why() {
     let read = |status: ProviderStatus| {
         let (status, models) = cache
             .for_status(
+                model_reads::next_read(),
                 status,
                 &fixture.folder,
                 Freshness::Cached,

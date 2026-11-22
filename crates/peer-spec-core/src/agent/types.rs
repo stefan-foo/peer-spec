@@ -573,7 +573,7 @@ impl AgentModel {
     }
 }
 /// Explicit setup result; absence or verification failure never starts a turn.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSetup {
     pub available: bool,
