@@ -877,6 +877,17 @@ fn claim_job(
     }
     tx.execute("UPDATE editing_specs SET last_dispatch_order=(SELECT MAX(last_dispatch_order)+1 FROM editing_specs) WHERE specification_id=?1",[id])?;
     let mut frozen = persistence::admission(&tx, &job.job_id)?;
+    // Older queued follow-ups recorded their predecessor but did not freeze its review boundary.
+    // A predecessor with a published proposal keeps that boundary even if review settled meanwhile.
+    let revises_proposal: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_result_receipts r
+         ON r.run_id=j.supersedes_job_id WHERE j.id=?1 AND r.proposal_id IS NOT NULL)",
+        [&job.job_id],
+        |row| row.get(0),
+    )?;
+    if revises_proposal {
+        frozen.require_revision_review();
+    }
     frozen.dispatch_generation(view.generation);
     if job.mode == EditingMode::SingleWorker {
         frozen.use_worker_context();

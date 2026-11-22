@@ -396,6 +396,7 @@ impl Manifest {
                     action: request.action,
                 }),
             selected_refinement_proposal_id: self.selected_refinement_proposal_id.clone(),
+            pending_review_revision: self.pending_review_revision,
         }
     }
 
@@ -886,6 +887,10 @@ pub(super) struct Manifest {
     prior_proposals_omitted: i64,
     selected_refinement_proposal_id: Option<String>,
     selected_refinement: Option<CapturedRefinement>,
+    /// An implicit follow-up to a job awaiting review keeps its changes in review. It does
+    /// not explicitly select the proposal, so a later rejection still takes effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pending_review_revision: bool,
     action: AgentAction,
     /// The discussion's access, read at admission and kept for the whole run (SPEC-035 D1).
     /// Older captures have none and read [`Self::legacy_automatic_approval`] instead.
@@ -1094,6 +1099,8 @@ pub(super) struct FrozenInput {
 #[derive(Deserialize)]
 pub(super) struct CaptureIdentity {
     pub selected_refinement_proposal_id: Option<String>,
+    #[serde(default)]
+    pending_review_revision: bool,
     pub action: AgentAction,
     #[serde(default)]
     access: Option<CapturedAccess>,
@@ -1186,6 +1193,7 @@ impl CaptureIdentity {
             .as_ref()
             .map_or(self.legacy_automatic_approval, CapturedAccess::applies_copy)
             || self.selected_refinement_proposal_id.is_some()
+            || self.pending_review_revision
             || self.design_request.as_ref().is_some_and(|request| {
                 request.action == crate::design::requests::DesignAction::Variations
             })
@@ -1280,7 +1288,7 @@ impl FrozenInput {
 
     /// Whether a specification discussion's turn edits the real specification folder (SPEC-035
     /// D5): a turn on this device's own specification edits in place unless its result requires
-    /// review (a variation or explicit proposal refinement). A joined specification
+    /// review (a variation or a pending or explicitly selected proposal revision). A joined specification
     /// ([`crate::collaboration::replica::is_joined`]) is its host's: the turn works in a copy whose
     /// change is applied when the turn ends ([`CaptureIdentity::applies_edits_automatically`]),
     /// which sends a guest replica's change to the host; a shared copy in the person's checkout
@@ -1571,6 +1579,10 @@ impl FrozenInput {
             .as_ref()
             .is_some_and(|o| o.fresh_context)
     }
+    pub(super) fn require_revision_review(&mut self) {
+        self.manifest.pending_review_revision = true;
+    }
+
     pub(super) fn queue_dependency(&mut self, requested: Option<&str>) {
         self.manifest.requested_queue_dependency = requested.map(str::to_owned);
     }
@@ -2321,6 +2333,7 @@ pub(super) fn freeze_prepared(
             prior_proposals_omitted,
             selected_refinement_proposal_id: refinement_proposal_id.map(str::to_owned),
             selected_refinement: None,
+            pending_review_revision: false,
             action,
             access: Some(CapturedAccess::Current {
                 mode: access.mode(),
