@@ -94,12 +94,12 @@ else:
         source = self.root / 'vendor/sqlite'
         source.mkdir(parents=True)
         (source / 'sqlite3.c').write_text('reviewed-source-id\n')
-        (source / 'sqlite3.h').write_text('#define SQLITE_VERSION_NUMBER 3053004\n')
+        (source / 'sqlite3.h').write_text('#define SQLITE_VERSION_NUMBER 3054001\n')
         (source / 'sqlite3ext.h').write_text('fixture\n')
         checksum = subprocess.check_output(['openssl', 'dgst', '-sha3-256',
                                             str(source / 'sqlite3.c')], text=True).split()[-1]
         (source / 'SOURCE-MANIFEST.txt').write_text(
-            f'SQLITE_VERSION=3.53.4\nSQLITE_SOURCE_ID=reviewed-source-id\nSQLITE3_C_SHA3_256={checksum}\n')
+            f'SQLITE_VERSION=3.54.1\nSQLITE_VERSION_NUMBER=3054001\nSQLITE_SOURCE_ID=reviewed-source-id\nSQLITE3_C_SHA3_256={checksum}\n')
         options = self.root / 'tools/sqlite-build/reviewed-options.txt'
         options.parent.mkdir(parents=True)
         options.write_bytes((ROOT / 'tools/sqlite-build/reviewed-options.txt').read_bytes())
