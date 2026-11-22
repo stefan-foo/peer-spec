@@ -105,12 +105,12 @@ export async function run(app) {
   }
   const normalize = (value) => value.replaceAll("\\", "/").toLowerCase();
   const wireText = normalize(text);
-  if ([app.projectDirectory, app.runDirectory, app.dataDirectory, attachment].some((path) => wireText.includes(normalize(path))) ||
+  const data = realpathSync.native(join(app.runDirectory, "data"));
+  if ([app.projectDirectory, app.runDirectory, data, attachment].some((path) => wireText.includes(normalize(path))) ||
       /file:\/\/|(?:^|\/)attachments\/|specification \(direct writes|project \(direct writes|make requested changes directly/i.test(wireText) ||
       blocks.some((block) => !["text", "image"].includes(block.type) || "uri" in block || "path" in block)) {
     throw new StepFailure("The Antigravity prompt exposed a local path or direct-write instructions.");
   }
-  const data = realpathSync.native(app.dataDirectory);
   for (const { params } of sessions) {
     const cwd = realpathSync.native(params.cwd);
     const privateWorkspaces = ["google", "api-key"].map((account) => join("antigravity", account, "workspace"));
