@@ -240,7 +240,7 @@ impl InlineChatDefaults {
     }
 }
 
-/// The most entries either list of [`ModelVisibility`] keeps.
+/// The most reasoning levels per model, also the limit of the former shown-model list.
 pub const MAX_SHOWN_CHOICES: usize = 64;
 
 /// The reading font of documents and discussion messages (REQ-094.3). Interfaces map each to
