@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { InlineNotice } from "../../components/InlineNotice";
 import { mount, queryOf } from "../../components/mountForTest";
+import { DictationSettings } from "../settings/DictationSettings";
 import { DictationControls } from "./DictationControls";
 import { localDictationSupport } from "./localDictation";
 import { type Projection } from "./mentionProjection";
@@ -53,11 +54,16 @@ function prepare() {
     complete = resolve;
   });
   const end = vi.fn<(discard: boolean) => Promise<void>>().mockResolvedValue(undefined);
-  vi.mocked(localDictationSupport).mockResolvedValue({ kind: "ready", start: () => ({ result, end }) });
+  vi.mocked(localDictationSupport).mockResolvedValue({
+    recognizer: { source: "browser", language: navigator.language, start: () => ({ result, end }) },
+    pack: "installed",
+    windowsFailure: null,
+  });
   return { complete, end };
 }
 
 async function choose(container: HTMLElement, label: string) {
+  await act(async () => {});
   const button = Array.from(container.querySelectorAll("button")).find(
     (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent) === label,
   );
@@ -147,28 +153,53 @@ it("removes the entire reference chip when dictated text replaces a partial sele
   }
 });
 
-it("shows one dismissal during speech setup and announces a successful installation as information", async () => {
+it("keeps setup in Settings and enables the mounted microphone after the installation is verified", async () => {
+  const recording = prepare();
   const install = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
-  vi.mocked(localDictationSupport).mockResolvedValue({ kind: "install", install, windows: null });
-  const app = mount(h(Editor, { owner: draft("") }));
+  vi.mocked(localDictationSupport).mockResolvedValueOnce({
+    recognizer: null,
+    pack: { install },
+    windowsFailure: null,
+  });
+  const owner = draft("untouched draft");
+  const app = mount(h(Editor, { owner }));
   try {
+    await act(async () => {});
+    const mic = queryOf(app.container, 'button[aria-label="Dictate"]', HTMLButtonElement);
+    expect(mic.getAttribute("aria-disabled")).toBe("true");
+    expect(mic.getAttribute("aria-description")).toContain("Settings → General → Dictation");
+    expect(app.container.querySelector('[role="status"], [role="alert"]')).toBeNull();
+    expect(app.container.querySelectorAll("button")).toHaveLength(1);
     await choose(app.container, "Dictate");
-    expect(app.container.querySelector('[role="status"]')?.textContent).toContain(navigator.language);
-    const dismissals = Array.from(app.container.querySelectorAll("button")).filter(
-      (button) => (button.getAttribute("aria-label") ?? button.textContent) === "Dismiss",
-    );
-    expect(dismissals).toHaveLength(1);
-    await choose(app.container, "Install speech pack");
-    expect(install).toHaveBeenCalledOnce();
-    expect(app.container.querySelector('[role="status"]')?.textContent).toContain("Speech pack installed.");
-    expect(app.container.querySelector('[role="alert"]')).toBeNull();
+    expect(install).not.toHaveBeenCalled();
+    const settings = mount(h(DictationSettings));
+    try {
+      await choose(settings.container, "Install speech pack");
+      expect(install).toHaveBeenCalledOnce();
+      expect(mic.hasAttribute("aria-disabled")).toBe(false);
+      expect(settings.container.textContent).toContain("On-device speech pack installed");
+      expect(owner.getProjection().text).toBe("untouched draft");
+      expect(recording.end).not.toHaveBeenCalled();
+    } finally {
+      settings.unmount();
+    }
   } finally {
     app.unmount();
   }
 });
 
 it("announces microphone failures and keeps the draft available", async () => {
-  vi.mocked(localDictationSupport).mockRejectedValue(new Error("Microphone access denied."));
+  vi.mocked(localDictationSupport).mockResolvedValue({
+    recognizer: {
+      source: "browser",
+      language: navigator.language,
+      start: () => {
+        throw new Error("Microphone access denied.");
+      },
+    },
+    pack: "installed",
+    windowsFailure: null,
+  });
   const owner = draft("unsent");
   const app = mount(h(Editor, { owner }));
   try {
@@ -177,5 +208,32 @@ it("announces microphone failures and keeps the draft available", async () => {
     expect(owner.getProjection().text).toBe("unsent");
   } finally {
     app.unmount();
+  }
+});
+
+it("shows a failed Windows discovery in Settings and offers another check before suggesting installation", async () => {
+  vi.mocked(localDictationSupport)
+    .mockResolvedValueOnce({
+      recognizer: null,
+      pack: "unavailable",
+      windowsFailure: "The recognizer list could not be read.",
+    })
+    .mockResolvedValueOnce({
+      recognizer: { source: "windows", language: "en-US", start: vi.fn() },
+      pack: "unavailable",
+      windowsFailure: null,
+    });
+  const settings = mount(h(DictationSettings));
+  try {
+    await act(async () => {});
+    expect(settings.container.textContent).toContain("Couldn’t check installed Windows speech languages.");
+    expect(settings.container.textContent).toContain("The recognizer list could not be read.");
+    expect(settings.container.textContent).not.toContain("Language options");
+    await choose(settings.container, "Check again");
+    expect(settings.container.textContent).toContain(
+      "Dictation uses the installed Windows speech recognizer",
+    );
+  } finally {
+    settings.unmount();
   }
 });

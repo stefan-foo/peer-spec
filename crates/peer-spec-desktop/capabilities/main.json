@@ -176,6 +176,7 @@
     "allow-preview-discussion-deletion",
     "allow-delete-discussion",
     "allow-open-discussion-window",
+    "allow-available-windows-dictation-language",
     "allow-recognize-local-dictation",
     "allow-end-local-dictation",
     "allow-start-chat-draft",

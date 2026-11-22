@@ -12,6 +12,7 @@ import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
 import { AgentPage } from "./AgentPage";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
+import { dictationSearchTerms } from "./DictationSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
@@ -59,6 +60,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Light",
       "Dark",
       "Reading",
+      ...dictationSearchTerms,
       "Font",
       "Size",
       "Line width",
