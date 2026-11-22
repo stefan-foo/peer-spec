@@ -320,6 +320,9 @@ impl Workbench {
             admission,
             true,
         )?;
+        if revises.is_some() {
+            frozen.require_revision_review();
+        }
         frozen.prepare_queued(mode, selected_options.clone())?;
         frozen.queue_dependency(requires);
         frozen.correct(correction);
