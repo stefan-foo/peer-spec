@@ -225,6 +225,8 @@ in a selected row in `--text-2`, and do not set amber text on a hovered row. `--
 | `--color-information`                    | secondary text                 | secondary text                 | Swift: `Color.secondary`                               |
 | `--color-notice-fill`                    | `rgba(0,0,0,.035)`             | `rgba(255,255,255,.035)`       | Swift: `primary.opacity(0.035)`                        |
 
+Use ordinary text for first-time setup, empty lists and progress. Use red when an action failed or data is invalid. Explain what happened and give the next action when one is available.
+
 Notice border: severity color at 24 percent (65 percent in increased contrast), 1 px.
 
 ## Elevation and layers

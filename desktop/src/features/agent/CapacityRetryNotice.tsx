@@ -31,18 +31,17 @@ export function CapacityRetryNotice({
     }
   }
 
+  const retrying = busy || retry.remaining_seconds === 0;
   return (
     <div className="agent-capacity-retry">
-      <InlineNotice severity="warning" density="compact">
+      <InlineNotice severity="information" density="compact">
         {retry.message}
       </InlineNotice>
       <div className="agent-capacity-retry-actions">
-        <span role="status">
-          {busy || retry.remaining_seconds === 0
-            ? "Retrying…"
-            : `Retrying in ${String(retry.remaining_seconds)}s`}
+        <span role={retrying ? "status" : "timer"}>
+          {retrying ? "Retrying…" : `Retrying in ${String(retry.remaining_seconds)}s`}
         </span>
-        <Button size="small" variant="borderless" disabled={busy} onClick={() => void retryNow()}>
+        <Button size="small" variant="borderless" disabled={retrying} onClick={() => void retryNow()}>
           <Icon name="refresh" size={12} />
           Retry now
         </Button>

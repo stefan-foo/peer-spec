@@ -23,10 +23,12 @@ describe("capacity retry notice", () => {
   it("shows the exact error and follows the core countdown without submitting a request", () => {
     view = mount(notice(10));
     expect(view.container.textContent).toContain(message);
-    expect(view.container.textContent).toContain("Retrying in 10s");
+    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 10s");
+    expect(query(view.container, '[data-severity="information"]').textContent).toContain(message);
     view.rerender(notice(9));
-    expect(view.container.textContent).toContain("Retrying in 9s");
+    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 9s");
     view.rerender(notice(0));
+    expect(query(view.container, "button").hasAttribute("disabled")).toBe(true);
     expect(view.container.textContent).toContain("Retrying…");
     expect(retryCapacityRun).not.toHaveBeenCalled();
   });
@@ -53,7 +55,7 @@ describe("capacity retry notice", () => {
       click(button);
       await Promise.resolve();
     });
-    expect(view.container.textContent).toContain("The retry is no longer pending.");
+    expect(query(view.container, '[role="alert"]').textContent).toContain("The retry is no longer pending.");
     expect(query(view.container, "button").hasAttribute("disabled")).toBe(false);
   });
 });

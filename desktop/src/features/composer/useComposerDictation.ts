@@ -6,6 +6,8 @@ import { type DictationRecording, type DictationSupport, localDictationSupport }
 import { type Projection, editProjectionAt } from "./mentionProjection";
 
 type Pack = Exclude<DictationSupport, { kind: "ready" }>;
+type DictationNotice = { severity: "information" | "error"; message: string };
+
 type Phase = "idle" | "checking" | "installing" | "listening" | "finishing";
 
 interface Attempt {
@@ -22,7 +24,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
   const caret = useRef<{ projection: Projection; position: number; owner: ProjectionEditor } | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [pack, setPack] = useState<Pack | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<DictationNotice | null>(null);
 
   const discard = () => {
     const pending = active.current;
@@ -42,7 +44,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
       discard();
       setPhase("idle");
       setPack(null);
-      setNotice("");
+      setNotice(null);
     };
   }, [editor, projection, blocked]);
 
@@ -50,7 +52,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
     discard();
     setPhase("idle");
     setPack(null);
-    setNotice("");
+    setNotice(null);
     field.current?.focus();
   };
 
@@ -65,7 +67,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
     };
     active.current = attempt;
     setPhase(choice === "install" ? "installing" : "checking");
-    setNotice("");
+    setNotice(null);
     try {
       if (choice === "install" && pack?.kind === "install") {
         const installed = await pack.install();
@@ -73,8 +75,8 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
         if (installed) setPack(null);
         setNotice(
           installed
-            ? "Speech pack installed. Select Dictate when you’re ready."
-            : "The speech pack could not be installed.",
+            ? { severity: "information", message: "Speech pack installed." }
+            : { severity: "error", message: "Couldn’t install the speech pack." },
         );
         return;
       }
@@ -85,11 +87,13 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
       if (active.current !== attempt) return;
       if (support.kind !== "ready") {
         setPack(support);
-        setNotice(
-          support.kind === "install"
-            ? "Download the " + navigator.language + " speech pack to dictate on this device."
-            : "The " + navigator.language + " speech pack is downloading. Check again when it finishes.",
-        );
+        setNotice({
+          severity: "information",
+          message:
+            support.kind === "install"
+              ? `Install the ${navigator.language} speech pack for on-device dictation.`
+              : `Downloading the ${navigator.language} speech pack.`,
+        });
         return;
       }
       setPack(null);
@@ -98,7 +102,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
       const transcript = (await attempt.recording.result).trim();
       if (active.current !== attempt || attempt.owner.getProjection() !== attempt.original) return;
       if (!transcript) {
-        setNotice("No speech was recognized.");
+        setNotice({ severity: "information", message: "No speech detected." });
         target.focus();
         return;
       }
@@ -114,7 +118,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
         target.focus();
       }
     } catch (error) {
-      if (active.current === attempt) setNotice(describeFailure(error));
+      if (active.current === attempt) setNotice({ severity: "error", message: describeFailure(error) });
     } finally {
       if (active.current === attempt) {
         active.current = null;
@@ -133,7 +137,7 @@ export function useComposerDictation(editor: ProjectionEditor, projection: Proje
       if (active.current !== attempt) return;
       discard();
       setPhase("idle");
-      setNotice(describeFailure(error));
+      setNotice({ severity: "error", message: describeFailure(error) });
     }
   };
 

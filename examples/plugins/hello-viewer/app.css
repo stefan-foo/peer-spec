@@ -30,6 +30,7 @@
 }
 
 .error p {
+  color: var(--ps-text-2);
   margin: var(--ps-space-1) 0 0;
   font-family: var(--ps-font-mono);
 }

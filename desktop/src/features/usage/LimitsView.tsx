@@ -47,7 +47,7 @@ export function LimitsView({
 }): ReactElement {
   const now = useMinuteClock();
   const model = limitsModel(provider, state.limits, now);
-  const failure = state.failure ?? model.failure;
+  const notice = state.failure === null ? model.failure : { text: state.failure, tone: "error" };
   const heading = model.buckets.length > 1;
   // Nothing was read yet and a read is running: say so instead of "Unavailable".
   const reading = state.refreshing && (state.limits === null || state.limits.state === "Unread");
@@ -87,9 +87,9 @@ export function LimitsView({
           {model.freshness}
         </p>
       )}
-      {failure !== null && (
-        <p className="usage-limits-failure" role="status">
-          {failure}
+      {notice !== null && (
+        <p className="usage-limits-notice" data-tone={notice.tone} role="status">
+          {notice.text}
         </p>
       )}
     </div>

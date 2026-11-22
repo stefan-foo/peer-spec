@@ -271,8 +271,12 @@
   color: var(--color-warning);
 }
 
-.usage-limits-failure {
+.usage-limits-notice {
   font-size: var(--font-size-caption);
-  color: var(--color-error);
+  color: var(--color-text-secondary);
   user-select: text;
+}
+
+.usage-limits-notice[data-tone="error"] {
+  color: var(--color-error);
 }

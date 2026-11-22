@@ -85,7 +85,10 @@ export function ProviderDetails({
         </InlineNotice>
       )}
       {enabled && view.guidance !== null && (
-        <InlineNotice severity="warning" title={`${name}: ${view.label.toLowerCase()}`}>
+        <InlineNotice
+          severity={status.state === "NotInstalled" ? "information" : "warning"}
+          title={`${name}: ${view.label.toLowerCase()}`}
+        >
           {view.guidance}
         </InlineNotice>
       )}

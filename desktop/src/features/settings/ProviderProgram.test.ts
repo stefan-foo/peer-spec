@@ -42,18 +42,19 @@ function buttonLabelled(container: HTMLElement, label: string): HTMLButtonElemen
 }
 
 describe("ProviderProgram Find", () => {
-  it("checks the provider and says so when the check ends without a program", () => {
+  it("checks the provider and shows its reported path status", () => {
     const onFind = vi.fn();
     const view = mount(program({ onFind }));
-    expect(view.container.textContent).not.toContain("program not found");
+    expect(view.container.textContent).toContain("Not found");
 
     click(buttonLabelled(view.container, "Find") as HTMLElement);
     expect(onFind).toHaveBeenCalledOnce();
     view.rerender(program({ onFind, checking: true }));
+    expect(view.container.textContent).toContain("Looking…");
     view.rerender(program({ onFind, checking: false }));
 
-    expect(view.container.textContent).toContain("Claude Code program not found");
-    expect(view.container.textContent).toContain("Install Claude Code, or choose the path");
+    expect(view.container.textContent).toContain("Not found");
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
     view.unmount();
   });
 
@@ -67,7 +68,7 @@ describe("ProviderProgram Find", () => {
         status: { ...missing, executable_path: "/usr/bin/claude", state: "Ready", version: "2.1.296" },
       }),
     );
-    expect(view.container.textContent).not.toContain("program not found");
+    expect(view.container.textContent).not.toContain("Not found");
     expect(view.container.textContent).toContain("2.1.296");
     view.unmount();
   });
