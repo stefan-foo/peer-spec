@@ -11,7 +11,7 @@ import {
   shownValue,
   tokenMatching,
   tokensFor,
-  transparent,
+  unpaintedBackground,
   weights,
 } from "./designValues";
 
@@ -114,7 +114,7 @@ function PropertyRow({
         {row.kind === "colour" && (
           <ColourWell
             label={`${row.label} colour`}
-            value={mixed || transparent(value) ? "" : value}
+            value={mixed || (row.property === "BackgroundColor" && unpaintedBackground(value)) ? "" : value}
             disabled={disabled}
             onPreview={preview}
             onApply={apply}
