@@ -777,8 +777,13 @@ fn scheduling_dependencies_keep_specifications_independent() {
 #[test]
 fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_review() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
     let first = enqueue(&app, &fixture.conversation_id, None);
+    set_legacy_queued_access(
+        &fixture.database(),
+        &first.run_id,
+        &serde_json::json!("review_changes"),
+    );
     let second_chat = new_conversation(&app, &fixture.specification_id, "Inspect the saved result");
     let second = enqueue(&app, &second_chat, None);
     unpause_without_dispatch(&app, &fixture.specification_id);
@@ -1100,8 +1105,13 @@ fn scheduling_worker_context_rotates_only_for_a_provider_or_an_unusable_context(
 #[test]
 fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_dependents() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
     let first = enqueue(&app, &fixture.conversation_id, None);
+    set_legacy_queued_access(
+        &fixture.database(),
+        &first.run_id,
+        &serde_json::json!("review_changes"),
+    );
     let chat = new_conversation(&app, &fixture.specification_id, "Depend on complete result");
     let second = enqueue(&app, &chat, Some(&first.run_id));
     unpause_without_dispatch(&app, &fixture.specification_id);
@@ -2753,12 +2763,17 @@ fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
     output::commit(&app.core, &run, &output).unwrap();
 }
 
-/// Single worker: discussion A's job waits for review with a pending proposal, discussion
+/// Discussion A's job waits for review with a pending proposal, discussion
 /// B's job is queued behind it, and A's follow-up is enqueued as A's revision job. Returns
 /// (A's waiting job, B's job, A's revision job).
 fn revision_queue(fixture: &ProposalFixture, app: &Workbench) -> (AgentRun, AgentRun, AgentRun) {
     let spec = &fixture.specification_id;
     let waiting = enqueue(app, &fixture.conversation_id, None);
+    set_legacy_queued_access(
+        &fixture.database(),
+        &waiting.run_id,
+        &serde_json::json!("review_changes"),
+    );
     let other = new_conversation(app, spec, "Edit after A");
     let queued = enqueue(app, &other, None);
     unpause_without_dispatch(app, spec);
@@ -2816,7 +2831,7 @@ mod revision_dispatch {
     #[test]
     fn a_revision_job_runs_ahead_of_its_waiting_job() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         let (waiting, queued, revision) = revision_queue(&fixture, &app);
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -2832,6 +2847,10 @@ mod revision_dispatch {
         );
         complete_job(&app, &revision, &[("README.md", "# Second\r\n")]);
 
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            "# Original\r\nCafé 🚀\r\n"
+        );
         let revised = app.agent_run_proposal(&revision.run_id).unwrap().unwrap();
         assert_eq!(
             revised.predecessor_id.as_deref(),
@@ -2861,8 +2880,12 @@ mod revision_dispatch {
     #[test]
     fn a_stopped_revision_supersedes_its_waiting_job() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         let (waiting, _, revision) = revision_queue(&fixture, &app);
+        // Restore a queued revision written before its admission recorded the review boundary.
+        rewrite_queued_manifest(&fixture.database(), &revision.run_id, |manifest| {
+            assert_eq!(manifest.remove("pending_review_revision"), Some(true.into()));
+        });
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
         app.dispatch_editing_head(&fixture.specification_id)
@@ -2874,6 +2897,10 @@ mod revision_dispatch {
         run.status = AgentRunStatus::Stopped;
         assert!(output::commit_stopped(&app.core, &run).unwrap());
 
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            "# Original\r\nCafé 🚀\r\n"
+        );
         let revised = app.agent_run_proposal(&revision.run_id).unwrap().unwrap();
         assert_eq!(
             revised.predecessor_id.as_deref(),
@@ -2887,7 +2914,7 @@ mod revision_dispatch {
     #[test]
     fn a_revision_that_publishes_nothing_keeps_the_queue_waiting() {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         let (waiting, queued, revision) = revision_queue(&fixture, &app);
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -3123,6 +3150,43 @@ fn retraction_moves_excerpt_replies_into_the_draft_and_quotes_read_the_source_wi
 
 /// A pre-upgrade review-only request can be dispatched after restart. Its old authority
 /// survives the refreshed admission, workspace decision, and final capture.
+/// Restore an admission written when editing requests could require human review.
+fn set_legacy_queued_access(
+    db: &rusqlite::Connection,
+    run_id: &str,
+    legacy_access: &serde_json::Value,
+) -> String {
+    rewrite_queued_manifest(db, run_id, |manifest| {
+        if legacy_access.is_null() {
+            manifest.remove("access");
+        } else {
+            manifest.insert("access".into(), legacy_access.clone());
+        }
+    })
+}
+
+fn rewrite_queued_manifest(
+    db: &rusqlite::Connection,
+    run_id: &str,
+    update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> String {
+    let mut input: serde_json::Value = serde_json::from_str(&admitted_text(db, run_id)).unwrap();
+    update(input["manifest"].as_object_mut().unwrap());
+    let original = input.to_string();
+    let digest = crate::files::digest(original.as_bytes());
+    for update in [
+        "UPDATE editing_jobs SET input=?2,digest=?3 WHERE id=?1",
+        "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+    ] {
+        assert_eq!(
+            db.execute(update, params![run_id, original, digest])
+                .unwrap(),
+            1
+        );
+    }
+    original
+}
+
 #[test]
 fn queued_legacy_review_authority_survives_dispatch() {
     for legacy_access in [
@@ -3135,26 +3199,7 @@ fn queued_legacy_review_authority_survives_dispatch() {
         let job = enqueue(&app, &fixture.conversation_id, None);
         app.scheduling.stop_and_join().unwrap();
         let db = fixture.database();
-        let mut input: serde_json::Value =
-            serde_json::from_str(&admitted_text(&db, &job.run_id)).unwrap();
-        let manifest = input["manifest"].as_object_mut().unwrap();
-        if legacy_access.is_null() {
-            manifest.remove("access");
-        } else {
-            manifest.insert("access".into(), legacy_access.clone());
-        }
-        let original = input.to_string();
-        let digest = crate::files::digest(original.as_bytes());
-        for update in [
-            "UPDATE editing_jobs SET input=?2,digest=?3 WHERE id=?1",
-            "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
-        ] {
-            assert_eq!(
-                db.execute(update, params![job.run_id, original, digest])
-                    .unwrap(),
-                1
-            );
-        }
+        let original = set_legacy_queued_access(&db, &job.run_id, &legacy_access);
         drop(app);
         let app = fixture.app();
         app.save_default_access(crate::agent::Access::FULL).unwrap();
