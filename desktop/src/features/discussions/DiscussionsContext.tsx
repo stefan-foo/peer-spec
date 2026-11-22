@@ -471,10 +471,13 @@ function DiscussionsStateProvider({
       starting.add(specificationId);
       setCreationFailure(null);
       void startNewDiscussion(specificationOwner(specificationId))
-        .then((composer) => {
+        .then(async (composer) => {
           if (composer.kind === "ready") {
             if (registry.isReplaced(composer.draft.id)) return;
-            if (screen !== null) registry.session(composer.draft).requestScreen(screen.canvas);
+            const session = registry.session(composer.draft);
+            await session.reopen(composer.draft);
+            if (registry.isReplaced(composer.draft.id)) return;
+            if (screen !== null) session.requestScreen(screen.canvas, composer.draft);
             addDraft(composer.draft);
             openDraft(composer.draft.id);
           } else {

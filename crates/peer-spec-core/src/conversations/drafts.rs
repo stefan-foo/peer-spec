@@ -32,7 +32,37 @@ pub(crate) struct TransientInlineAnchor {
     pub(crate) source: Arc<[u8]>,
 }
 
-/// Installs a new composer after atomically retiring the specification's previous unsent drafts.
+/// Finds the live global composer or the newest saved global composer in the list's creation
+/// order. Side chats and private viewer requests have their own draft identities.
+pub(super) fn latest_global_composer(
+    state: &crate::WriterSection<'_>,
+    specification_id: &str,
+) -> Result<Option<Draft>, WorkbenchError> {
+    if let Some(live) = state.transient_drafts.values().find(|entry| {
+        let draft = &entry.draft;
+        draft.specification_id.as_deref() == Some(specification_id)
+            && draft.scope == DiscussionScope::Global
+            && draft.conversation_id.is_none()
+            && draft.side_chat_parent.is_none()
+    }) {
+        return Ok(Some(live.draft.clone()));
+    }
+    let connection = &state.store.connection;
+    let latest: Option<String> = connection
+        .query_row(
+            "SELECT d.id FROM drafts d
+         WHERE d.specification_id=?1 AND d.scope='global' AND d.conversation_id IS NULL
+           AND NOT EXISTS(SELECT 1 FROM draft_side_chats WHERE draft_id=d.id)
+           AND NOT EXISTS(SELECT 1 FROM draft_viewer_contexts WHERE draft_id=d.id)
+         ORDER BY d.rowid DESC LIMIT 1",
+            [specification_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    latest.map(|id| required_draft(connection, &id)).transpose()
+}
+
+/// Installs a new composer after atomically retiring any previous inline or side-chat drafts.
 /// Immediate submissions use a temporary draft and leave the open composer alone.
 pub(crate) fn start_transient_discussion(
     state: &mut crate::WriterSection<'_>,
@@ -169,13 +199,13 @@ pub(super) fn publish_transient(
     Ok(())
 }
 
-/// Publishes an unsent viewer draft's empty text, original anchor and context atomically. The
-/// caller installed the verified source first. Any prior unsent draft is retired in the same
-/// transaction.
+/// Publishes a viewer draft and its private context atomically. An anchored composer replaces
+/// prior inline and side-chat composers after the caller installs its verified source. A global
+/// draft prepared for immediate viewer submission leaves the person's composers alone.
 pub(crate) fn publish_viewer_draft(
     state: &mut crate::WriterSection<'_>,
     transient: &TransientDraft,
-    installed: &str,
+    installed: Option<&str>,
     context: &crate::plugins::ask_context::ViewerRequestContext,
 ) -> Result<Draft, WorkbenchError> {
     let draft = &transient.draft;
@@ -186,15 +216,19 @@ pub(crate) fn publish_viewer_draft(
         &state.store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let replaced = deletion::replace_specification_drafts(
-        &transaction,
-        &state.transient_drafts,
-        specification_id,
-    )?;
+    let replaced = if transient.inline.is_some() {
+        deletion::replace_specification_drafts(
+            &transaction,
+            &state.transient_drafts,
+            specification_id,
+        )?
+    } else {
+        Vec::new()
+    };
     publish_transient(
         &transaction,
         transient,
-        Some(installed),
+        installed,
         draft.revision,
         &draft.title,
         &draft.body,

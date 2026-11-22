@@ -15,7 +15,7 @@ export type StartDraft = { kind: "ready"; draft: Draft } | { kind: "failed"; fai
 export interface StartDrafts {
   /** The project's start composer, `undefined` while it is being opened (after {@link open}). */
   of: (projectId: string) => StartDraft | undefined;
-  /** Opens the project's start composer once: the unposted discussion the core saved, else a new one. */
+  /** Opens the project's saved or new composer, retrying a previous failure when explicitly opened. */
   open: (projectId: string) => void;
   /** The project's start composer posted: the next start is a new unposted discussion. */
   posted: (projectId: string, draftId: string) => void;
@@ -49,6 +49,12 @@ export function useStartDrafts(): StartDrafts {
 
   const of = useCallback((projectId: string) => drafts.get(projectId), [drafts]);
   const open = useCallback((projectId: string) => {
+    setDrafts((held) => {
+      if (held.get(projectId)?.kind !== "failed") return held;
+      const next = new Map(held);
+      next.delete(projectId);
+      return next;
+    });
     setRequested((held) => (held.has(projectId) ? held : new Set(held).add(projectId)));
   }, []);
   const posted = useCallback((projectId: string, draftId: string) => {

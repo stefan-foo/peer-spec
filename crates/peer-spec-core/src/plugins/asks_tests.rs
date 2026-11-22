@@ -1430,6 +1430,44 @@ fn the_core_says_which_decisions_a_change_allows() {
 }
 
 #[test]
+fn a_pending_viewer_submission_is_separate_from_the_global_composer() {
+    let fixture = Fixture::without_agent();
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let request = fixture.empty_document_request("Viewer input", ViewerConversation::New);
+    let context = ViewerRequestContext::new(
+        PLUGIN,
+        EMPTY_DOCUMENT,
+        &request.expected_revision,
+        ask_context::ViewerSourceSelection::Document,
+        None,
+    )
+    .unwrap();
+    let pending = fixture
+        .app
+        .prepare_viewer_chat_draft(&owner, &request.submission_id, &context)
+        .unwrap();
+    assert_eq!(pending.viewer_contexts, vec![context.summary()]);
+    let global = fixture
+        .app
+        .start_chat_draft(&owner, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert_ne!(global.id, pending.id);
+    let global = fixture
+        .app
+        .save_draft(&global.id, global.revision, "", "Typed by the person")
+        .unwrap();
+    assert!(fixture.ask(request).is_err());
+    assert!(fixture.app.read_draft(&pending.id).is_err());
+    assert_eq!(
+        fixture
+            .app
+            .start_chat_draft(&owner, &uuid::Uuid::new_v4().to_string())
+            .unwrap(),
+        global
+    );
+}
+
+#[test]
 fn an_ask_on_an_empty_document_is_about_the_document_and_an_empty_range_elsewhere_is_refused() {
     let fixture = Fixture::new();
 

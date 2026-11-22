@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import { Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
 import type { Draft, ProjectRow, SubmitReceipt } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
@@ -43,10 +43,11 @@ export function StartComposer({
   // showing "Choose project" for a moment.
   const project = projects === null ? null : chosenProject(projects, projectId);
   const { startDrafts } = home;
+  const { open } = startDrafts;
   const chosenId = project?.id ?? null;
   useEffect(() => {
-    if (chosenId !== null) startDrafts.open(chosenId);
-  }, [chosenId, startDrafts]);
+    if (chosenId !== null) open(chosenId);
+  }, [chosenId, open]);
   const start = chosenId === null ? undefined : startDrafts.of(chosenId);
 
   const selector =
@@ -78,7 +79,21 @@ export function StartComposer({
     return (
       <div className="home-start-composer">
         <div className="composer" data-presentation="start">
-          <InlineNotice>{start.failure}</InlineNotice>
+          <InlineNotice
+            action={
+              <Button
+                size="small"
+                variant="borderless"
+                onClick={() => {
+                  open(project.id);
+                }}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {start.failure}
+          </InlineNotice>
         </div>
       </div>
     );
