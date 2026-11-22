@@ -52,7 +52,7 @@ function prepare() {
 
 async function choose(container: HTMLElement, label: string) {
   const button = Array.from(container.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent === label,
+    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent) === label,
   );
   if (!button) throw new Error("No button: " + label);
   await act(() => {
@@ -67,6 +67,9 @@ it("replaces the selected text, restores the caret, and leaves the message edita
   const app = mount(h(Editor, { owner }));
   try {
     const field = queryOf(app.container, "textarea", HTMLTextAreaElement);
+    const microphone = queryOf(app.container, 'button[aria-label="Dictate"]', HTMLButtonElement);
+    expect(microphone.textContent).toBe("");
+    expect(microphone.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     field.setSelectionRange(6, 9);
     await choose(app.container, "Dictate");
     await choose(app.container, "Finish dictation");
