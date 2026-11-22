@@ -200,7 +200,7 @@ impl Workbench {
                 "discussion_tether": p.discussion_tether,
             })),
             "model_visibility": section(self.model_visibility(), |v| json!({
-                "shown_models_length": v.shown_models.as_ref().map(Vec::len),
+                "hidden_models_length": v.hidden_models.len(),
                 "model_reasoning_length": v.model_reasoning.len(),
             })),
             "provider_switches": section(self.session_switches(), |s| json!({

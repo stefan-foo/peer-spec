@@ -35,7 +35,7 @@ pub(crate) struct Limits {
 /// What a run does with stdout beyond its limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Overflow {
-    /// The first bytes up to the limit are the output; the rest is not read.
+    /// Keep the first bytes up to the limit and drain the rest so the command can finish.
     Truncate,
     /// More output than the limit fails the run with [`Failure::OutputOverLimit`], as soon as it
     /// is seen.
@@ -105,7 +105,12 @@ pub(crate) fn run(
     };
     // The readers and the writer are never joined: a descendant that inherited a pipe may keep it
     // open after the command exited, so each is awaited only for a bounded time (see below).
-    let output = spawn_reader("peer-one-shot-stdout", stdout, stdout_kept, false)?;
+    let output = spawn_reader(
+        "peer-one-shot-stdout",
+        stdout,
+        stdout_kept,
+        limits.overflow == Overflow::Truncate,
+    )?;
     let errors = match limits.stderr {
         Some(limit) => {
             let stderr = child.stderr.take().ok_or(Failure::PipeUnavailable)?;

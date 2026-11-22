@@ -8,7 +8,7 @@
 //! (`<UTC time> <level> <component> <message>`) that carry codes, identifiers, counts and error
 //! kinds, never specification, discussion, prompt or provider message text.
 //!
-//! Every entry is redacted when it is written ([`Redactor`]): the user's home folder becomes `~`
+//! Every entry is redacted before it is echoed or queued ([`Redactor`]): the user's home folder becomes `~`
 //! and anything that looks like a credential becomes `[redacted]`. The diagnostics export
 //! redacts again, so a log file edited or copied from elsewhere never leaks into a bundle.
 //!
@@ -39,7 +39,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,7 +88,7 @@ impl LogLevel {
 /// The log of one data directory. Holds no open file; writes are serialized by an internal lock.
 pub(crate) struct ApplicationLog {
     directory: PathBuf,
-    redactor: Redactor,
+    redactor: &'static Redactor,
     rotate_at: u64,
     write: Mutex<()>,
 }
@@ -118,23 +118,17 @@ impl ApplicationLog {
     /// Creates the `logs` folder (never the data directory) and the owner-only file on first use.
     #[cfg(test)]
     pub(crate) fn record(&self, level: LogLevel, component: &str, message: &str) -> io::Result<()> {
-        self.record_at(SystemTime::now(), level, component, message)
+        self.write_entry(&Entry::new(level, component, message))
     }
 
-    /// [`ApplicationLog::record`] for an event that happened at `at`.
-    fn record_at(
-        &self,
-        at: SystemTime,
-        level: LogLevel,
-        component: &str,
-        message: &str,
-    ) -> io::Result<()> {
+    /// Appends the entry with the timestamp and redacted text captured when it was recorded.
+    fn write_entry(&self, entry: &Entry) -> io::Result<()> {
         let line = format!(
             "{} {} {} {}\n",
-            utc_timestamp(at),
-            level.label(),
-            sanitize_component(component),
-            self.redactor.entry_text(message)
+            utc_timestamp(entry.at),
+            entry.level.label(),
+            entry.component,
+            entry.message
         );
         let _write = recover_lock(&self.write);
         match platform::create_directory_with(
@@ -187,7 +181,7 @@ impl ApplicationLog {
     }
 
     pub(crate) fn redactor(&self) -> &Redactor {
-        &self.redactor
+        self.redactor
     }
 }
 
@@ -245,8 +239,10 @@ pub(crate) struct Redactor {
 
 impl Redactor {
     /// A redactor for the signed-in user's home folder, when the OS names one.
-    pub(crate) fn current_user() -> Self {
-        Self::new(platform::user_folders().home.as_deref())
+    pub(crate) fn current_user() -> &'static Self {
+        static REDACTOR: LazyLock<Redactor> =
+            LazyLock::new(|| Redactor::new(platform::user_folders().home.as_deref()));
+        &REDACTOR
     }
 
     pub(crate) fn new(home: Option<&Path>) -> Self {
@@ -291,8 +287,7 @@ impl Redactor {
 
     /// One log entry's message: redacted, on one line and bounded.
     fn entry_text(&self, message: &str) -> String {
-        let single_line: String = self
-            .text(message)
+        let single_line: String = message
             .chars()
             .filter_map(|c| match c {
                 '\r' | '\n' | '\t' => Some(' '),
@@ -300,6 +295,7 @@ impl Redactor {
                 c => Some(c),
             })
             .collect();
+        let single_line = self.text(&single_line);
         if single_line.chars().count() <= MESSAGE_LIMIT {
             return single_line;
         }
@@ -313,7 +309,17 @@ impl Redactor {
         match value {
             serde_json::Value::String(text) => *text = self.text(text),
             serde_json::Value::Array(items) => items.iter_mut().for_each(|item| self.value(item)),
-            serde_json::Value::Object(map) => map.values_mut().for_each(|item| self.value(item)),
+            serde_json::Value::Object(map) => {
+                for (name, item) in map {
+                    if let serde_json::Value::String(text) = item
+                        && is_secret_name(name)
+                    {
+                        *text = REDACTED.to_owned();
+                    } else {
+                        self.value(item);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -416,6 +422,20 @@ fn is_secret_name(name: &str) -> bool {
         .filter(|c| !matches!(c, '_' | '-'))
         .flat_map(char::to_lowercase)
         .collect();
+    if matches!(
+        name.as_str(),
+        "tokencount"
+            | "tokencounts"
+            | "inputtokens"
+            | "outputtokens"
+            | "totaltokens"
+            | "reasoningtokens"
+            | "cachedtokens"
+            | "maxtokens"
+            | "maxoutputtokens"
+    ) {
+        return false;
+    }
     [
         "apikey",
         "token",
@@ -458,7 +478,7 @@ fn remove_credentials(text: &str) -> String {
                 Expect::Value
             }
             Expect::ValueAfterScheme
-                if !separator.is_empty() && separator.chars().all(|c| c == ' ' || c == '\t') =>
+                if !separator.is_empty() && separator.chars().all(char::is_whitespace) =>
             {
                 Expect::Value
             }
@@ -473,6 +493,15 @@ fn remove_credentials(text: &str) -> String {
             .unwrap_or(after.len());
         let (token, next) = after.split_at(token_end);
         rest = next;
+        let name = token.split_once('=').map_or(token, |(name, _)| name);
+        let secret_name = is_secret_name(name);
+        if secret_name && let Some((prefix, suffix)) = quoted_assignment(after, name) {
+            out.push_str(prefix);
+            out.push_str(REDACTED);
+            rest = suffix;
+            expect = Expect::Nothing;
+            continue;
+        }
         let scheme = token.eq_ignore_ascii_case("bearer") || token.eq_ignore_ascii_case("basic");
         if matches!(expect, Expect::Value) && !scheme {
             out.push_str(REDACTED);
@@ -480,8 +509,7 @@ fn remove_credentials(text: &str) -> String {
             continue;
         }
         if let Some((name, value)) = token.split_once('=')
-            && !name.is_empty()
-            && is_secret_name(name)
+            && secret_name
         {
             out.push_str(name);
             out.push('=');
@@ -499,7 +527,7 @@ fn remove_credentials(text: &str) -> String {
         out.push_str(token);
         expect = if scheme {
             Expect::ValueAfterScheme
-        } else if is_secret_name(token) {
+        } else if secret_name {
             Expect::ValueAfterName
         } else {
             Expect::Nothing
@@ -508,9 +536,31 @@ fn remove_credentials(text: &str) -> String {
     out
 }
 
+/// For a quoted assignment, splits at the value's contents, retaining both quotes and the
+/// following fields. A truncated quoted value consumes the rest of the diagnostic text.
+fn quoted_assignment<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
+    let tail = &text[name.len()..];
+    let tail = tail.strip_prefix(['"', '\'']).unwrap_or(tail).trim_start();
+    let value = tail.strip_prefix([':', '='])?.trim_start();
+    let quote = value.chars().next()?;
+    if !matches!(quote, '"' | '\'') {
+        return None;
+    }
+    let contents = &value[quote.len_utf8()..];
+    let mut characters = contents.char_indices();
+    while let Some((index, character)) = characters.next() {
+        if character == '\\' {
+            characters.next();
+        } else if character == quote {
+            return Some((&text[..text.len() - contents.len()], &contents[index..]));
+        }
+    }
+    Some((&text[..text.len() - contents.len()], ""))
+}
+
 /// The characters between a secret name and its value: `:`, `=`, quotes and blanks.
 fn is_value_lead(c: char) -> bool {
-    matches!(c, ':' | '=' | '"' | '\'' | ' ' | '\t')
+    c.is_whitespace() || matches!(c, ':' | '=' | '"' | '\'')
 }
 
 /// Tokens of the shapes credentials commonly have: well-known prefixes, JSON web tokens and long
@@ -571,8 +621,8 @@ impl Entry {
         Self {
             at: SystemTime::now(),
             level,
-            component: component.to_owned(),
-            message: message.to_owned(),
+            component: sanitize_component(component),
+            message: Redactor::current_user().entry_text(message),
         }
     }
 
@@ -695,7 +745,7 @@ fn write_queued(log: &ApplicationLog, receiver: &Receiver<Message>, dropped: &At
 }
 
 fn write(log: &ApplicationLog, entry: &Entry) {
-    if let Err(error) = log.record_at(entry.at, entry.level, &entry.component, &entry.message) {
+    if let Err(error) = log.write_entry(entry) {
         eprintln!("Peer Spec: the application log could not be written: {error}");
     }
 }
@@ -834,8 +884,9 @@ pub(crate) fn attach(data_directory: &Path) -> Attachment {
 /// the application has one log. Does no file IO and never blocks: the entry is queued for the
 /// log's writer thread, so it is safe on a UI thread.
 pub fn record_application_event(level: LogLevel, component: &str, message: &str) {
-    eprintln!("Peer Spec ({component}): {message}");
-    SINK.submit(Entry::new(level, component, message));
+    let entry = Entry::new(level, component, message);
+    eprintln!("Peer Spec ({}): {}", entry.component, entry.message);
+    SINK.submit(entry);
 }
 
 /// A runtime warning from the core.
