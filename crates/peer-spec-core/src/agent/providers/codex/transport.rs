@@ -1,6 +1,6 @@
 //! Bounded JSONL transport owns its child, reader and process group; it never exposes a listener.
 use crate::WorkbenchError;
-use crate::agent::{stop::StopCheckpoint, unavailable};
+use crate::agent::{AgentRun, stop::StopCheckpoint, unavailable};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -380,11 +380,7 @@ impl Transport {
 /// Describes an explicit provider rejection using safe protocol metadata, never arbitrary payload text.
 /// Unlike a timeout/disconnect, this response establishes that the RPC was rejected.
 pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
-    if method == "command/exec"
-        && error["message"].as_str().is_some_and(|message| {
-            message.contains("registered Core launch requires an installed app")
-        })
-    {
+    if method == "command/exec" && registered_core_refusal(error) {
         return unavailable(
             "Codex's Windows sandbox received a desktop-only registration for an independent agent process. Update or restart Peer Spec, then retry. No agent turn was started.",
         );
@@ -394,9 +390,23 @@ pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchE
     let guidance = error_guidance(error)
         .or_else(|| error_guidance(&error["data"]))
         .unwrap_or("");
-    unavailable(&format!(
-        "Codex rejected {method}: {category} (RPC code {code:?}). The request was not retried. {guidance}"
-    ).trim())
+    let code = code.map_or_else(String::new, |code| format!(" (RPC code {code})"));
+    unavailable(format!("Codex rejected {method}: {category}{code}. {guidance}").trim())
+}
+
+fn registered_core_refusal(error: &Value) -> bool {
+    error["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("registered Core launch requires an installed app"))
+}
+
+/// Only a generic internal rejection of the disposable command qualifies for another preflight.
+/// Explicit setup and provider classifications retain their original guidance.
+pub(super) fn probe_internal_failure(error: &Value) -> bool {
+    error["code"].as_i64() == Some(-32603)
+        && !registered_core_refusal(error)
+        && error["codexErrorInfo"].is_null()
+        && error["data"]["codexErrorInfo"].is_null()
 }
 
 /// Recognizes only a model-capacity refusal. Its bounded message belongs to the run's
@@ -436,9 +446,19 @@ pub(super) fn authentication_failed(error: &Value) -> bool {
     })
 }
 
-/// `failure` of a turn as a provider-setup failure ([`crate::agent::setup_failure`]) when its
-/// `error` says Codex could not authenticate; otherwise unchanged.
-pub(super) fn classified(failure: WorkbenchError, error: &Value) -> WorkbenchError {
+/// A full native session cannot take the next discussion turn. The failed action may already
+/// have executed, so keep it separate from pre-delivery refusals eligible for automatic retry.
+pub(super) fn classified(
+    run: &mut AgentRun,
+    failure: WorkbenchError,
+    error: &Value,
+) -> WorkbenchError {
+    if [error, &error["data"]]
+        .into_iter()
+        .any(|part| part["codexErrorInfo"] == "contextWindowExceeded")
+    {
+        run.context_refused = true;
+    }
     if authentication_failed(error) {
         crate::agent::setup_failure(failure)
     } else {
@@ -465,18 +485,16 @@ pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
                 "Codex’s usage limit was reached. Check your account limits and retry when allowance is available.",
             ),
             "rateLimitExceeded" => Some("Codex is rate limited. Wait before trying again."),
-            "contextWindowExceeded" => {
-                Some("The agent context is full. Start a new agent context before trying again.")
-            }
+            "contextWindowExceeded" => Some("The agent context is full."),
             "serverOverloaded" | "internalServerError" | "flexUnavailable" => {
                 Some("The Codex service is temporarily unavailable. Try again later.")
             }
-            "sandboxError" => {
-                Some("Codex’s sandbox could not run this turn. Check the agent setup in Settings.")
-            }
-            "badRequest" => {
-                Some("Codex refused the turn’s configuration. Check the model and agent settings.")
-            }
+            "sandboxError" => Some(
+                "Codex’s sandbox could not run this turn. Check the agent setup in Settings.",
+            ),
+            "badRequest" => Some(
+                "Codex refused the turn’s configuration. Check the model and agent settings.",
+            ),
             _ => None,
         };
     }
@@ -629,6 +647,9 @@ mod tests {
 
     #[test]
     fn codex_error_guidance_keeps_safe_categories_without_private_payloads() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
         for (info, expected) in [
             (json!("unauthorized"), "Sign in to Codex again"),
             (json!("usageLimitExceeded"), "usage limit was reached"),
@@ -674,9 +695,14 @@ mod tests {
             ),
         ] {
             assert_eq!(authentication_failed(&error), signed_out, "{error}");
-            let code = classified(rpc_rejection("turn/start", &error), &error).code();
+            let code = classified(&mut run, rpc_rejection("turn/start", &error), &error).code();
             assert_eq!(code == "turn_provider_setup", signed_out, "{error}: {code}");
         }
+        assert!(!run.context_refused);
+        let overflow = json!({"code":-32000,"data":{"codexErrorInfo":"contextWindowExceeded"}});
+        let failure = classified(&mut run, rpc_rejection("turn/start", &overflow), &overflow);
+        assert!(run.context_refused);
+        assert!(!crate::agent::RunFailureKind::of(&failure).retries_automatically());
         for error in [
             json!({"message":"unauthorized SECRET"}),
             json!({"codexErrorInfo":"unknown SECRET"}),

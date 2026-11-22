@@ -852,6 +852,7 @@ impl TurnSession {
                 return Err(unavailable(&message));
             }
             return Err(transport::classified(
+                run,
                 transport::rpc_rejection("turn/start", error),
                 error,
             ));
@@ -1186,6 +1187,7 @@ impl TurnSession {
                 if status != "completed" {
                     let error = &params["turn"]["error"];
                     return Err(transport::classified(
+                        run,
                         unavailable(&format!(
                             "Codex turn ended with status {status}. {} Retained output is provisional.",
                             transport::turn_failure_guidance(error)
@@ -1205,6 +1207,7 @@ impl TurnSession {
                     return Ok(());
                 }
                 return Err(transport::classified(
+                    run,
                     unavailable(&format!(
                         "Codex reported a turn error. {} Retained output is provisional.",
                         transport::turn_failure_guidance(&params["error"])
@@ -1502,6 +1505,26 @@ mod tests {
             .to_string();
         assert!(error.contains("usage limit was reached"));
         assert!(!error.contains("SECRET"));
+        assert!(!run.context_refused);
+
+        let mut overflow = json!({"threadId":"thread","turnId":"turn","willRetry":true,
+            "error":{"codexErrorInfo":"contextWindowExceeded"}});
+        session
+            .handle_provider_frame(&app.core, &mut run, notification("error", overflow.clone()))
+            .unwrap();
+        assert!(!run.context_refused);
+        overflow["willRetry"] = json!(false);
+        overflow["turnId"] = json!("foreign-turn");
+        session
+            .handle_provider_frame(&app.core, &mut run, notification("error", overflow.clone()))
+            .unwrap();
+        assert!(!run.context_refused);
+        overflow["turnId"] = json!("turn");
+        let error = session
+            .handle_provider_frame(&app.core, &mut run, notification("error", overflow))
+            .unwrap_err();
+        assert!(run.context_refused);
+        assert!(!crate::agent::RunFailureKind::of(&error).retries_automatically());
     }
 
     /// An approval request of the active turn waits for the person as the run's question request

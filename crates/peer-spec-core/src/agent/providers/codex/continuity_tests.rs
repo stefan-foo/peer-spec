@@ -43,6 +43,9 @@ impl Provider {
             }
             let steps = match (mode, method) {
                 ("stall", _) => json!([]),
+                ("missing", "thread/resume") => {
+                    json!([{"error": {"code": -32600, "message": "no rollout found for thread id fixture-thread"}}])
+                }
                 ("reject", "thread/resume") => {
                     json!([{"error": {"code": -1, "message": "unavailable"}}])
                 }
@@ -454,7 +457,7 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
 
 #[test]
 fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
-    for mode in ["reject", "wrong-id", "write", "wrong-cwd"] {
+    for mode in ["reject", "missing", "wrong-id", "write", "wrong-cwd"] {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = app.agent_run(&fixture.run_id).unwrap();
@@ -471,15 +474,18 @@ fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
             error.to_string().contains(if mode == "reject" {
                 "rejected thread/resume"
             } else {
-                "Start a new agent context"
+                "The agent session could not be resumed"
             }),
             "{error}"
         );
+        if mode == "missing" {
+            assert!(matches!(error, WorkbenchError::ContextRefused(_)));
+        }
         let calls = std::fs::read_to_string(provider.log).unwrap();
         assert_eq!(calls.matches("thread/resume").count(), 1);
         assert!(!calls.contains("thread/start"));
         let loaded = continuity::load(&app.writer().unwrap().store.connection, &next);
-        if mode == "reject" {
+        if matches!(mode, "reject" | "missing") {
             assert!(
                 loaded.is_ok(),
                 "a definitive rejection must not poison delivery"

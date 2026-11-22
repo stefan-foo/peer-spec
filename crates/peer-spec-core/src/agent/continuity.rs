@@ -275,7 +275,7 @@ pub(super) fn bound_access(boundary: &Value) -> super::Access {
 /// The typed refusal of a context the provider cannot resume ([`WorkbenchError::ContextRefused`]).
 pub(super) fn refused() -> WorkbenchError {
     WorkbenchError::ContextRefused(
-        "Conversation continuity could not be resumed. Start a new agent context explicitly; the failed run and captured input remain available.".into(),
+        "The agent session could not be resumed. The next discussion turn will use a fresh context with the posted history.".into(),
     )
 }
 
@@ -358,9 +358,9 @@ pub(super) fn forkable(
 }
 
 /// Whether `context_id` cannot take the turn of `run_id` (Compact now: `None`, no run) and is
-/// replaced instead of refusing it: an uncertain delivery of another run that has already ended
-/// fences it (that run stopped, failed or was interrupted after sending, so it will never
-/// acknowledge), or its provider refused the latest other run that worked in it
+/// replaced instead of refusing it: its bound session uses an obsolete containment policy,
+/// an uncertain delivery from an ended run fences it (that run will never acknowledge), or
+/// its provider refused the latest other run that worked in it
 /// ([`AgentRun::context_refused`]). A fence of a run still in progress, or of `run_id` itself, is
 /// not judged here: [`load`] refuses it.
 pub(super) fn unusable(
@@ -369,14 +369,16 @@ pub(super) fn unusable(
     run_id: Option<&str>,
 ) -> Result<bool, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_continuity c JOIN agent_runs r ON r.id=c.pending_run_id
+        "SELECT EXISTS(SELECT 1 FROM agent_continuity WHERE context_id=?1
+                 AND provider_thread_id IS NOT NULL AND policy_version >= 1 AND policy_version < ?3)
+             OR EXISTS(SELECT 1 FROM agent_continuity c JOIN agent_runs r ON r.id=c.pending_run_id
                  WHERE c.context_id=?1 AND c.pending_run_id IS NOT ?2
                      AND json_extract(r.snapshot,'$.status')
                          NOT IN ('Queued','Preparing','Running','WaitingForAnswers','Applying'))
              OR COALESCE((SELECT COALESCE(json_extract(snapshot,'$.context_refused'),0)
                  FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1 AND id IS NOT ?2
                  ORDER BY ordinal DESC LIMIT 1),0)",
-        params![context_id, run_id],
+        params![context_id, run_id, policy::CONTAINMENT_POLICY_VERSION],
         |row| row.get(0),
     )?)
 }

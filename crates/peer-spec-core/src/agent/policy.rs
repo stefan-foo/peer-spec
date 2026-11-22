@@ -16,7 +16,7 @@
 //!
 //! A context keeps the version it recorded. Versions 1 and 2 (scratch-only writes) are no longer
 //! run: the schema 28 upgrade closed every context recorded under them (SPEC-016 D14), so one that
-//! is still found is refused and the user starts a new agent context.
+//! is still bound is replaced before its next discussion turn.
 //!
 //! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
 //! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
@@ -87,7 +87,7 @@ impl ContainmentPolicy {
     ) -> Result<Self, WorkbenchError> {
         if version != CONTAINMENT_POLICY_VERSION {
             return Err(WorkbenchError::ContextRefused(format!(
-                "This agent context records containment policy version {version}, which this version of Peer Spec does not run. Start a new agent context explicitly."
+                "This agent context records containment policy version {version}, which this version of Peer Spec does not run."
             )));
         }
         Self::current(data_directory)
