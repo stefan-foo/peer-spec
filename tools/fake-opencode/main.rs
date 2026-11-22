@@ -22,6 +22,7 @@
 //!   are replaced with presence markers.
 //! - `startup`: `"exit"` exits before printing the address.
 //! - `info_unavailable`: how many `/api/info` reads answer 503 first.
+//! - `info_release_file`: hold the status response until this fixture file exists (bounded by `WAIT_LIMIT`).
 //! - `models`: the `data` of `GET /api/model` (default: one enabled `opencode/free` model with
 //!   `low` and `high` variants, text input, a 200000-token window).
 //! - `initial_model_lists`: successive catalog snapshots served before `models`.
@@ -221,6 +222,15 @@ impl Server {
         let (status, body) = match (request.method.as_str(), segments.as_slice()) {
             ("GET", ["api", "event"]) => return self.events(stream),
             ("GET", ["api", "info"]) => {
+                if let Some(release) = self.script["info_release_file"].as_str() {
+                    let deadline = Instant::now() + WAIT_LIMIT;
+                    while !std::path::Path::new(release).is_file() {
+                        if Instant::now() >= deadline {
+                            return respond(stream, 503, &json!({"_tag":"Starting"}));
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
                 let mut state = self.state.lock().unwrap();
                 state.info_reads += 1;
                 if state.info_reads <= self.script["info_unavailable"].as_u64().unwrap_or(0) {

@@ -234,19 +234,27 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `answers` (`[{ contains, finalText, workspaceSteps }]`) answer a turn whose prompt contains `contains` with
  * `finalText` after its own `workspaceSteps` (none by default), without `releaseFile`, `workSteps` or `approval`:
  * an ask beside a held turn, or an automatic fix (its prompt names the attempt) that writes a corrected file.
+ * Returns a function that changes the catalog reported by the next fake process, preserving the
+ * executable, saved program, model defaults and all other scripted behavior.
  */
 export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [], threadSteps = [], fileName = "provider", stream = null, accountRules = [], approval = null, approvals = PERSON_APPROVALS, requests = null, localImages = false, answers = [], fork = null } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, `${fileName}.exe`);
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, `${fileName}.json`), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules, approval, approvals, requests, localImages, answers, fork })));
+  const scriptPath = join(app.runDirectory, `${fileName}.json`);
+  const setModels = (catalog) => writeFileSync(scriptPath, JSON.stringify(providerScript(finalText, {
+    models: catalog, workSteps, releaseFile, usage, workspaceSteps, threadSteps, stream, accountRules,
+    approval, approvals, requests, localImages, answers, fork,
+  })));
+  setModels(models);
   await invoke(app.window, "save_provider_program", { provider: "codex", program: { enabled: true, executable_path: executable } });
   for (const name of ["mcp_servers_enabled", "plugins_enabled", "skills_enabled"]) {
     await invoke(app.window, "save_session_switch", { switch: name, enabled: false });
   }
   await invoke(app.window, "configure_agent", { defaults: {
     model: { provider: "codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort } });
+  return setModels;
 }
 
 /**
@@ -321,10 +329,11 @@ export const OPENCODE2_CHOICE = { model: { provider: "opencode", model_id: "open
  * Copies the repository's `fake-opencode` (the scripted OpenCode 2.x server, `tools/fake-opencode`)
  * into the run directory as `opencode.exe`, writes its script (`turns`, `steer_steps`, `steer`; see
  * that binary) with a request log, saves it as the app's OpenCode and makes its model the default.
+ * Set `makeDefault: false` to leave the server cold for a discovery scenario.
  * Install it once per scenario, before the restart: its server keeps the executable open.
  * Returns the log's reader: every request the server received, in order.
  */
-export async function installFakeOpenCode2(app, script = {}) {
+export async function installFakeOpenCode2(app, script = {}, { makeDefault = true } = {}) {
   const fake = join(targetDirectory(), "debug", "fake-opencode.exe");
   if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-opencode binary first; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "opencode.exe");
@@ -333,7 +342,9 @@ export async function installFakeOpenCode2(app, script = {}) {
   writeFileSync(log, "");
   writeFileSync(join(app.runDirectory, "opencode.json"), JSON.stringify({ log, ...script }));
   await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled: true, executable_path: executable } });
-  await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE2_CHOICE.model, reasoning_effort: OPENCODE2_CHOICE.reasoning_effort } });
+  if (makeDefault) {
+    await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE2_CHOICE.model, reasoning_effort: OPENCODE2_CHOICE.reasoning_effort } });
+  }
   return () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.method !== undefined);
 }
 

@@ -60,8 +60,8 @@ export async function run(app) {
   if (runId === undefined) throw new StepFailure(`The second question started no turn: ${JSON.stringify(refused.action)}.`);
   await window.waitUntil("the second run to end", async () => ["Failed", "Completed", "Stopped"].includes((await invoke(window, "agent_run", { run_id: runId })).status), { timeout: 60_000 });
   const run = await invoke(window, "agent_run", { run_id: runId });
-  if (run.status !== "Failed" || run.context_refused !== true || !/permission settings changed|continuity could not be resumed/.test(run.error ?? "")) {
-    throw new StepFailure(`The failed run reads ${JSON.stringify({ status: run.status, context_refused: run.context_refused, error: run.error })}.`);
+  if (run.status !== "Failed" || run.context_refused !== true || run.failure_kind !== "ContextRefused") {
+    throw new StepFailure(`The failed run reads ${JSON.stringify({ status: run.status, context_refused: run.context_refused, failure_kind: run.failure_kind })}.`);
   }
 
   // The core retried it in a new session; the retry's answer is the second one.
