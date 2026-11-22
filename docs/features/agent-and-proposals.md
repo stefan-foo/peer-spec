@@ -74,7 +74,7 @@ Turn on **Google Antigravity** in **Settings > Providers** to use Gemini in an A
 
 Run `agy acp --login` in a terminal and complete Google's sign-in, then choose **Check again**. For a Gemini API key, set `GEMINI_API_KEY` in the environment that launches Peer Spec and restart the app. Available Gemini models come from the signed-in CLI. [Google's ACP authentication guide](https://antigravity.google/docs/ide/extensions/acp/)
 
-Choose an Antigravity model in a discussion and send your question. Peer Spec sends ordinary messages as Ask turns automatically. Antigravity answers from the supplied context with file edits, shell commands and web tools disabled. The native `antigravity-answer` scenario covers model selection and sending.
+Choose an Antigravity model in a discussion and send your question. A discussion model works before you set a default in Settings. Peer Spec sends ordinary messages as Ask turns automatically. Antigravity answers from the supplied context with file edits, shell commands and web tools disabled. The native `antigravity-answer` scenario covers model selection and sending.
 
 ## Claude Code provider
 

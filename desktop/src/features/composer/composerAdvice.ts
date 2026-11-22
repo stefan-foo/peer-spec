@@ -41,7 +41,7 @@ export function editingModeLabel(mode: EditingMode): string {
  */
 export function sendUnavailableMessage(reason: SendUnavailableReason): string {
   if (reason === "ProviderNotConfigured") {
-    return "The agent is not set up. Configure it in Settings before sending.";
+    return "Choose a model here or set a default in Settings.";
   }
   if (reason === "ModelMissing") return "Choose a model before sending.";
   if ("ProviderUnavailable" in reason)
