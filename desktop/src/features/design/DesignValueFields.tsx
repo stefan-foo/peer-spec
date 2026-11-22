@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { PopUpButton } from "../../components";
 import type { CustomProperty } from "../../generated/bindings";
-import { hexOf, outsideReason, stepped, writable } from "./designValues";
+import { outsideReason, pickedColour, pickerRgb, stepped, writable } from "./designValues";
 
 /**
  * A value typed as text (SPEC-024 REQ-180.2, REQ-180.5): Enter or leaving the field applies it when
@@ -131,8 +131,10 @@ export function ColourWell({
   onApply: (value: string) => void;
 }) {
   const well = useRef<HTMLInputElement>(null);
-  const live = useLiveValue(hexOf(value) ?? "#000000");
-  useNativeChange(well, onApply);
+  const live = useLiveValue(pickerRgb(value));
+  useNativeChange(well, (rgb) => {
+    onApply(pickedColour(value, rgb));
+  });
   return (
     <input
       ref={well}
@@ -143,7 +145,7 @@ export function ColourWell({
       disabled={disabled}
       onChange={(event) => {
         live.set(event.target.value);
-        onPreview(event.target.value);
+        onPreview(pickedColour(value, event.target.value));
       }}
     />
   );

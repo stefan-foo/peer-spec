@@ -76,39 +76,90 @@ export function sharedValue(values: readonly string[]): { mixed: false; value: s
   return values.every((value) => value === first) ? { mixed: false, value: first } : { mixed: true };
 }
 
-/** `#rrggbb` for a CSS colour the frame computed (`rgb()`, `rgba()` or hex), or `null` for another notation. */
-export function hexOf(colour: string): string | null {
-  const value = colour.trim().toLowerCase();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(value);
-  if (hex !== null) {
-    const digits = hex[1] ?? "";
-    return digits.length === 3 ? `#${digits.replace(/./g, "$&$&")}` : value;
-  }
-  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(value);
-  if (rgb === null) return null;
-  return `#${[rgb[1], rgb[2], rgb[3]].map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`;
+/** An sRGB colour in the RGB picker's coordinates, retaining opacity independently. */
+interface RgbColour {
+  rgb: string;
+  alpha: number;
+  alphaHex?: string;
 }
 
-/**
- * A computed value as a row shows it: colours as `#rrggbb` where they can be, and fractions of a pixel
- * cut to two decimals (`13.3333px` → `13.33px`).
- */
+function parseRgb(colour: string): RgbColour | null {
+  const value = colour.trim().toLowerCase();
+  if (value === "transparent") return { rgb: "#000000", alpha: 0 };
+  const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(value);
+  if (hex?.[1]) {
+    const digits = hex[1].length <= 4 ? hex[1].replace(/./g, "$&$&") : hex[1];
+    const rgb = "#" + digits.slice(0, 6);
+    const alphaHex = digits.slice(6);
+    return alphaHex ? { rgb, alphaHex, alpha: parseInt(alphaHex, 16) / 255 } : { rgb, alpha: 1 };
+  }
+  const fn = /^rgba?\(([^()]*)\)$/.exec(value);
+  if (!fn?.[1]) return null;
+  const parts = fn[1].trim().split(/\s*,\s*|\s*\/\s*|\s+/);
+  if (parts.length < 3 || parts.length > 4) return null;
+  const component = (part: string, maximum: number) => {
+    if (!/^[-+]?(?:\d*\.)?\d+%?$/.test(part)) return NaN;
+    const number = Number.parseFloat(part);
+    return Math.min(maximum, Math.max(0, part.endsWith("%") ? (number / 100) * maximum : number));
+  };
+  const channels = parts.slice(0, 3).map((part) => component(part, 255));
+  const alpha = component(parts[3] ?? "1", 1);
+  if (!channels.every(Number.isFinite) || !Number.isFinite(alpha)) return null;
+  const rgb = "#" + channels.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("");
+  return { rgb, alpha };
+}
+
+/** The RGB-only native input's value; free CSS text always retains its alpha. */
+export function pickerRgb(colour: string): string {
+  return parseRgb(colour)?.rgb ?? "#000000";
+}
+
+/** Change only RGB. Hex alpha can be reused byte-for-byte; functional alpha retains its precision. */
+export function pickedColour(original: string, picked: string): string {
+  const colour = parseRgb(original);
+  if (colour?.alpha === 1) return picked;
+  if (colour?.alphaHex) return picked + colour.alphaHex;
+  const channels = [1, 3, 5].map((start) => parseInt(picked.slice(start, start + 2), 16));
+  if (colour) return `rgba(${channels.join(", ")}, ${String(colour.alpha)})`;
+  // The browser resolves the alpha of other CSS functions (e.g. a colour mixture) in the design.
+  if (original.includes("(")) return `rgb(from ${original} ${channels.join(" ")} / alpha)`;
+  return picked;
+}
+
+/** Show opaque sRGB as hex and retain the CSS spelling of a translucent colour. */
 export function shownValue(kind: ValueKind, value: string): string {
-  if (kind === "colour") return hexOf(value) ?? value;
+  if (kind === "colour") {
+    const colour = parseRgb(value);
+    return colour?.alpha === 1 ? colour.rgb : value;
+  }
   return value.replace(/(\d+\.\d{2})\d+/g, "$1");
 }
 
-/** Whether `colour` is fully transparent, as an unset background computes. */
-export function transparent(colour: string): boolean {
-  const value = colour.replaceAll(" ", "").toLowerCase();
-  return value === "transparent" || /^rgba\(\d+,\d+,\d+,0\)$/.test(value);
+/** An unset CSS background computes to transparent black. Its picker adds paint at full opacity. */
+export function unpaintedBackground(value: string): boolean {
+  const colour = parseRgb(value);
+  return colour?.rgb === "#000000" && colour.alpha === 0;
 }
 
-/** The token whose declared value is `value` (colours compared as hex), or `null`. */
+/** Prefer an exact token declaration; equivalent sRGB colours must also agree on opacity. */
 export function tokenMatching(value: string, tokens: readonly CustomProperty[]): CustomProperty | null {
-  const hex = hexOf(value);
+  const exact = tokens.find((token) => token.value.trim() === value.trim());
+  if (exact) return exact;
+  const colour = parseRgb(value);
+  if (colour === null) return null;
   return (
-    tokens.find((token) => token.value.trim() === value.trim() || (hex !== null && hexOf(token.value) === hex)) ?? null
+    tokens.find((token) => {
+      const candidate = parseRgb(token.value);
+      if (candidate?.rgb !== colour.rgb) return false;
+      if (candidate.alpha === colour.alpha) return true;
+      if (!colour.alphaHex && !candidate.alphaHex) return false;
+      // CSSOM can shorten an 8-bit opacity to a decimal that round-trips to that byte.
+      return (
+        colour.alpha > 0 && colour.alpha < 1 &&
+        candidate.alpha > 0 && candidate.alpha < 1 &&
+        Math.round(colour.alpha * 255) === Math.round(candidate.alpha * 255)
+      );
+    }) ?? null
   );
 }
 

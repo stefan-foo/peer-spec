@@ -250,13 +250,14 @@ export async function run(app) {
   // SCN-473: a double click edits the text in an app field over the element; Enter writes only that text.
   await pick(window, "#pay", "the dialog on Pay", () => dialogOpen(window));
   const before = read(app);
+  const textOnly = before.replace(">Pay €128.40<", ">Place order<");
   await openTextField(window, "#pay");
   check((await window.evaluate(`document.querySelector(${JSON.stringify(TEXT_FIELD)}).value`)) === "Pay €128.40", "The text field does not hold the element's text.");
   await window.screenshot("02-text-field");
   await typeInTextField(window, "Place order");
   await markDesign(window);
   await window.press("Enter");
-  await fileBecomes(window, app, "the new text to be written", (text) => text === before.replace(">Pay €128.40<", ">Place order<"));
+  await fileBecomes(window, app, "the new text to be written", (text) => text === textOnly);
   const afterText = await historyOf(window, specification);
   check(afterText.length === 1, `The text edit is not one own change: ${JSON.stringify(afterText)}.`);
   // The element is selected again in the reloaded design.
@@ -267,7 +268,7 @@ export async function run(app) {
   await stackKey(window, "Undo", "z", { ctrl: true });
   await fileBecomes(window, app, "Ctrl+Z to restore the text", (text) => text === before);
   await stackKey(window, "Redo", "z", { ctrl: true, shift: true });
-  await fileBecomes(window, app, "Ctrl+Shift+Z to bring the text back", (text) => text.includes(">Place order<"));
+  await fileBecomes(window, app, "Ctrl+Shift+Z to bring the text back", (text) => text === textOnly);
 
   // SCN-474: the properties panel offers the colour tokens first; --accent becomes the button's background.
   await pick(window, "#pay", "the dialog on the button", () => dialogOpen(window));
@@ -277,7 +278,14 @@ export async function run(app) {
   check(!rows.rows.some((label) => /^(width|height)$/i.test(label)), `The panel offers ${JSON.stringify(rows.rows)}; width and height left it (D58).`);
   check(JSON.stringify(rows.buttons) === JSON.stringify(["Duplicate", "Remove"]), `The panel's actions are ${JSON.stringify(rows.buttons)}.`);
   const backgroundTokens = await selectOptions(window, "Background token");
-  check(JSON.stringify(backgroundTokens) === JSON.stringify(["None", "--accent"]), `The background offers ${JSON.stringify(backgroundTokens)}.`);
+  check(JSON.stringify(backgroundTokens) === JSON.stringify(["None", "--accent", "--overlay"]), `The background offers ${JSON.stringify(backgroundTokens)}.`);
+  const background = await window.evaluate(`({
+    token: document.querySelector('select[aria-label="Background token"]').value,
+    text: document.querySelector('input[aria-label="Background"]').value
+  })`);
+  const computed = await inDesign(window, 'getComputedStyle(document.querySelector("#pay")).backgroundColor');
+  check(background.token === "--overlay" && background.text === computed && computed.startsWith("rgba("),
+    `Translucent background ${computed} is shown as ${JSON.stringify(background)}.`);
   await window.screenshot("04-panel");
   await markDesign(window);
   check(await chooseInSelect(window, "Background token", "--accent"), "The panel has no background token pop-up.");
@@ -289,7 +297,7 @@ export async function run(app) {
   await stackKey(window, "Undo", "z", { ctrl: true });
   await fileBecomes(window, app, "the second Undo to restore the text", (text) => text === before);
   await stackKey(window, "Redo", "y", { ctrl: true });
-  await fileBecomes(window, app, "Ctrl+Y to bring the text back", (text) => text.includes(">Place order<") && !text.includes("background-color"));
+  await fileBecomes(window, app, "Ctrl+Y to bring the text back", (text) => text === textOnly);
   await window.waitUntil("Redo to stay enabled for the colour", async () => (await disabled(window, barButton("Redo"))) === false);
 
   // SCN-551: the panel's Duplicate inserts a copy after the card; the new edit disables Redo.
@@ -321,7 +329,7 @@ export async function run(app) {
   await window.click(barButton("Tweaks"));
   await window.waitForSelector(".tweaks-list");
   const names = await window.evaluate(`[...document.querySelectorAll(".tweaks-name")].map((name) => name.textContent)`);
-  check(JSON.stringify(names) === JSON.stringify(["--accent", "--radius", "--gap"]), `Tweaks lists ${JSON.stringify(names)}.`);
+  check(JSON.stringify(names) === JSON.stringify(["--accent", "--overlay", "--radius", "--gap"]), `Tweaks lists ${JSON.stringify(names)}.`);
   await window.screenshot("05-tweaks");
   const slide = (event) =>
     window.evaluate(`(() => {
@@ -334,8 +342,25 @@ export async function run(app) {
   check(read(app).includes("--radius: 6px"), "The radius was written while it was only previewed.");
   await slide("change");
   await fileBecomes(window, app, "the radius to be written on release", (text) => text.includes("--radius: 12px"));
+  const beforePicker = read(app);
+  const pickColour = (event) => window.evaluate(`(() => {
+    const well = document.querySelector('input[type="color"][aria-label="--overlay"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(well, "#abcdef");
+    well.dispatchEvent(new Event(${JSON.stringify(event)}, { bubbles: true }));
+  })()`);
+  await pickColour("input");
+  await window.waitUntil("the new RGB to preview at the original opacity", () =>
+    inDesign(window, 'getComputedStyle(document.querySelector("#pay")).backgroundColor === "rgba(171, 205, 239, 0.35)"'));
+  check(read(app) === beforePicker, "The colour preview changed the source.");
+  await markDesign(window);
+  await pickColour("change");
+  await fileBecomes(window, app, "the RGB edit to retain the token opacity", text =>
+    text.includes("--overlay: rgba(171, 205, 239, 0.35)"));
   await window.press("Escape");
   await window.waitUntil("Tweaks to close", () => window.evaluate(`document.querySelector(".tweaks-list") === null`));
+
+  await stackKey(window, "Undo", "z", { ctrl: true });
+  await fileBecomes(window, app, "Undo to restore the original translucent token", text => text === beforePicker);
 
   // SCN-567: an element made by the design's script is refused with the reason; Text is disabled with it.
   await pick(window, "#made", "the dialog on the script's paragraph", async () => (await dialogState(window))?.reason !== null && (await dialogOpen(window)));
