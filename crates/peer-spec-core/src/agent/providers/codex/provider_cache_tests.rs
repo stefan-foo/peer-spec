@@ -189,6 +189,44 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
+/// Windows can refuse to start its sandbox user in the read-only fixture repository (267).
+/// Retrying the exact check from its granted scratch folder must still run every property.
+#[cfg(windows)]
+#[test]
+fn windows_probe_recovers_from_an_inaccessible_working_directory() {
+    let fixture = Fixture::new();
+    let mut script = provider_script(&fixture.log);
+    script["rules"].as_array_mut().unwrap().insert(0, serde_json::json!({
+        "method": "command/exec",
+        "when": [{"pointer": "/params/cwd", "contains": "repository"}],
+        "steps": [{"error": {"code": -32603, "message": "exec failed: windows sandbox: CreateProcessWithLogonW failed: 267"}}]
+    }));
+    fake_provider::write_script(&fixture.executable, &script);
+    let policy = ContainmentPolicy::current(&fixture.root).unwrap();
+    let verify = || {
+        crate::agent::providers::codex::policy::verify_runtime(
+            &fixture.executable,
+            &fixture.executable,
+            &fixture.scratch(),
+            &fixture.configuration(),
+            &policy,
+            &StopCheckpoint::from(&crate::Cancellation::new()),
+        )
+    };
+    assert!(!verify().unwrap().is_empty());
+    assert_eq!(fixture.calls("request command/exec").len(), 2);
+    script["rules"][0].as_object_mut().unwrap().remove("when");
+    fake_provider::write_script(&fixture.executable, &script);
+    assert!(
+        verify()
+            .unwrap_err()
+            .to_string()
+            .contains("Windows error 267")
+    );
+    assert_eq!(fixture.calls("request command/exec").len(), 4);
+    assert!(fixture.calls("request turn/start").is_empty());
+}
+
 /// DR-07: the probe runs once while its key is unchanged, and again when the policy's rules
 /// change.
 #[test]

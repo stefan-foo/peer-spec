@@ -308,6 +308,33 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
+  it("shows the retried turn as soon as its live run reports progress while the work batch lags", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
+    reads.run = { ...run, status: "Failed", error: "The provider stopped" };
+    const view = mount(h(Probe, { latestRunId: "r1" }));
+    await settle();
+    expect(view.container.textContent).toContain("The provider stopped");
+
+    vi.mocked(conversationWorkSteps).mockReturnValue(new Promise(() => undefined));
+    reads.run = { ...run, run_id: "retry", status: "Queued", provisional_text: "" };
+    view.rerender(h(Probe, { latestRunId: "retry" }));
+    expect(view.container.textContent).toContain('"working":null');
+    act(() => {
+      cache.apply([{ sequence: 4, kind: { RunChanged: { run_id: "retry", version: 2 } } }]);
+    });
+    await settle();
+    expect(vi.mocked(conversationWorkSteps).mock.lastCall).toEqual(["c1"]);
+    reads.run = { ...run, run_id: "retry", provisional_text: "Reading on the retry." };
+    view.rerender(h(Probe, { latestRunId: "retry" }));
+    const state = JSON.parse(view.container.textContent) as { working: unknown };
+    expect(state.working).toMatchObject({
+      runId: "retry",
+      work: { active: true, failure: null, interim: "Reading on the retry." },
+    });
+    expect(view.container.textContent).not.toContain("The provider stopped");
+    view.unmount();
+  });
+
   it("follows the newest run after a restart only to show its failure", async () => {
     vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
     reads.run = { ...run, status: "Failed", error: "The provider stopped" };

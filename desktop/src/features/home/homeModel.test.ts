@@ -177,6 +177,14 @@ describe("Needs you, Working and project discussions", () => {
     });
   });
 
+  it("omits the previous message age from a running discussion's Home caption", () => {
+    const line = discussionLine(
+      waiting("retry", { group: "Working", last_activity_at: "2026-10-08T03:00:00Z" }),
+      new Date("2026-10-08T19:00:00Z"),
+    );
+    expect(line.caption).toBe("Updater · Peer Spec");
+  });
+
   it("places an item by its specification, project and age", () => {
     const line = discussionLine(
       waiting("q", { attention: "Question", last_activity_at: "2026-10-08T11:56:00.000Z" }),

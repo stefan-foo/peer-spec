@@ -165,7 +165,7 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "compact-turn", status: "completed" } } } },
       ] },
       // A turn whose prompt holds an answer's text runs that answer's workspace steps and answers.
-      ...answers.map(({ contains, finalText: text, workspaceSteps: steps = [] }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }], steps: [
+      ...answers.map(({ contains, when = [], finalText: text, workspaceSteps: steps = [] }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }, ...when], steps: [
         { respond: { turn: { id: "fixture-turn" } } }, ...steps, ...finishSteps(text),
       ] })),
       { method: "turn/start", steps: [
@@ -231,7 +231,7 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * sign-in (`account/read`, `account/login/start`, `account/logout`); see `codexKeyAccount`.
  * `fork` (`{ rejectFile }`) makes the program list `thread/fork` and answer it with a thread of its own, or, while
  * `rejectFile` exists, with an error (a side chat's fork, SPEC-033); pair it with `requests` to see which start a side chat had.
- * `answers` (`[{ contains, finalText, workspaceSteps }]`) answer a turn whose prompt contains `contains` with
+ * `answers` (`[{ contains, when, finalText, workspaceSteps }]`) match a prompt containing `contains` and any optional fake-provider `when` conditions, then answer with
  * `finalText` after its own `workspaceSteps` (none by default), without `releaseFile`, `workSteps` or `approval`:
  * an ask beside a held turn, or an automatic fix (its prompt names the attempt) that writes a corrected file.
  * Returns a function that changes the catalog reported by the next fake process, preserving the
