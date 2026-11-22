@@ -2,9 +2,11 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -161,6 +163,7 @@ export interface ProjectionEditor {
  * touches one removes it whole.
  */
 export function SkillInput({
+  fieldRef,
   editor,
   projection,
   disabled,
@@ -183,6 +186,7 @@ export function SkillInput({
   onChooseItem,
   commandWords = noCommandWords,
 }: {
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
   editor: ProjectionEditor;
   projection: Projection;
   /** The input cannot be used (nothing loaded yet): it leaves the tab order. */
@@ -229,6 +233,11 @@ export function SkillInput({
   commandWords?: (projection: Projection) => ReadonlyArray<TextSpan>;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle<HTMLTextAreaElement | null, HTMLTextAreaElement | null>(
+    fieldRef,
+    () => field.current,
+    [],
+  );
   const layer = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [ime] = useState(() => new ImeGuard());

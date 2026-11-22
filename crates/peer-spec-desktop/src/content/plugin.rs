@@ -272,6 +272,10 @@ mod tests {
         let headers = page.headers();
         assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(
+            headers["Permissions-Policy"],
+            "microphone=(), on-device-speech-recognition=()"
+        );
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(
             headers[header::CONTENT_SECURITY_POLICY],

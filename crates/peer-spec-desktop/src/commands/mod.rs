@@ -35,6 +35,7 @@ pub(crate) mod composer;
 pub(crate) mod content;
 pub(crate) mod design;
 pub(crate) mod diagnostics;
+pub(crate) mod dictation;
 pub(crate) mod discussions;
 pub(crate) mod documents;
 pub(crate) mod editing;
