@@ -136,7 +136,22 @@ fn finish(app: &Workbench, run_id: &str) -> AgentRun {
     app.agent_run(run_id).unwrap()
 }
 
+/// Record the request kind that gives this turn a private workspace and a reviewable result.
+/// The fake provider exercises that lifecycle with ordinary specification files.
+fn variations_request(app: &Workbench, fixture: &ProposalFixture) {
+    let message = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    app.writer().unwrap().store.connection.execute(
+        "INSERT INTO design_requests(message_id,relative_path,action,viewport_width,
+             viewport_height,blocked,loaded_paths) VALUES(?1,'screen.html','Variations',800,600,'[]','[]')",
+        [&message.id],
+    ).unwrap();
+}
+
 fn request_edit(app: &Workbench, fixture: &ProposalFixture, reply: serde_json::Value) -> AgentRun {
+    variations_request(app, fixture);
     turn(app, fixture, AgentActionIntent::RequestEdit, reply)
 }
 
@@ -331,6 +346,7 @@ fn a_stopped_turn_keeps_its_edits_as_a_suggestion() {
     ]));
     let previous = proposal_of(&app, &first);
     post(&app, &fixture, "Revise the notes");
+    variations_request(&app, &fixture);
     let stopped = start(&app, &fixture, AgentActionIntent::RequestEdit);
     let workspace = working_directory(app.data_directory(), &stopped.context_id).unwrap();
     std::fs::write(workspace.join("draft.md"), "half written").unwrap();
@@ -552,10 +568,13 @@ fn refining_applies_entries_into_the_workspace() {
         workspace_text(&app, &refined, "rules.yaml"),
         "enabled: false\n"
     );
+    let proposal = proposal_of(&app, &refined);
+    assert_eq!(proposal.status, ProposalStatus::Pending);
     assert_eq!(
-        proposal_of(&app, &refined).affected_paths,
+        proposal.affected_paths,
         ["README.md", "adrs/004-x.md", "notes.md"]
     );
+    assert!(!fixture.root.join("spec/notes.md").exists());
 }
 
 /// REQ-102.9 (T9): a refinement whose target the person changed since is refused before the
@@ -677,18 +696,18 @@ fn closing_a_context_removes_its_workspace() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     configure_fake(&app);
-    let ask = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
-    let folder = working_directory(app.data_directory(), &ask.context_id).unwrap();
+    let first = request_edit(&app, &fixture, serde_json::json!({"write": []}));
+    let folder = working_directory(app.data_directory(), &first.context_id).unwrap();
     assert!(folder.is_dir());
-    assert!(record(&fixture, &ask.context_id).is_some());
+    assert!(record(&fixture, &first.context_id).is_some());
 
     app.reset_agent_context(&fixture.conversation_id).unwrap();
-    assert!(record(&fixture, &ask.context_id).is_none());
+    assert!(record(&fixture, &first.context_id).is_none());
     assert!(!folder.parent().unwrap().exists());
 
     post(&app, &fixture, "Again");
-    let next = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
-    assert_ne!(next.context_id, ask.context_id);
+    let next = request_edit(&app, &fixture, serde_json::json!({"write": []}));
+    assert_ne!(next.context_id, first.context_id);
     let folder = working_directory(app.data_directory(), &next.context_id).unwrap();
     assert!(folder.is_dir());
     let preview = app
@@ -787,4 +806,25 @@ fn a_context_that_cannot_continue_is_replaced_without_a_notice() {
     let fourth = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
     assert_eq!(fourth.context_id, third.context_id);
     assert!(notices(&app, &fourth).is_empty());
+
+    // A bound session with an obsolete policy is replaced before any provider request.
+    let database = fixture.database();
+    crate::agent::continuity::pending(&database, &fourth).unwrap();
+    crate::agent::continuity::bind(
+        &database,
+        &fourth,
+        "legacy-thread",
+        &serde_json::json!({"provider": "fake"}),
+    )
+    .unwrap();
+    database
+        .execute(
+            "UPDATE agent_continuity SET policy_version=1 WHERE context_id=?1",
+            [&fourth.context_id],
+        )
+        .unwrap();
+    post(&app, &fixture, "Continue under the current policy");
+    let fifth = turn(&app, &fixture, AgentActionIntent::Answer, "README".into());
+    assert_ne!(fifth.context_id, fourth.context_id);
+    assert!(app.agent_run(&fourth.run_id).is_ok());
 }
