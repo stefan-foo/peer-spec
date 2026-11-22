@@ -2,6 +2,11 @@
 // Extensions page, and the one `choose_plugin_package` request the page answers instead of the native file dialog.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { parseManifest } from "../../../sdk/plugins/package.mjs";
+import { REPOSITORY } from "../app.mjs";
 
 import { StepFailure } from "../window.mjs";
 
@@ -19,6 +24,13 @@ export const VIEWER_FRAME = "iframe.plugin-viewer-frame";
 /** The on/off switch of the extension row `row` (a selector) for the extension named `name`, while it is off. */
 export function switchSelector(row, name) {
   return `${row} button[role="switch"][aria-label="Turn on ${name}"]`;
+}
+
+/** The file produced by an add-on’s packager and the version its install dialog should show. */
+export function addonPackage(folder) {
+  const manifest = parseManifest(readFileSync(join(REPOSITORY, "addons", folder, "plugin.toml"), "utf8")).top;
+  const version = manifest.get("version");
+  return { version, archive: join(REPOSITORY, ".build", "addons", `${manifest.get("id")}-${version}.zip`) };
 }
 
 /** Runs the Node packaging script and `args` (its path first); a failure is a step failure named `label`. */
