@@ -136,16 +136,31 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     );
     assert!(
         cache
-            .advertised_models(&configuration, &fixture.cwd())
+            .advertised_models(
+                Path::new(&configuration.executable_path),
+                &configuration.switches(),
+                &fixture.cwd()
+            )
             .is_some(),
         "admission validates against the cached list without starting a process"
     );
 
     // The composer asks for the executable and configuration only, whichever directory discovered.
-    assert!(cache.known_models(&configuration).is_some());
     assert!(
         cache
-            .advertised_models(&configuration, &fixture.root.join("elsewhere"))
+            .known_models(
+                Path::new(&configuration.executable_path),
+                &configuration.switches()
+            )
+            .is_some()
+    );
+    assert!(
+        cache
+            .advertised_models(
+                Path::new(&configuration.executable_path),
+                &configuration.switches(),
+                &fixture.root.join("elsewhere")
+            )
             .is_none(),
         "a turn's admission still keys by working directory"
     );

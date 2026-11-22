@@ -49,8 +49,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    Access, AgentConfiguration, AgentMode, AgentModel, CompactCommand, CompactUnavailableReason,
-    InputSupport, ModelRef, ProviderKind, choice, compaction, persistence,
+    Access, AgentMode, AgentModel, CompactCommand, CompactUnavailableReason, InputSupport,
+    ModelRef, ProviderKind, choice, compaction, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     requests::{PersonAgent, RecipientUnavailable, agent_unavailable},
@@ -234,7 +234,6 @@ pub(super) enum Provider {
     NoneEnabled,
     NotConfigured,
     Configured {
-        configuration: AgentConfiguration,
         readiness: Vec<(ProviderKind, Readiness)>,
     },
 }
@@ -293,29 +292,29 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
-        Provider::Configured {
-            configuration,
-            readiness,
-        } => {
+        Provider::Configured { readiness } => {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
                 .flatten()
                 .map(|(model, effort)| (model, effort.as_str()));
-            let (model, mut reasoning_effort) = choice::select_model(
+            choice::select_model(
                 None,
                 facts.preferences.model.as_ref(),
                 worker,
-                configuration,
-            );
-            // The admission replaces a level the model no longer offers; show what it will use.
-            if let Some((_, Readiness::Discovered(models))) =
-                readiness.iter().find(|(kind, _)| *kind == model.provider)
-            {
-                reasoning_effort = choice::offered_effort(&model, reasoning_effort, models);
-            }
-            Some(ComposerSelection {
-                model,
-                reasoning_effort,
+                facts.settings.default_model.as_ref(),
+            )
+            .map(|selected| {
+                let mut effort = selected.reasoning_effort;
+                if let Some((_, Readiness::Discovered(models))) = readiness
+                    .iter()
+                    .find(|(kind, _)| *kind == selected.model.provider)
+                {
+                    effort = choice::offered_effort(&selected.model, effort, models);
+                }
+                ComposerSelection {
+                    model: selected.model,
+                    reasoning_effort: effort,
+                }
             })
         }
     };
@@ -805,7 +804,7 @@ impl Workbench {
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
         let settings = persistence::settings_at(self.core.directory())?;
-        let provider = self.provider_facts(&settings, &rows.owner)?;
+        let provider = self.provider_facts(&settings, &rows)?;
         let agents = self.person_agents(&rows)?;
         let to_unavailable = match &rows.preferences.to {
             ComposerRecipient::PersonAgent { person_id } => Some(
@@ -899,7 +898,7 @@ impl Workbench {
     fn provider_facts(
         &self,
         settings: &persistence::ProviderSettings,
-        owner: &DiscussionOwner,
+        rows: &Rows,
     ) -> Result<Provider, WorkbenchError> {
         if !settings.codex.enabled
             && !settings.claude.enabled
@@ -908,15 +907,13 @@ impl Workbench {
         {
             return Ok(Provider::NoneEnabled);
         }
-        let Some(model) = &settings.default_model else {
+        if settings.default_model.is_none()
+            && rows.preferences.model.is_none()
+            && rows.worker_override.is_none()
+        {
             return Ok(Provider::NotConfigured);
-        };
-        let saved = settings.configuration_with(
-            model,
-            settings.codex.executable_path.clone().unwrap_or_default(),
-        );
-        let (configuration, unresolved) =
-            resolve_for_composer(saved, |_| settings.configuration_for(model))?;
+        }
+        let (codex_path, unresolved) = choice::codex_path(&settings.codex)?;
         let readiness = ProviderKind::all()
             .iter()
             .map(|&kind| {
@@ -926,15 +923,12 @@ impl Workbench {
                         (ProviderKind::Codex, Some(detail)) if settings.codex.enabled => {
                             Readiness::Unavailable(detail.clone())
                         }
-                        _ => self.readiness(kind, &configuration, settings, owner)?,
+                        _ => self.readiness(kind, &codex_path, settings, &rows.owner)?,
                     },
                 ))
             })
             .collect::<Result<_, WorkbenchError>>()?;
-        Ok(Provider::Configured {
-            configuration,
-            readiness,
-        })
+        Ok(Provider::Configured { readiness })
     }
 
     /// What is known of `provider` without starting it. For Codex: the discovery from the owner's
@@ -947,7 +941,7 @@ impl Workbench {
     fn readiness(
         &self,
         provider: ProviderKind,
-        configuration: &AgentConfiguration,
+        codex_path: &Path,
         settings: &persistence::ProviderSettings,
         owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
@@ -955,26 +949,29 @@ impl Workbench {
             ProviderKind::Codex if !settings.codex.enabled => Ok(Readiness::Unavailable(
                 "Codex is turned off. Turn it on in Settings, or choose another model.".into(),
             )),
-            ProviderKind::Codex => {
-                match executable::verify_binary(Path::new(&configuration.executable_path)) {
-                    Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),
-                    Err(error) => Err(error),
-                    Ok(()) => {
-                        let cache = self.core.provider_cache();
-                        let working_directory =
-                            RepositoryContext::resolve_owner(&self.core, owner)?.working_directory;
-                        Ok(
-                            match cache
-                                .advertised_models(configuration, &working_directory)
-                                .or_else(|| cache.known_models(configuration))
-                            {
-                                Some(models) => Readiness::Discovered(models),
-                                None => Readiness::Undiscovered,
-                            },
-                        )
-                    }
+            ProviderKind::Codex => match executable::verify_binary(codex_path) {
+                Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),
+                Err(error) => Err(error),
+                Ok(()) => {
+                    let cache = self.core.provider_cache();
+                    let working_directory =
+                        RepositoryContext::resolve_owner(&self.core, owner)?.working_directory;
+                    Ok(
+                        match cache
+                            .advertised_models(
+                                codex_path,
+                                &settings.session_switches(),
+                                &working_directory,
+                            )
+                            .or_else(|| {
+                                cache.known_models(codex_path, &settings.session_switches())
+                            }) {
+                            Some(models) => Readiness::Discovered(models),
+                            None => Readiness::Undiscovered,
+                        },
+                    )
                 }
-            }
+            },
             ProviderKind::ClaudeCode if settings.claude.enabled => {
                 Ok(match self.core.claude_models().known(&settings.claude) {
                     Some(known) => Readiness::Discovered(known.models()),
@@ -999,20 +996,6 @@ impl Workbench {
             #[cfg(test)]
             ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
         }
-    }
-}
-
-/// The configuration the composer judges: `saved` with its executable resolved by `resolve`.
-/// A saved path that cannot be resolved keeps the saved configuration and returns the typed
-/// reason, which the composer shows as Codex being unavailable instead of failing.
-fn resolve_for_composer(
-    saved: AgentConfiguration,
-    resolve: impl FnOnce(AgentConfiguration) -> Result<AgentConfiguration, WorkbenchError>,
-) -> Result<(AgentConfiguration, Option<String>), WorkbenchError> {
-    match resolve(saved.clone()) {
-        Ok(resolved) => Ok((resolved, None)),
-        Err(WorkbenchError::Unavailable(detail)) => Ok((saved, Some(detail))),
-        Err(error) => Err(error),
     }
 }
 
