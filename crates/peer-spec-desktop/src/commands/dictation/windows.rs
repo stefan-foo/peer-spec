@@ -50,10 +50,17 @@ pub(super) fn recognize(language: &str, control: &AtomicU8) -> Result<String, Wo
         FINISH => return Ok(String::new()),
         _ => {}
     }
-    let directory = system_directory()?.join(r"WindowsPowerShell\v1.0");
+    let system = system_directory()?;
+    let windows = system.parent().ok_or_else(unavailable)?;
+    let directory = system.join(r"WindowsPowerShell\v1.0");
     let mut process = Recognizer(
         Command::new(directory.join("powershell.exe"))
             .current_dir(&directory)
+            // SAPI expands %windir% for its registered engine. Resolve the OS folders from
+            // GetSystemDirectoryW so the recognizer inherits no provider or profiler settings.
+            .env_clear()
+            .env("SystemRoot", windows)
+            .env("WINDIR", windows)
             .env("PSModulePath", directory.join("Modules"))
             .args([
                 "-NoLogo",

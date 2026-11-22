@@ -35,7 +35,7 @@ export type DictationSupport =
 
 function browserRecording(recognition: LocalRecognition, language: string): DictationRecording {
   recognition.lang = language;
-  recognition.continuous = false;
+  recognition.continuous = true;
   recognition.interimResults = false;
   recognition.processLocally = true;
   // Read the host getter back: an embedded recognizer may reject the requested mode.
