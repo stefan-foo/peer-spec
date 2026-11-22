@@ -17,9 +17,10 @@
 //!
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! an entry, never across hashing or the discovery process; two concurrent misses may both
-//! discover, and either result is kept.
+//! discover; model reads retain the newest observation when completions arrive out of order.
 use super::discovery::{self, ClaudeModels};
 use super::{executable, invocation};
+use crate::agent::providers::model_reads::{self, ModelObservation};
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
     AgentModel, ClaudeCodeSettings, InstallState, ModelRef, ModelSource, ProviderStatus,
@@ -37,7 +38,7 @@ const ENTRY_LIMIT: usize = 32;
 #[derive(Default)]
 pub(crate) struct ClaudeModelCache {
     digests: ProgramDigests,
-    entries: Mutex<HashMap<CacheKey, ClaudeModels>>,
+    entries: Mutex<HashMap<CacheKey, ModelObservation<ClaudeModels>>>,
     /// The program [`Self::known`] last resolved, so a lookup checks it with one metadata read
     /// instead of resolving the executable again. A leaf lock held only to read or replace it.
     known_program: Mutex<Option<KnownProgram>>,
@@ -80,27 +81,34 @@ impl ClaudeModelCache {
     /// The models of `executable`, discovering them in `cwd` (temporary files in `scratch`) unless
     /// `freshness` allows a cached outcome for the same key. Fails only on a stop or when the
     /// program cannot be identified.
-    pub(in crate::agent) fn models(
+    fn models(
         &self,
+        catalog_read: Option<u64>,
         executable: &Path,
         cwd: &Path,
         scratch: &Path,
         freshness: Freshness,
         cancellation: &Cancellation,
     ) -> Result<ClaudeModels, WorkbenchError> {
+        let read = catalog_read.unwrap_or_else(model_reads::next_read);
         let key = key(self.digests.identity(executable, "Claude Code")?);
         if freshness == Freshness::Cached
-            && let Some(models) = self.lock().get(&key)
+            && let Some(entry) = self.lock().get_mut(&key)
         {
-            return Ok(models.clone());
+            // A foreground status read republishes this list. A turn just consumes it.
+            if catalog_read.is_some() {
+                entry.read = entry.read.max(read);
+            }
+            return Ok(entry.models.clone());
         }
         let models = discovery::discover(executable, cwd, scratch, cancellation)?;
-        let mut entries = self.lock();
-        if entries.len() >= ENTRY_LIMIT {
-            entries.clear();
-        }
-        entries.insert(key, models.clone());
-        Ok(models)
+        Ok(model_reads::record(
+            &mut self.lock(),
+            ENTRY_LIMIT,
+            key,
+            read,
+            models,
+        ))
     }
 
     /// The models of `executable` for a turn or compaction on `model`: the cached outcome, or a
@@ -114,11 +122,25 @@ impl ClaudeModelCache {
         model: &ModelRef,
         cancellation: &Cancellation,
     ) -> Result<ClaudeModels, WorkbenchError> {
-        let models = self.models(executable, cwd, scratch, Freshness::Cached, cancellation)?;
+        let models = self.models(
+            None,
+            executable,
+            cwd,
+            scratch,
+            Freshness::Cached,
+            cancellation,
+        )?;
         if matches!(models.source, ModelSource::Curated { .. })
             && !models.models().iter().any(|listed| listed.is(model))
         {
-            return self.models(executable, cwd, scratch, Freshness::Refresh, cancellation);
+            return self.models(
+                None,
+                executable,
+                cwd,
+                scratch,
+                Freshness::Refresh,
+                cancellation,
+            );
         }
         Ok(models)
     }
@@ -132,7 +154,7 @@ impl ClaudeModelCache {
             return None;
         }
         let key = self.known_key(settings)?;
-        self.lock().get(&key).cloned()
+        self.lock().get(&key).map(|entry| entry.models.clone())
     }
 
     /// The key of the program `settings` resolve to; see [`Self::known`].
@@ -160,6 +182,7 @@ impl ClaudeModelCache {
     /// [`ProviderStatus::model_source`] set, and the models.
     pub(in crate::agent) fn for_status(
         &self,
+        read: u64,
         mut status: ProviderStatus,
         cwd: &Path,
         freshness: Freshness,
@@ -170,9 +193,14 @@ impl ClaudeModelCache {
         };
         let models = match (&status.state, &status.executable_path) {
             (InstallState::Disabled, _) => return Ok((status, Vec::new())),
-            (InstallState::Ready | InstallState::NotSignedIn, Some(path)) => {
-                self.models(Path::new(path), cwd, cwd, freshness, cancellation)?
-            }
+            (InstallState::Ready | InstallState::NotSignedIn, Some(path)) => self.models(
+                Some(read),
+                Path::new(path),
+                cwd,
+                cwd,
+                freshness,
+                cancellation,
+            )?,
             (InstallState::TooOld { minimum }, _) => {
                 not_asked(format!("it is older than {minimum}."))
             }
@@ -185,7 +213,7 @@ impl ClaudeModelCache {
         Ok((status, models.models()))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<CacheKey, ClaudeModels>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<CacheKey, ModelObservation<ClaudeModels>>> {
         // Every entry is a completed discovery; a panic cannot leave one half-written.
         crate::execution::recover_lock(&self.entries)
     }

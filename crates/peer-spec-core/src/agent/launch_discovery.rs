@@ -16,10 +16,11 @@
 //!
 //! Dependency direction: uses the execution lanes and the change feed; used by the workbench's
 //! discovery, provider reads and close.
-use super::AgentSetup;
+use super::{AgentConfiguration, AgentModel, AgentSetup, ProviderKind, ProviderStatus};
 use crate::change_feed::ChangeFeed;
 use crate::execution::{self, Lane, recover_lock};
 use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -38,112 +39,185 @@ pub(crate) struct LatestDiscovery {
     settled: Condvar,
 }
 
+/// A complete setup is visible to windows. Before then the same aggregate retains any
+/// single-provider checks while the rest of the first catalog is collected.
 #[derive(Default)]
 struct Slot {
-    state: State,
+    launch: Launch,
     waiters: Vec<Waker>,
-    /// Per-provider changes made while the launch discovery runs, applied to its setup when it
-    /// settles with one, in the order they were made.
-    queued: Vec<SetupChange>,
+    setup: AgentSetup,
+    complete: bool,
+    configuration_read: u64,
+    providers: HashMap<ProviderKind, ProviderReads>,
 }
 
-/// A change of the latest setup that replaces one provider's facts ([`LatestDiscovery::update`]).
-type SetupChange = Box<dyn FnOnce(&mut AgentSetup) + Send>;
-
+/// A sign-in changes only the status. Its newer status can coexist with the models of
+/// an earlier discovery that subsequently finishes.
 #[derive(Default)]
-enum State {
-    /// No discovery was started in this session.
+struct ProviderReads {
+    status: u64,
+    models: u64,
+}
+
+impl Slot {
+    fn configuration(&mut self, read: u64, configuration: Option<AgentConfiguration>) {
+        if read >= self.configuration_read {
+            self.setup.configuration = configuration;
+            self.configuration_read = read;
+        }
+    }
+
+    fn observe(&mut self, read: u64, status: &ProviderStatus, models: Option<&[AgentModel]>) {
+        let previous = self.providers.entry(status.provider).or_default();
+        // A first sign-in can supply its own status before its full discovery supplies models.
+        // A re-read by that same operation keeps the authoritative sign-in result.
+        if read > previous.status {
+            super::replace_status(&mut self.setup, status);
+            previous.status = read;
+        }
+        if let Some(models) = models
+            && read > previous.models
+        {
+            super::replace_models(&mut self.setup, status.provider, models);
+            previous.models = read;
+        }
+    }
+}
+
+/// Launch ownership is independent of the latest published setup: a manual refresh can
+/// finish first, but shutdown must still cancel and join the actual launch.
+#[derive(Default)]
+enum Launch {
     #[default]
     NotStarted,
-    /// The host will start the launch discovery and has not yet: a window waits for it as it
-    /// does for a running one, instead of finding nothing.
-    Scheduled,
-    /// The launch discovery runs under this token.
+    Scheduled(u64),
     Running(Cancellation),
-    /// The latest discovery ended; `None` when the launch discovery produced no setup (it was
-    /// cancelled or failed before asking the provider).
-    Settled(Option<AgentSetup>),
+    Finished,
 }
 
 impl LatestDiscovery {
     /// Returns only settled metadata; preference reads never wait while holding the writer.
-    pub(crate) fn models(&self) -> Vec<super::AgentModel> {
-        match &recover_lock(&self.slot).state {
-            State::Settled(Some(setup)) => setup.models.clone(),
-            _ => Vec::new(),
+    pub(crate) fn models(&self) -> Vec<AgentModel> {
+        let slot = recover_lock(&self.slot);
+        if slot.complete {
+            slot.setup.models.clone()
+        } else {
+            Vec::new()
         }
     }
-    /// Marks the launch discovery as one the host will start. Does nothing once a discovery was
-    /// scheduled or started.
+
+    /// Samples a read's order before taking its settings snapshot or starting a provider.
+    pub(super) fn next_read(&self) -> u64 {
+        super::providers::model_reads::next_read()
+    }
+
     fn schedule(&self) {
         let mut slot = recover_lock(&self.slot);
-        if matches!(slot.state, State::NotStarted) {
-            slot.state = State::Scheduled;
+        if matches!(slot.launch, Launch::NotStarted) && !slot.complete {
+            slot.launch = Launch::Scheduled(self.next_read());
         }
     }
 
-    /// Marks the launch discovery running and returns its token; `None` when a discovery already
-    /// started, so a launch discovers once.
-    fn begin(&self) -> Option<Cancellation> {
+    fn begin(&self) -> Option<(Cancellation, u64)> {
         let mut slot = recover_lock(&self.slot);
-        if !matches!(slot.state, State::NotStarted | State::Scheduled) {
-            return None;
-        }
-        let cancellation = Cancellation::new();
-        slot.state = State::Running(cancellation.clone());
-        Some(cancellation)
-    }
-
-    /// Records the setup of a finished discovery as the latest one and announces it on `changes`.
-    pub(super) fn record(&self, setup: &AgentSetup, changes: &ChangeFeed) {
-        self.settle(Some(setup.clone()), true);
-        changes.publish(ChangeKind::AgentSetupChanged {});
-    }
-
-    /// Changes the latest setup with `change` (Check again and sign-in replace one provider's
-    /// facts) and announces it on `changes`. While the launch discovery runs, the change waits and
-    /// applies to its setup when it settles, which may have read the provider before the change.
-    /// Returns the unconsumed change if there is no full setup yet. The caller can discover
-    /// the missing providers and apply the facts it already has before publishing the setup.
-    pub(super) fn update<F>(&self, change: F, changes: &ChangeFeed) -> Option<F>
-    where
-        F: FnOnce(&mut AgentSetup) + Send + 'static,
-    {
-        {
-            let mut slot = recover_lock(&self.slot);
-            match &mut slot.state {
-                State::Scheduled | State::Running(_) => {
-                    slot.queued.push(Box::new(change));
-                    return None;
-                }
-                State::Settled(Some(setup)) => change(setup),
-                State::NotStarted | State::Settled(None) => return Some(change),
-            }
-        }
-        changes.publish(ChangeKind::AgentSetupChanged {});
-        None
-    }
-
-    /// Cancels a running launch discovery (shutdown); a scheduled one never starts, so its
-    /// waiting windows are released.
-    pub(super) fn cancel(&self) {
-        let scheduled = match &recover_lock(&self.slot).state {
-            State::Running(cancellation) => {
-                cancellation.cancel();
-                false
-            }
-            State::Scheduled => true,
-            State::NotStarted | State::Settled(_) => false,
+        let read = match slot.launch {
+            Launch::Scheduled(read) => read,
+            Launch::NotStarted if !slot.complete => self.next_read(),
+            _ => return None,
         };
-        if scheduled {
-            self.settle(None, true);
+        let cancellation = Cancellation::new();
+        slot.launch = Launch::Running(cancellation.clone());
+        Some((cancellation, read))
+    }
+
+    /// Publishes a complete catalog, retaining newer observations of individual providers.
+    /// The initiating window gets the same merged result that other windows adopt.
+    pub(super) fn record(
+        &self,
+        read: u64,
+        providers: Vec<(ProviderStatus, Vec<AgentModel>)>,
+        configuration: Option<AgentConfiguration>,
+        changes: &ChangeFeed,
+    ) -> AgentSetup {
+        let (setup, waiters) = {
+            let mut slot = recover_lock(&self.slot);
+            for (status, models) in providers {
+                slot.observe(read, &status, Some(&models));
+            }
+            slot.configuration(read, configuration);
+            slot.complete = true;
+            (slot.setup.clone(), std::mem::take(&mut slot.waiters))
+        };
+        for waiter in waiters {
+            waiter.wake();
+        }
+        changes.publish(ChangeKind::AgentSetupChanged {});
+        setup
+    }
+
+    /// Check again observes the status, models and configuration. Sign-in observes only the
+    /// status. Return the accepted status and whether the caller must supply a first full setup.
+    pub(super) fn update(
+        &self,
+        read: u64,
+        status: ProviderStatus,
+        catalog: Option<(Vec<AgentModel>, Option<AgentConfiguration>)>,
+        changes: &ChangeFeed,
+    ) -> (ProviderStatus, bool) {
+        let mut slot = recover_lock(&self.slot);
+        if let Some((models, configuration)) = catalog {
+            slot.observe(read, &status, Some(&models));
+            slot.configuration(read, configuration);
+        } else {
+            slot.observe(read, &status, None);
+        }
+        let accepted = slot
+            .setup
+            .providers
+            .iter()
+            .find(|entry| entry.provider == status.provider)
+            .expect("a checked provider has an observation")
+            .clone();
+        let complete = slot.complete;
+        let needs_setup =
+            !complete && !matches!(slot.launch, Launch::Scheduled(_) | Launch::Running(_));
+        drop(slot);
+        if complete {
+            changes.publish(ChangeKind::AgentSetupChanged {});
+        }
+        (accepted, needs_setup)
+    }
+
+    #[cfg(test)]
+    pub(super) fn record_test_models(&self, models: Vec<AgentModel>, changes: &ChangeFeed) {
+        let mut slot = recover_lock(&self.slot);
+        slot.setup.models = models;
+        slot.complete = true;
+        drop(slot);
+        changes.publish(ChangeKind::AgentSetupChanged {});
+    }
+
+    /// Cancels the launch even when a manual refresh has already supplied a full setup.
+    pub(super) fn cancel(&self) {
+        let mut slot = recover_lock(&self.slot);
+        match &slot.launch {
+            Launch::Running(cancellation) => cancellation.cancel(),
+            Launch::Scheduled(_) => {
+                slot.launch = Launch::Finished;
+                let waiters = std::mem::take(&mut slot.waiters);
+                drop(slot);
+                for waiter in waiters {
+                    waiter.wake();
+                }
+            }
+            Launch::NotStarted | Launch::Finished => {}
         }
     }
 
     /// Waits until no launch discovery runs, at most until `deadline`; `false` when it still runs.
     pub(super) fn wait_until_settled(&self, deadline: Instant) -> bool {
         let mut slot = recover_lock(&self.slot);
-        while matches!(slot.state, State::Running(_)) {
+        while matches!(slot.launch, Launch::Running(_)) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return false;
@@ -157,24 +231,12 @@ impl LatestDiscovery {
         true
     }
 
-    /// Settles with `setup`; a missing setup replaces only a running launch discovery, never an
-    /// earlier result.
-    fn settle(&self, setup: Option<AgentSetup>, replace: bool) {
+    /// Releases launch waiters and shutdown once the work exits, including cancellation or a
+    /// discarded external job. A separately completed manual refresh survives a failed launch.
+    fn finish_launch(&self) {
         let waiters = {
             let mut slot = recover_lock(&self.slot);
-            if !replace && !matches!(slot.state, State::Running(_)) {
-                return;
-            }
-            let queued = std::mem::take(&mut slot.queued);
-            // Without a setup the queued changes have nothing to apply to; their callers already
-            // returned the provider's status.
-            let setup = setup.map(|mut setup| {
-                for change in queued {
-                    change(&mut setup);
-                }
-                setup
-            });
-            slot.state = State::Settled(setup);
+            slot.launch = Launch::Finished;
             std::mem::take(&mut slot.waiters)
         };
         self.settled.notify_all();
@@ -185,10 +247,12 @@ impl LatestDiscovery {
 
     fn poll_settled(&self, context: &mut Context<'_>) -> Poll<Option<AgentSetup>> {
         let mut slot = recover_lock(&self.slot);
-        match &slot.state {
-            State::NotStarted => Poll::Ready(None),
-            State::Settled(setup) => Poll::Ready(setup.clone()),
-            State::Scheduled | State::Running(_) => {
+        if slot.complete {
+            return Poll::Ready(Some(slot.setup.clone()));
+        }
+        match slot.launch {
+            Launch::NotStarted | Launch::Finished => Poll::Ready(None),
+            Launch::Scheduled(_) | Launch::Running(_) => {
                 if !slot
                     .waiters
                     .iter()
@@ -208,7 +272,7 @@ struct Unsettled(Arc<super::AgentRuntime>);
 
 impl Drop for Unsettled {
     fn drop(&mut self) {
-        self.0.latest_discovery.settle(None, false);
+        self.0.latest_discovery.finish_launch();
     }
 }
 
@@ -230,24 +294,31 @@ impl Workbench {
     pub fn discover_agent_at_launch(
         &self,
     ) -> impl Future<Output = Result<(), WorkbenchError>> + Send + 'static {
-        let launch = self.agents.latest_discovery.begin().map(|cancellation| {
-            let workbench = Workbench {
-                core: Arc::clone(&self.core),
-                agents: Arc::clone(&self.agents),
-                scheduling: self.scheduling.shared(),
-                data_directory: self.data_directory.clone(),
-            };
-            (cancellation, Unsettled(Arc::clone(&self.agents)), workbench)
-        });
+        let launch = self
+            .agents
+            .latest_discovery
+            .begin()
+            .map(|(cancellation, read)| {
+                let workbench = Workbench {
+                    core: Arc::clone(&self.core),
+                    agents: Arc::clone(&self.agents),
+                    scheduling: self.scheduling.shared(),
+                    data_directory: self.data_directory.clone(),
+                };
+                (
+                    cancellation,
+                    read,
+                    Unsettled(Arc::clone(&self.agents)),
+                    workbench,
+                )
+            });
         async move {
-            let Some((cancellation, unsettled, workbench)) = launch else {
+            let Some((cancellation, read, unsettled, workbench)) = launch else {
                 return Ok(());
             };
             execution::submit(Lane::External, cancellation, move |cancellation| {
                 let _unsettled = unsettled;
-                workbench
-                    .discover_agent_with_cancellation(&cancellation)
-                    .map(drop)
+                workbench.discover_agent_read(read, &cancellation).map(drop)
             })
             .await
         }

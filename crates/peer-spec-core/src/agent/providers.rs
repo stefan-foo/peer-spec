@@ -20,6 +20,7 @@ pub(super) mod claude;
 pub(super) mod codex;
 #[cfg(test)]
 pub(super) mod fake;
+pub(super) mod model_reads;
 pub(super) mod opencode;
 pub(super) mod program_identity;
 
