@@ -380,7 +380,7 @@ impl Workbench {
             return crate::conversations::publish_viewer_draft(
                 &mut state,
                 &transient,
-                expected_revision,
+                Some(expected_revision),
                 &context,
             );
         }

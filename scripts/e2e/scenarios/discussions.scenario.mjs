@@ -24,9 +24,24 @@ import {
 
 export const name = "discussions";
 export const description =
-  "post a block and a specification-wide comment, open them in the Discussions panel, show a block discussion's passage in the document, and hide and show the panel without moving the reader";
+  "resume and post a specification-wide draft while keeping an inline draft and a reply, open the discussions in the Discussions panel, show a block discussion's passage in the document, and hide and show the panel without moving the reader";
 
 const READER_SCROLLER = "main.reader .content-surface-scroller";
+const THREAD_INPUT = `${PANEL_THREAD} .composer textarea`;
+const DRAFT_ROWS = `${PANEL_LIST} .discussion-row[data-draft]`;
+
+const savedDraftRow = (window, text) =>
+  window.waitUntil(`the list to show the saved draft ${JSON.stringify(text)}`, () =>
+    window.evaluate(`[...document.querySelectorAll(${JSON.stringify(DRAFT_ROWS)})].some(
+      (row) => row.querySelector(".discussion-row-title")?.textContent === ${JSON.stringify(text)}
+        && row.querySelector(".discussion-row-preview")?.textContent === "Draft"
+    )`),
+  );
+
+const expectComposerText = (window, text) =>
+  window.waitUntil(`the thread composer to contain ${JSON.stringify(text)}`, () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(THREAD_INPUT)})?.value === ${JSON.stringify(text)}`),
+  );
 
 /** Sets the composer inside `scope` to Chat, so posting needs no agent. */
 const chooseChat = (window, scope) => setRecipient(window, scope, "chat");
@@ -85,33 +100,45 @@ export async function run(app) {
   if (prose > 720.5) throw new StepFailure(`The prose column is ${String(prose)} px wide; expected at most 720.`);
   await window.screenshot("01-block-thread-in-panel");
 
-  // 2. Back in the list, a specification-wide comment from the start field.
+  // Leave a reply in the posted thread and a separate unposted comment on another word.
+  const reply = "Unsent reply to the block comment";
+  const inline = "Unsent inline observation";
+  const global = "E2E specification-wide comment";
+  await window.click(THREAD_INPUT);
+  await window.type(reply);
   await showPanelList(window);
-  await window.waitForSelector(`${PANEL_LIST} .discussion-row[data-scope="Inline"]`);
+  await pointAtWord(window, "c", "harness");
+  await window.click(`${POINTED_COMPOSER} .composer textarea`);
+  await window.type(inline);
+  await window.press("Escape");
+  await window.waitUntil("the pointed composer to close", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(POINTED_COMPOSER)}) === null`),
+  );
+  await window.press("Escape");
+  await savedDraftRow(window, inline);
+
+  // The start field resumes the saved specification-wide draft. Once posted it starts a new one.
   await window.click(`${PANEL} .discussion-start-field`);
-  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
-  await window.type("Previous unsent draft");
+  await window.waitForSelector(`${THREAD_INPUT}:focus`);
+  await expectComposerText(window, "");
+  await window.type(global);
   await showPanelList(window);
-  const draftRows = `${PANEL_LIST} .discussion-row[data-draft]`;
-  await window.waitUntil("the previous draft to be listed and saved", () =>
-    window.evaluate(`[...document.querySelectorAll(${JSON.stringify(draftRows)})].some(
-      (row) => row.textContent.includes("Previous unsent draft") && !row.textContent.includes("Saving")
-    )`),
-  );
+  await savedDraftRow(window, global);
   await window.click(`${PANEL} .discussion-start-field`);
-  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
-  await window.waitUntil("a single fresh draft to replace the saved draft", () =>
-    window.evaluate(`(() => {
-      const rows = document.querySelectorAll(${JSON.stringify(draftRows)});
-      return rows.length === 1 && rows[0].textContent.includes("New discussion")
-        && document.querySelector(${JSON.stringify(`${PANEL_THREAD} .composer textarea`)})?.value === "";
-    })()`),
-  );
-  await window.screenshot("02a-new-discussion");
-  await postComment(window, PANEL_THREAD, "E2E specification-wide comment");
-  await transcriptShows(window, "E2E specification-wide comment");
+  await window.waitForSelector(`${THREAD_INPUT}:focus`);
+  await expectComposerText(window, global);
+  await window.screenshot("02a-resumed-discussion");
+  await chooseChat(window, PANEL_THREAD);
+  await window.click(THREAD_INPUT);
+  await window.press("Enter");
+  await transcriptShows(window, global);
   await showPanelList(window);
   await window.waitForSelector(`${PANEL_LIST} .discussion-row[data-scope="Global"]`);
+  await window.click(`${PANEL} .discussion-start-field`);
+  await window.waitForSelector(`${THREAD_INPUT}:focus`);
+  await expectComposerText(window, "");
+  await showPanelList(window);
+  await savedDraftRow(window, inline);
   const headings = await window.evaluate(
     `[...document.querySelectorAll(${JSON.stringify(`${PANEL_LIST} .ps-list-heading`)})].map((heading) => heading.textContent)`,
   );
@@ -134,6 +161,7 @@ export async function run(app) {
   );
   if (!/^requirements\.md · Lines? /.test(location)) throw new StepFailure(`The passage location reads ${JSON.stringify(location)}.`);
   await transcriptShows(window, "E2E block comment");
+  await expectComposerText(window, reply);
   // The frame is as tall as its document and the surface scrolls it, so the pin's place in the
   // frame is compared with the part of the frame the scroller shows.
   await window.waitUntil("the reader to show the passage's pin", async () => {

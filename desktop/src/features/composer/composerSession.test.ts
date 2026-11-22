@@ -262,6 +262,53 @@ describe("Draft autosave", () => {
 });
 
 describe("Design commands", () => {
+  it("opens a newer saved global head and preserves its text when adding a screen", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    const head = { ...draft, conversation_id: null, revision: 4, body: "Another window's saved words" };
+    await session.reopen(head);
+    session.requestScreen(null, head);
+    expect(session.getProjection().text).toBe(head.body);
+    expect(session.getSnapshot().draft).toBe(head);
+    expect(session.getSnapshot().failure).toContain("existing discussion draft is open");
+  });
+
+  it("preserves local unsaved input and pending attachments when adding a screen", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    session.setProjection({ text: "Unsent words", mentions: [] });
+    const head = { ...draft, revision: 4, body: "Independent edit" };
+    await session.reopen(head);
+    session.requestScreen(null, head);
+    expect(session.getProjection().text).toBe("Unsent words");
+    session.setProjection({ text: "", mentions: [] });
+    session.addAttachments([new File(["keep"], "notes.txt")], false);
+    session.requestScreen(null);
+    expect(session.getProjection().text).toBe("");
+    expect(session.getSnapshot().pendingAttachments[0]?.name).toBe("notes.txt");
+  });
+
+  it("preserves stored attachments with an empty body and accepts a cleared draft", async () => {
+    const session = await readySession(fakeApi());
+    const attachment = {
+      id: "a1",
+      name: "notes.txt",
+      media_type: "text/plain",
+      bytes: 4,
+      width: null,
+      height: null,
+      digest: "0".repeat(64),
+    };
+    const head = { ...draft, revision: 2, attachments: [attachment] };
+    await session.reopen(head);
+    session.requestScreen();
+    expect(session.getSnapshot().draft.attachments).toEqual([attachment]);
+    expect(session.getProjection().text).toBe("");
+    await session.reopen({ ...head, revision: 3, attachments: [] });
+    session.requestScreen();
+    expect(session.getProjection().text).toBe("/design ");
+  });
+
   it("prefills the canvas command and target as saved text, without a separate composer mode", async () => {
     const host = fakeApi();
     const session = await readySession(host);

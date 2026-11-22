@@ -533,7 +533,7 @@ fn empty_global_and_inline_composers_are_live_only() {
 }
 
 #[test]
-fn a_new_specification_draft_replaces_saved_and_live_unposted_drafts() {
+fn a_new_specification_draft_reopens_the_global_composer_and_preserves_other_work() {
     use peer_spec_core::anchors::Utf16Range;
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -567,7 +567,30 @@ fn a_new_specification_draft_replaces_saved_and_live_unposted_drafts() {
     let source = app
         .read_document(&fixture.specification_id, "README.md")
         .unwrap();
-    let older = app
+    // The app's windows share this Workbench. Both requests get the same composer ID.
+    let global = std::thread::scope(|scope| {
+        let first = scope.spawn(|| app.start_chat_draft(&owner, &id()).unwrap());
+        let second = app.start_chat_draft(&owner, &id()).unwrap();
+        assert_eq!(first.join().unwrap(), second);
+        second
+    });
+    let global = app
+        .save_draft(
+            &global.id,
+            global.revision,
+            "Work in progress",
+            "Keep this text",
+        )
+        .unwrap();
+    let global = app
+        .add_draft_attachment(
+            &global.id,
+            global.revision,
+            "notes.md",
+            b"Keep the attachment",
+        )
+        .unwrap();
+    let inline = app
         .start_discussion_draft(
             &fixture.specification_id,
             &id(),
@@ -576,37 +599,75 @@ fn a_new_specification_draft_replaces_saved_and_live_unposted_drafts() {
             Utf16Range::new(2, 11),
         )
         .unwrap();
-    let older = app
-        .save_draft(&older.id, older.revision, "", "Previous inline draft")
+    let inline = app
+        .save_draft(&inline.id, inline.revision, "", "Separate inline draft")
         .unwrap();
+    assert_eq!(app.start_chat_draft(&owner, &id()).unwrap(), global);
     drop(app);
     let app = fixture.app();
-
-    let live = app.start_chat_draft(&owner, &id()).unwrap();
-    assert!(app.read_discussion_anchor(&older.id, None).is_err());
+    assert_eq!(app.start_chat_draft(&owner, &id()).unwrap(), global);
+    assert_eq!(app.start_chat_draft(&owner, &global.id).unwrap(), global);
+    assert_eq!(app.read_draft(&inline.id).unwrap(), inline);
     assert!(
-        app.save_draft(&older.id, older.revision, "", "Delayed save")
-            .is_err()
+        app.read_discussion_anchor(&inline.id, None)
+            .unwrap()
+            .is_some()
     );
-    let latest = app.start_chat_draft(&owner, &id()).unwrap();
-    assert!(app.start_chat_draft(&owner, &live.id).is_err());
-    assert_eq!(app.start_chat_draft(&owner, &latest.id).unwrap(), latest);
-    let latest = app
-        .save_draft(&latest.id, latest.revision, "", "Replacement")
+    let global_receipt = app
+        .submit_message(&global.id, global.revision, &id())
         .unwrap();
-
-    let drafts = app.list_drafts(&owner, "").unwrap();
-    let unposted = drafts
-        .iter()
-        .filter(|draft| draft.conversation_id.is_none())
-        .collect::<Vec<_>>();
-    assert_eq!(unposted, [&latest]);
+    let fresh = app.start_chat_draft(&owner, &id()).unwrap();
+    assert_ne!(fresh.id, global.id);
+    assert_eq!(fresh.body, "");
+    assert_eq!(
+        app.list_messages(&global_receipt.conversation_id, 0)
+            .unwrap()[0]
+            .attachments,
+        global.attachments
+    );
     assert_eq!(app.read_draft(&unrelated.id).unwrap(), unrelated);
     assert_eq!(app.read_draft(&reply.id).unwrap().body, "Unsent reply");
     assert_eq!(
         app.list_messages(&receipt.conversation_id, 0).unwrap()[0].body,
         "Posted"
     );
+}
+
+#[test]
+fn a_new_specification_draft_uses_the_latest_legacy_global_without_deleting_older_work() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let older = app.start_chat_draft(&owner, &id()).unwrap();
+    let older = app
+        .save_draft(&older.id, older.revision, "", "Older draft")
+        .unwrap();
+    drop(app);
+    // Previous stores can contain several unsent global drafts. Their row order is the same
+    // creation order used by list_drafts.
+    let newer = id();
+    {
+        let db = fixture.database();
+        let transaction = db.unchecked_transaction().unwrap();
+        transaction.execute(
+            "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences)
+             SELECT ?2,specification_id,revision,scope,composer_preferences FROM drafts WHERE id=?1",
+            rusqlite::params![older.id, newer],
+        ).unwrap();
+        transaction.execute(
+            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,'','Newer draft')",
+            rusqlite::params![newer, older.revision],
+        ).unwrap();
+        transaction.commit().unwrap();
+    }
+    let app = fixture.app();
+    let reopened = app.start_chat_draft(&owner, &id()).unwrap();
+    assert_eq!(reopened.id, newer);
+    assert_eq!(reopened.body, "Newer draft");
+    assert_eq!(app.read_draft(&older.id).unwrap(), older);
+    app.submit_message(&reopened.id, reopened.revision, &id())
+        .unwrap();
+    assert_eq!(app.start_chat_draft(&owner, &id()).unwrap(), older);
 }
 
 #[test]
