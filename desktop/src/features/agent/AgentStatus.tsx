@@ -21,6 +21,9 @@ import { agentStatusModel, agentStatusSections, replyReadTargets } from "./agent
 import { AppViewApproval, useAppViewApprovals } from "./AppViewApproval";
 import { isActiveStatus } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
+import { useRunWork } from "./useRunWork";
+import { workLineModel } from "./workLineModel";
+import { useSecondClock } from "../../components/useMinuteClock";
 
 import "./agentStatus.css";
 
@@ -333,6 +336,9 @@ function WorkingRow({
   const stopRunId = workerRun !== null && isActiveStatus(workerRun.status) ? workerRun.run_id : activeRunId;
   const [failure, setFailure] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const work = useRunWork(stopRunId);
+  const clock = useSecondClock();
+  const elapsed = workLineModel("Running", work?.steps ?? null, clock.getTime()).elapsed;
   const refresh = useCoalescedRead(item.discussion.id, conversationKey, async (id, current) => {
     try {
       const snapshot = await conversationSnapshot(id);
@@ -363,7 +369,7 @@ function WorkingRow({
   return (
     <li>
       <div className="agent-status-working-row" data-history={historyRequest !== undefined || undefined}>
-        <InboxRow item={item} now={now} onOpen={onOpen} />
+        <InboxRow item={item} now={now} onOpen={onOpen} elapsed={elapsed} />
         {onShowHistory !== undefined && historyRequest !== undefined && (
           <IconButton
             size="small"

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
 import type { DiscussionInboxRow, PendingAppView } from "../../generated/bindings";
+import { runWorkSteps } from "../../ipc/agentRuns";
 import { answerAppViewPermission } from "../../ipc/appViews";
 import type { WaitingForYou } from "../home/useWaitingForYou";
 import { AgentStatus } from "./AgentStatus";
@@ -12,9 +13,10 @@ vi.mock("../../app/appCommands", () => ({
   useAppCommand: vi.fn(),
   commandShortcutLabel: () => "Ctrl+Shift+A",
 }));
-vi.mock("../../app/useCoalescedRead", () => ({ useCoalescedRead: () => () => undefined }));
+const cache = { subscribe: () => () => undefined };
+let readRun = false;
 vi.mock("../../app/workbenchData", () => ({
-  useWorkbenchData: () => ({ cache: { subscribe: () => () => undefined } }),
+  useWorkbenchData: () => ({ cache, ready: readRun }),
 }));
 vi.mock("../home/HomeState", () => ({ useHome: () => ({ waiting: state }) }));
 vi.mock("../editing/useEditing", () => ({
@@ -35,7 +37,11 @@ vi.mock("./AppViewApproval", async (original) => ({
   useAppViewApprovals: () => ({ requests: screenshotRequests, failure: null, refresh: refreshScreenshots }),
 }));
 vi.mock("../../ipc/appViews", () => ({ answerAppViewPermission: vi.fn().mockResolvedValue(null) }));
-vi.mock("../../ipc/discussions", () => ({ markDiscussionsRead: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../../ipc/agentRuns", () => ({ runWorkSteps: vi.fn() }));
+vi.mock("../../ipc/discussions", () => ({
+  conversationSnapshot: vi.fn().mockResolvedValue({ active_run_id: "retry-run" }),
+  markDiscussionsRead: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { markDiscussionsRead } from "../../ipc/discussions";
 
@@ -85,6 +91,8 @@ const refreshScreenshots = vi.fn();
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  readRun = false;
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 const reset = () => {
@@ -134,6 +142,56 @@ describe("Agent Status popover", () => {
     click(query(mounted.container, 'section[aria-label="Needs you"] .home-waiting-row'));
     expect(onOpen).toHaveBeenCalledWith(question);
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it("times a retry from its current run, even if the last message is sixteen hours old", async () => {
+    reset();
+    const now = new Date(2026, 10, 22, 18).getTime();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    readRun = true;
+    const inbox = state.inbox!;
+    const old = new Date(now - 16 * 60 * 60 * 1000).toISOString();
+    state = {
+      ...state,
+      inbox: {
+        ...inbox,
+        items: [
+          { ...work, discussion: { ...work.discussion, last_activity_at: old } },
+          { ...reply, discussion: { ...reply.discussion, last_activity_at: old } },
+        ],
+      },
+      replies: {
+        items: [{ ...reply, discussion: { ...reply.discussion, last_activity_at: old } }],
+        attention_count: 0,
+      },
+    };
+    let finish!: (steps: Awaited<ReturnType<typeof runWorkSteps>>) => void;
+    vi.mocked(runWorkSteps).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    mounted = mount(createElement(AgentStatus, { specificationId: null, onOpen: vi.fn() }));
+    click(query(mounted.container, ".agent-status-button"));
+    const working = query(mounted.container, 'section[aria-label="Working"]');
+    expect(working.textContent).not.toContain("16h");
+    expect(query(mounted.container, 'section[aria-label="Replies"]').textContent).toContain("16h");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runWorkSteps).toHaveBeenCalledWith("retry-run");
+    await act(async () => {
+      finish([
+        {
+          kind: "Command",
+          label: "Read",
+          detail: null,
+          started_at: new Date(now - 12000).toISOString(),
+          ended_at: null,
+        },
+      ]);
+    });
+    expect(working.textContent).toContain("0:12");
   });
   it("passes displayed versions to Mark replies read without clearing attention locally", async () => {
     reset();

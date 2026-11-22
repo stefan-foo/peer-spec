@@ -61,7 +61,7 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
   const { discussion } = item;
   const title = displayTitle(discussion.title);
   const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
-  const time = activityTime(discussion.last_activity_at, now);
+  const time = discussion.group === "Working" ? null : activityTime(discussion.last_activity_at, now);
   const specificationTitle = item.specification_title ?? item.project_title;
   const status =
     badge?.description ??
@@ -150,7 +150,7 @@ export function discussionLine(item: DiscussionInboxRow, now: Date): DiscussionL
     base !== null && isProposalRow(item)
       ? { ...base, label: "Proposal", description: "The agent proposes a new specification" }
       : base;
-  const time = activityTime(discussion.last_activity_at, now);
+  const time = discussion.group === "Working" ? null : activityTime(discussion.last_activity_at, now);
   const caption = [item.specification_title, item.project_title, time?.text]
     .filter((part): part is string => part !== null && part !== undefined)
     .join(" · ");
