@@ -7,8 +7,10 @@ import { ProviderSwitchRow } from "./ProviderSwitchRow";
 /** The row's label in Settings > Providers (SPEC-026 D6). */
 export const webAccessLabel = "Web access";
 
+type WebAccessProvider = Exclude<ProviderKind, "antigravity">;
+
 /** The explanation behind each provider's switch: what it turns off and where the web use is listed. */
-const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: string }>> = {
+const webAccessInfo: Readonly<Record<WebAccessProvider, { title: string; details: string }>> = {
   codex: {
     title: "About web access",
     details:
@@ -30,7 +32,7 @@ const webAccessInfo: Readonly<Record<ProviderKind, { title: string; details: str
  * "Web access" of one provider (SPEC-026 D6): on unless turned off, saved at once and applied from
  * the provider's next turn. It also controls network access in provider sandboxes.
  */
-export function WebAccessRow({ provider }: { provider: ProviderKind }): ReactElement {
+export function WebAccessRow({ provider }: { provider: WebAccessProvider }): ReactElement {
   return (
     <ProviderSwitchRow
       provider={provider}

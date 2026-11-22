@@ -806,6 +806,9 @@ enum InstructionDelivery {
 /// context already holds (SPEC-026 D4, D7) and recorded in the turn's `turn-context.json`.
 #[derive(Clone, Serialize, Deserialize)]
 struct TurnDelivery {
+    /// Only inline attachment data was available to the provider. Replay uses the same projection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    inline_attachments_only: bool,
     /// How the turn gives the stable instructions.
     instructions: super::instructions::AgentInstructionsDelivery,
     /// Whether the turn states the copy, specification and repository paths.
@@ -2903,6 +2906,45 @@ impl Capture {
         Ok(self.prompt.clone())
     }
 
+    /// Builds the context for a provider that can only answer from supplied text and images.
+    pub fn answer_only_context(&self) -> Result<serde_json::Value, WorkbenchError> {
+        let manifest = turn_context(&self.directory)?;
+        let delivery = turn_delivery(&manifest)?;
+        let people = manifest.people.as_ref().ok_or_else(|| {
+            WorkbenchError::RecoveryRequired("The turn context names no people.".into())
+        })?;
+        let mut context = serde_json::Map::new();
+        if delivery.instructions != super::instructions::AgentInstructionsDelivery::Unchanged {
+            context.insert(
+                "peerspec_instructions".into(),
+                serde_json::json!({"kind":"application","value":super::instructions::ANSWER_ONLY_INSTRUCTIONS}),
+            );
+        }
+        let mut action = format!(
+            "From {} to {}. People who wrote here: {}.",
+            people.from,
+            people.to,
+            people.present.join(", ")
+        );
+        if delivery.omitted_messages > 0 {
+            action.push_str(&format!(
+                " Earlier messages omitted: {}.",
+                delivery.omitted_messages
+            ));
+        }
+        context.insert(
+            "peerspec_action".into(),
+            serde_json::json!({"kind":"application","value":action}),
+        );
+        for (name, value) in untrusted_entries(&manifest, &self.attachments_directory())? {
+            context.insert(
+                name.into(),
+                serde_json::json!({"kind":"untrusted","value":value}),
+            );
+        }
+        Ok(serde_json::Value::Object(context))
+    }
+
     /// Separates application context from untrusted, unseen discussion and source grounding
     /// (SPEC-020 REQ-132.2): changed stable instructions (`peerspec_instructions`), the per-turn
     /// context (`peerspec_action`), a project discussion's context, the repository instructions,
@@ -3241,6 +3283,7 @@ impl Capture {
             .project_context(&manifest)?
             .map(|text| files::digest(text.as_bytes()));
         manifest.delivery = Some(TurnDelivery {
+            inline_attachments_only: self.configuration.model.provider.answers_only(),
             instructions: if !continuing {
                 super::instructions::AgentInstructionsDelivery::Initial
             } else if held.instructions_digest.as_ref() == Some(&instructions_digest) {
@@ -3471,6 +3514,7 @@ fn untrusted_entries(
     attachments: &Path,
 ) -> Result<Vec<(&'static str, String)>, WorkbenchError> {
     let delivery = turn_delivery(manifest)?;
+    let attachment_root = (!delivery.inline_attachments_only).then_some(attachments);
     let mut entries = Vec::new();
     let entry = |message: &CapturedMessage| {
         let mut entry = serde_json::json!({
@@ -3487,7 +3531,7 @@ fn untrusted_entries(
             entry["attachments"] = serde_json::Value::Array(attachments::described_message(
                 manifest,
                 message,
-                attachments,
+                attachment_root,
             ));
         }
         if !message.viewer_contexts.is_empty() {
@@ -3535,7 +3579,7 @@ fn untrusted_entries(
             serde_json::to_string(&trigger.viewer_contexts)?,
         ));
     }
-    if let Some(files) = attachments::trigger_entry(manifest, attachments) {
+    if let Some(files) = attachments::trigger_entry(manifest, attachment_root) {
         entries.push(("peerspec_attachments", files));
     }
     if !manifest.references.is_empty() {
@@ -3564,7 +3608,7 @@ fn untrusted_entries(
                 .find(|file| {
                     &file.message_id == trigger && file.attachment_id == picture.attachment_id
                 })
-                .map(|file| attachments.join(&file.path))
+                .and_then(|file| attachment_root.map(|root| root.join(&file.path)))
         };
         entries.push((
             "peerspec_design_request",

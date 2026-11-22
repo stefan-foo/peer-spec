@@ -2,7 +2,7 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { click, mount, query } from "../../components/mountForTest";
+import { click, fire, mount, query, queryOf } from "../../components/mountForTest";
 import type { AgentSetup, ProviderStatus } from "../../generated/bindings";
 import {
   checkProvider,
@@ -397,11 +397,16 @@ describe("Providers page sign-in", () => {
   };
   const signedIn: ProviderStatus = { ...signedOut, state: "Ready", sign_in: codex.sign_in };
 
-  it("offers OpenCode's backend login once without a duplicate API key setup", async () => {
+  it.each([
+    ["1.19.3", " --provider "],
+    ["2.1.4", " "],
+    [null, null],
+  ] as const)("copies the OpenCode login command for each backend on %s", async (version, separator) => {
     show({
       ...claude,
       provider: "opencode",
       display_name: "OpenCode",
+      version,
       sign_in: { Unknown: { reason: "Backend-managed credentials" } },
       sign_in_support: {
         in_app: false,
@@ -413,12 +418,25 @@ describe("Providers page sign-in", () => {
     await settle();
     const details = query(view.container, ".provider-details");
     expect(details.textContent).toContain("Managed by OpenCode");
-    expect(details.textContent).toContain("opencode auth login");
-    click(query(details, 'button[aria-label="How to sign in to OpenCode"]'));
-    const guidance = query(details, ".ps-info-popover").textContent;
-    expect(guidance).toContain("select DeepSeek and enter your API key in the terminal");
-    expect(guidance).toContain("Check again");
-    expect(guidance).toContain("deepseek/");
+    const select = queryOf(details, 'select[aria-label="OpenCode model provider"]', HTMLSelectElement);
+    const command = query(details, ".provider-command code");
+    expect(command.textContent).toBe("opencode auth login");
+    for (const backend of ["google", "deepseek"]) {
+      select.value = backend;
+      fire(select, "change");
+      const expected =
+        separator === null ? "opencode auth login" : `opencode auth login${separator}${backend}`;
+      expect(command.textContent).toBe(expected);
+      click(button(details, "Copy"));
+      await settle();
+      expect(writeClipboardText).toHaveBeenLastCalledWith(expected);
+      expect(details.textContent).toContain(backend === "google" ? "Google AI Studio" : "DeepSeek API key");
+      expect(details.textContent).toContain(`${backend}/`);
+      expect(details.querySelector('input[type="password"]')).toBeNull();
+    }
+    select.value = "any";
+    fire(select, "change");
+    expect(command.textContent).toBe("opencode auth login");
     expect(details.textContent).not.toContain("Use API key");
     view.unmount();
   });
@@ -500,4 +518,33 @@ describe("Providers page sign-in", () => {
     ).not.toContain("Sign in");
     view.unmount();
   });
+});
+
+it("offers Google Antigravity's own sign-in and Ask-only capabilities", async () => {
+  show({
+    ...claude,
+    provider: "antigravity",
+    display_name: "Google Antigravity",
+    executable_path: "C:/Programs/agy.exe",
+    version: "1.5.14",
+    state: "NotSignedIn",
+    sign_in: "NotSignedIn",
+    sign_in_support: { in_app: false, command: "agy acp --login", api_key: "NotOffered" },
+    protection: "NoCommands",
+  });
+  const view = mount(h(ProvidersPage));
+  try {
+    await settle();
+    const details = query(view.container, ".provider-details");
+    expect(details.querySelector('[data-options="antigravity"]')).not.toBeNull();
+    expect(details.textContent).toContain("File changes, commands and web tools are disabled.");
+    expect(query(details, ".provider-command code").textContent).toBe("agy acp --login");
+    expect(details.textContent).toContain("GEMINI_API_KEY");
+    expect(details.textContent).toContain("restart Peer Spec");
+    expect(details.querySelector('button[role="switch"]')).toBeNull();
+    expect(details.textContent).not.toContain("Full access");
+    expect(signInProvider).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+  }
 });

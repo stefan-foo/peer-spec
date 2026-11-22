@@ -18,6 +18,7 @@ export const providerNames: Readonly<Record<ProviderKind, string>> = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
+  antigravity: "Google Antigravity",
 };
 
 /** What each provider calls a subscription sign-in, so a row reads "ChatGPT plan" or "Claude subscription". */
@@ -25,6 +26,7 @@ const subscriptionNames: Readonly<Record<ProviderKind, string>> = {
   codex: "ChatGPT plan",
   claude: "Claude subscription",
   opencode: "Backend subscription",
+  antigravity: "Google account",
 };
 
 /** Who publishes each provider's program, whose terms apply to the person's own sign-in (SPEC-021 D9). */
@@ -32,6 +34,7 @@ export const vendorNames: Readonly<Record<ProviderKind, string>> = {
   codex: "OpenAI",
   claude: "Anthropic",
   opencode: "OpenCode and your model provider",
+  antigravity: "Google",
 };
 
 /** How Peer Spec looks for each provider's program, for the Program row's info popover. */
@@ -42,6 +45,8 @@ export const executableInfo: Readonly<Record<ProviderKind, string>> = {
     "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
   opencode:
     "Peer Spec starts your native OpenCode program without a shell, using the path you chose, else its installer location, the PATH or known package links. Sign in to model backends with opencode auth login. Claude models use the Anthropic key stored by OpenCode. Peer Spec never reads or stores that key.",
+  antigravity:
+    "Choose the Google Antigravity CLI executable (agy). The Antigravity desktop editor is a separate program.",
 };
 
 /** The command that starts a provider's own program, for guidance texts. */
@@ -49,6 +54,7 @@ const programNames: Readonly<Record<ProviderKind, string>> = {
   codex: "codex",
   claude: "claude",
   opencode: "opencode",
+  antigravity: "agy",
 };
 
 /** The terms posture shown in a provider's info popover (D9): its own sign-in, its vendor's terms. */
@@ -67,7 +73,7 @@ export function installStateView(
     return {
       label: "Not installed",
       unavailable: true,
-      guidance: `Install ${name}, or use Choose… to select the ${programNames[provider]} executable.`,
+      guidance: `Install ${provider === "antigravity" ? "Google Antigravity CLI" : name}, or use Choose… to select the ${programNames[provider]} executable.`,
     };
   }
   // The sign-in block of the details says how to sign in; no second guidance repeats it.

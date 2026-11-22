@@ -72,11 +72,7 @@ pub(in crate::agent) fn prepare_steering(
     for (index, attachment) in attachments.iter().enumerate() {
         let path = file_name(index, &attachment.name);
         let copied = copy(storage, destination, attachment, &path)?;
-        descriptions.push(described(
-            attachment,
-            copied.then_some(path.as_str()),
-            &root,
-        ));
+        descriptions.push(described(attachment, copied.then(|| root.join(&path))));
         if copied && attachment.is_image() {
             images.push(ImageInput {
                 path: root.join(path),
@@ -186,14 +182,14 @@ fn copy(
 
 /// One attachment as the agent reads it: name, type, size and, when the turn copied it, the path
 /// under `root`.
-fn described(attachment: &Attachment, path: Option<&str>, root: &Path) -> Value {
+fn described(attachment: &Attachment, path: Option<PathBuf>) -> Value {
     let mut entry = json!({
         "name": attachment.name,
         "type": attachment.media_type,
         "size": attachment.bytes,
     });
     if let Some(path) = path {
-        entry["path"] = json!(root.join(path));
+        entry["path"] = json!(path);
     }
     entry
 }
@@ -202,7 +198,7 @@ fn described(attachment: &Attachment, path: Option<&str>, root: &Path) -> Value 
 pub(super) fn described_message(
     manifest: &Manifest,
     message: &CapturedMessage,
-    root: &Path,
+    root: Option<&Path>,
 ) -> Vec<Value> {
     message
         .attachments
@@ -212,20 +208,47 @@ pub(super) fn described_message(
                 .turn_files
                 .iter()
                 .find(|file| file.message_id == message.id && file.attachment_id == attachment.id);
-            described(attachment, copy.map(|file| file.path.as_str()), root)
+            described(
+                attachment,
+                copy.and_then(|file| root.map(|root| root.join(&file.path))),
+            )
         })
         .collect()
 }
 
 /// The `peerspec_attachments` text: the triggering message's files with their paths under
 /// `root`; `None` when the turn delivers none.
-pub(super) fn trigger_entry(manifest: &Manifest, root: &Path) -> Option<String> {
+pub(super) fn trigger_entry(manifest: &Manifest, root: Option<&Path>) -> Option<String> {
     let trigger = manifest.trigger_message()?;
     let files = described_message(manifest, trigger, root);
     (!files.is_empty()).then(|| Value::Array(files).to_string())
 }
 
 impl Capture {
+    /// Whether reading a triggering attachment would require a file tool instead of inline image input.
+    pub(in crate::agent) fn requires_attachment_tools(&self) -> Result<bool, WorkbenchError> {
+        let manifest = self.frozen()?;
+        let Some(message) = manifest.trigger_message() else {
+            return Ok(false);
+        };
+        for attachment in &message.attachments {
+            if !attachment.is_image()
+                || manifest
+                    .design_request
+                    .as_ref()
+                    .is_some_and(|request| request.is_picture(&attachment.id))
+            {
+                return Ok(true);
+            }
+            if !crate::storage::object_path(&self.storage, &attachment.digest)?.try_exists()? {
+                return Err(crate::agent::unavailable(
+                    "An attached image is missing on this device. Open the attachment to download it, then send again.",
+                ));
+            }
+        }
+        Ok(false)
+    }
+
     /// The images of the triggering message that this turn gives its provider, as their copies
     /// in the capture; empty when the message has none or the turn does not state it again. A
     /// design request's generated pictures are listed by path for optional viewing and never

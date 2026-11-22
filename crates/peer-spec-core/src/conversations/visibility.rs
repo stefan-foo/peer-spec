@@ -81,6 +81,8 @@ pub enum AgentModeUnavailableReason {
     /// A copy of a joined specification in the checkout on its host's code (SPEC-009 D16): the
     /// specification is the host's, so it is read only here. Ask stays available.
     SharedSpecificationCopy,
+    /// The selected model connection can answer questions only.
+    ProviderAnswersOnly,
 }
 
 /// Schema 29 → 30 (SPEC-018 T7): the visibility of discussions and of unposted drafts. Every
@@ -141,6 +143,7 @@ pub(crate) fn require_edit_allowed(
                     .into(),
             ))
         }
+        Some(AgentModeUnavailableReason::ProviderAnswersOnly) => Err(WorkbenchError::InvalidInput("Choose a model that can edit.".into())),
         Some(AgentModeUnavailableReason::SharedSpecificationCopy) => {
             match conversation.specification_id.as_deref() {
                 Some(specification_id) => {

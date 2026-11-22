@@ -426,6 +426,46 @@ fn a_cold_catalog_waits_for_the_selected_backend_and_submits_its_default_once() 
 }
 
 #[test]
+fn google_gemini_stays_distinct_from_the_same_model_on_a_gateway() {
+    let model_id = "gemini-2.5-flash";
+    let server = FakeServer::new(json!({"models": [
+        {"id": model_id, "providerID": "opencode", "enabled": true, "variants": []},
+        {"id": model_id, "providerID": "google", "enabled": true, "variants": []}
+    ]}));
+    server
+        .app
+        .check_provider(ProviderKind::OpenCode, &Cancellation::new())
+        .unwrap();
+    let picker = server.app.model_picker_state().unwrap();
+    let ids: Vec<_> = picker
+        .models
+        .iter()
+        .map(|model| model.id.as_str())
+        .collect();
+    assert!(ids.contains(&"opencode/gemini-2.5-flash"));
+    assert!(ids.contains(&"google/gemini-2.5-flash"));
+    server
+        .app
+        .save_default_model(&InlineChatDefaults {
+            model: crate::agent::ModelRef {
+                provider: ProviderKind::OpenCode,
+                model_id: "google/gemini-2.5-flash".into(),
+            },
+            reasoning_effort: "default".into(),
+        })
+        .unwrap();
+    let run = server.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let sessions = server.requests("POST", "/api/session");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        sessions[0]["body"]["model"],
+        json!({"providerID": "google", "id": model_id})
+    );
+    assert_eq!(server.requests("POST", "/prompt").len(), 1);
+}
+
+#[test]
 fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
     let server = FakeServer::with_turns(json!([[
         {"reasoning":"Look at the README."},

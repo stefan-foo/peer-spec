@@ -224,7 +224,11 @@ impl Workbench {
         // An Ask deferred only by global capacity still uses its personal session and does
         // not wait for this specification's ordered edits to settle.
         let personal_ask = capacity_wait && intent == AgentActionIntent::Answer;
-        let mode = if personal_ask { EditingMode::ParallelSessions } else { effective };
+        let mode = if personal_ask {
+            EditingMode::ParallelSessions
+        } else {
+            effective
+        };
         // Capacity waits and One session deliver each submitted request.
         let waiting = if capacity_wait || mode == EditingMode::SingleWorker {
             Vec::new()
@@ -310,6 +314,10 @@ impl Workbench {
             _ => None,
         };
         let configuration = choice?.resolve(saved.as_ref(), worker)?;
+        configuration
+            .model
+            .provider
+            .require_action(intent, mode == EditingMode::SingleWorker)?;
         let mut frozen = capture::freeze_prepared(
             state,
             conversation_id,

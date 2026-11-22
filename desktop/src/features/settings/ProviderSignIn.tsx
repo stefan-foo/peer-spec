@@ -3,6 +3,7 @@ import { type ReactElement, useState } from "react";
 import { Button, InfoButton } from "../../components";
 import type { ProviderStatus } from "../../generated/bindings";
 import { DetailRow } from "./DetailRow";
+import { OpenCodeSignIn } from "./OpenCodeSignIn";
 import { ProviderApiKeyDialog } from "./ProviderApiKeyDialog";
 import { ProviderCommand } from "./ProviderCommand";
 import { signInLabel } from "./providerState";
@@ -103,17 +104,22 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
           )
         }
       />
-      {support.command !== null && !signedIn && installed && (
-        <ProviderCommand
-          command={support.command}
-          infoTitle={`How to sign in to ${name}`}
-          info={
-            status.provider === "opencode"
-              ? "Run this command in a terminal to add or change a model backend connection. For DeepSeek, select DeepSeek and enter your API key in the terminal. OpenCode stores the key. In Peer Spec, choose Check again, then select a model starting with deepseek/ in the composer."
-              : `Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`
-          }
-        />
-      )}
+      {support.command !== null &&
+        !signedIn &&
+        installed &&
+        (status.provider === "opencode" ? (
+          <OpenCodeSignIn command={support.command} version={status.version} />
+        ) : (
+          <ProviderCommand
+            command={support.command}
+            infoTitle={`How to sign in to ${name}`}
+            info={
+              status.provider === "antigravity"
+                ? "Run this command in a terminal to sign in with Google, then choose Check again. To use a Gemini API key instead, set GEMINI_API_KEY in your environment and restart Peer Spec."
+                : `Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`
+            }
+          />
+        ))}
       {keySheet && (
         <ProviderApiKeyDialog
           status={status}
