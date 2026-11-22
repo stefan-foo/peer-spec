@@ -2,12 +2,39 @@
 import { createElement as h, createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { mount, pressKey, query } from "../components/mountForTest";
+import { fire, mount, pressKey, query } from "../components/mountForTest";
 import { keyStep } from "../components/splitMath";
 import { RegionDivider } from "./RegionDivider";
 import { gitHeight, navigatorWidth, panelWidth } from "./windowLayout";
 
 describe("resizing docked regions", () => {
+  it.each(["Enter", "double-click"])("saves the default on %s even when the window limits the panel", (gesture) => {
+    const onCommit = vi.fn();
+    const view = mount(
+      h(RegionDivider, {
+        label: "Discussions panel width",
+        region: "panel",
+        side: "right",
+        size: 312,
+        limits: panelWidth,
+        maximum: 312,
+        property: "--resize-panel-width",
+        target: createRef<HTMLElement>(),
+        onCommit,
+      }),
+    );
+    try {
+      const divider = query(view.container, '[role="separator"]');
+      pressKey(divider, "ArrowLeft");
+      expect(onCommit).not.toHaveBeenCalled();
+      if (gesture === "Enter") pressKey(divider, "Enter");
+      else fire(divider, "dblclick");
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith(panelWidth.default);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each([
     { region: "panel", side: "left", grow: "ArrowRight", shrink: "ArrowLeft", limits: panelWidth },
     { region: "navigator", side: "right", grow: "ArrowLeft", shrink: "ArrowRight", limits: navigatorWidth },

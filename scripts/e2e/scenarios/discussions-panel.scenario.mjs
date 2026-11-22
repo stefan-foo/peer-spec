@@ -402,6 +402,20 @@ export async function run(app) {
     await viewport(reopened, 1600, 820);
     await reopened.waitUntil("the reopened docked panel to restore the chosen width", async () =>
       (await regions(reopened)).panelWidth === 598);
+
+    await viewport(reopened, 400, 760);
+    await reopened.waitUntil("the window to constrain Discussions below its default width", async () => {
+      const view = await regions(reopened);
+      return view.panel === "overlay" && view.panelWidth > 0 && view.panelWidth < 360;
+    });
+    const constrained = (await regions(reopened)).panelWidth;
+    await reopened.evaluate(`document.querySelector(${JSON.stringify(WIDTH_DIVIDER)}).focus()`);
+    await reopened.press("Enter");
+    await reopened.waitUntil("the constrained panel to save its default width", async () =>
+      await savedWidth(reopened) === 360 && (await regions(reopened)).panelWidth === constrained);
+    await viewport(reopened, 1600, 820);
+    await reopened.waitUntil("the wider panel to use the restored default", async () =>
+      (await regions(reopened)).panelWidth === 360);
   } finally {
     await reopened.send("Emulation.clearDeviceMetricsOverride");
   }
