@@ -63,7 +63,10 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
   const separator = fullName.indexOf("/");
   const name =
     current?.provider === "opencode" && separator >= 0 ? fullName.slice(separator + 1).trimStart() : fullName;
-  const level = current?.provider === "opencode" && effort === "default" ? "" : reasoningLabel(effort);
+  const level =
+    (current?.provider === "opencode" || current?.provider === "antigravity") && effort === "default"
+      ? ""
+      : reasoningLabel(effort);
   // The text for assistive technology and the tooltip: the whole choice, never shortened.
   const chipText = models.discovering
     ? "Loading models…"

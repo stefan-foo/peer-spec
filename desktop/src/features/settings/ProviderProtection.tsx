@@ -15,6 +15,13 @@ import { ProtectionStatus } from "./ProtectionStatus";
 export function ProviderProtection({ status }: { status: ProviderStatus }): ReactElement {
   const name = status.display_name;
   const { protection } = status;
+  if (protection === "NoCommands") {
+    return (
+      <div className="settings-protection-line">
+        Answers use the supplied context. File changes, commands and web tools are disabled.
+      </div>
+    );
+  }
   if (protection === "Unconfined") {
     return (
       <div className="settings-protection-line">

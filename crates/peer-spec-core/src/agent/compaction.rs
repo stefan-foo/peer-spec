@@ -547,6 +547,9 @@ impl Workbench {
             ProviderKind::OpenCode => {
                 providers::opencode::compact_context(&self.core, &target, &place, &stop)
             }
+            ProviderKind::Antigravity => {
+                Err(CompactUnavailableReason::ProviderCannotCompact { provider }.refusal())
+            }
             // `target` offers no context of a provider that cannot compact.
             #[cfg(test)]
             ProviderKind::Fake => {

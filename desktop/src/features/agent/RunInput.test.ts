@@ -103,6 +103,13 @@ describe("the instructions sent to a run's agent", () => {
 
   it("copies everything, reading the untrusted entries that were not opened", async () => {
     vi.mocked(agentRunInputEntry).mockResolvedValue("Anna: please add a rule.");
+    read.input = {
+      ...input,
+      entries: [
+        { name: "peerspec_instructions", kind: "Application", bytes: 20, text: "Stable instructions." },
+        ...input.entries,
+      ],
+    };
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const view_ = view();

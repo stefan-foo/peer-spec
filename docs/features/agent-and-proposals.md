@@ -66,7 +66,15 @@ When the selected Codex cannot load your Codex configuration (for example a `con
 
 ## Optional providers
 
-Every provider is optional, Codex included (SPEC-010 increment 2). Settings → Providers lists Codex and Claude Code the same way: a row with the state (Ready, Not installed, Not signed in, Too old, Unavailable, Off), the version, how it is signed in and an on switch, and, in the selected provider's details, the program, found automatically (**Find** checks it again and says so when no program is found) or chosen with the native file dialog (**Choose…**, then **Reset to automatic**), and, when it cannot run turns, what resolves that (Peer Spec never collects credentials; Claude Code's details show `claude auth login` to copy and run yourself). Codex is on for every existing installation. A provider that is off starts no program, discovery or check, its models are not offered in the composer, and a turn that names it is refused ("Codex is turned off"); saved choices that name it are kept. With none on, reading and discussions work and the composer says to turn a provider on. The launch loads the status of the providers that are on in the background, so the first window never waits; Settings shows "Checking…" until it is known; **Check again** in a provider's details reads that provider only. Focused validation: `./scripts/test-core.sh -p peer-spec-core provider_settings` and, on Windows, `node scripts/e2e/run.mjs agent-providers`.
+Every provider is optional, Codex included (SPEC-010 increment 2). Settings → Providers lists each provider the same way: a row with the state (Ready, Not installed, Not signed in, Too old, Unavailable, Off), the version, how it is signed in and an on switch, and, in the selected provider's details, the program, found automatically (**Find** checks it again and says so when no program is found) or chosen with the native file dialog (**Choose…**, then **Reset to automatic**), and, when it cannot run turns, what resolves that (Peer Spec never collects credentials; Claude Code's details show `claude auth login` to copy and run yourself). Codex is on for every existing installation. A provider that is off starts no program, discovery or check, its models are not offered in the composer, and a turn that names it is refused ("Codex is turned off"); saved choices that name it are kept. With none on, reading and discussions work and the composer says to turn a provider on. The launch loads the status of the providers that are on in the background, so the first window never waits; Settings shows "Checking…" until it is known; **Check again** in a provider's details reads that provider only. Focused validation: `./scripts/test-core.sh -p peer-spec-core provider_settings` and, on Windows, `node scripts/e2e/run.mjs agent-providers`.
+
+## Google Antigravity provider
+
+Turn on **Google Antigravity** in **Settings > Providers** to use Gemini in an Ask turn. Install Google's Antigravity CLI and choose the native `agy` executable if Peer Spec cannot find it. The Antigravity desktop editor is a separate download. [Google's installation guide](https://antigravity.google/docs/getting-started?tab=cli)
+
+Run `agy acp --login` in a terminal and complete Google's sign-in, then choose **Check again**. For a Gemini API key, set `GEMINI_API_KEY` in the environment that launches Peer Spec and restart the app. Available Gemini models come from the signed-in CLI. [Google's ACP authentication guide](https://antigravity.google/docs/ide/extensions/acp/)
+
+Choose an Antigravity model in a discussion and send your question. Peer Spec sends ordinary messages as Ask turns automatically. Antigravity answers from the supplied context with file edits, shell commands and web tools disabled. The native `antigravity-answer` scenario covers model selection and sending.
 
 ## Claude Code provider
 
@@ -100,10 +108,20 @@ Anthropic connection was also verified with the deliberate real-Claude check bel
 Existing OpenCode credentials are used automatically. The copied `opencode auth login` command is
 only needed to add or change a backend connection; there is no separate API key setup in Peer Spec.
 
-**DeepSeek with your own API key (OpenCode 2).** Run `opencode auth login deepseek` in a terminal
-and enter your key at OpenCode's prompt. In Peer Spec, choose **Settings → Providers → OpenCode →
-Check again**, then select the model listed under `deepseek/…` in the composer. That prefix
-identifies your direct DeepSeek connection. Models under `opencode/…` use OpenCode's backend.
+**Connect Google Gemini or DeepSeek with your API key.** In **Settings → Providers → OpenCode**,
+choose **Google Gemini** or **DeepSeek** under **Connect provider**. Copy the command, run it in
+a terminal and enter your key at OpenCode’s prompt. For Gemini, get a key from
+[Google AI Studio](https://aistudio.google.com/apikey).
+
+| Provider | OpenCode 1.x (1.19.3+) | OpenCode 2.x | Model prefix |
+| --- | --- | --- | --- |
+| Google Gemini | `opencode auth login --provider google` | `opencode auth login google` | `google/` |
+| DeepSeek | `opencode auth login --provider deepseek` | `opencode auth login deepseek` | `deepseek/` |
+
+Choose **Check again**, then select a model with the matching prefix in the composer. The model table
+and menu show the backend before the model name, even if two connections list the same model. Models under
+`opencode/` use OpenCode’s own connection. **Choose in terminal** opens OpenCode’s full provider
+list when you run the copied command.
 
 The Rust adapter uses OpenCode's ACP stdio protocol, with no added SDK or dependency. Metadata
 discovery starts the CLI and creates an empty session to read its connected models; it makes no
@@ -298,7 +316,7 @@ The HTTP client is `ureq` 3.4.2 (MIT OR Apache-2.0) without TLS; the event-strea
 Spec's own. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib opencode`
 (macOS: `./scripts/test-core.sh -p peer-spec-core opencode`; the scripted server
 `tools/fake-opencode` is built with the package's binaries), and with the real window
-`node scripts/e2e/run.mjs opencode2-edit opencode2-question opencode2-steer opencode2-stop` (the 1.x
+`node scripts/e2e/run.mjs opencode2-google-gemini opencode2-edit opencode2-question opencode2-steer opencode2-stop` (the 1.x
 fallback: `opencode-approval opencode-steer opencode-skill`). Deliberate check with an installed
 OpenCode 2 and a free model: `PEER_SPEC_REAL_OPENCODE2=<path to opencode.exe>` then
 `pwsh scripts/test-core.ps1 -p peer-spec-core --lib real_opencode2 -- --ignored --nocapture`.

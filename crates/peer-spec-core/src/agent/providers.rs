@@ -13,6 +13,7 @@
 //! A model choice is a [`ModelRef`]: the provider and its model identifier. Before schema 12
 //! models were bare Codex model strings; [`legacy_model`] reads those stored values explicitly.
 mod acp;
+pub(super) mod antigravity;
 pub(super) mod base64;
 mod check;
 pub(super) mod claude;
@@ -47,6 +48,9 @@ pub enum ProviderKind {
     /// run without an OS sandbox. Off until enabled in Settings.
     #[serde(rename = "opencode")]
     OpenCode,
+    /// Google's own Antigravity CLI for answer-only sessions.
+    #[serde(rename = "antigravity")]
+    Antigravity,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.
     #[cfg(test)]
@@ -60,7 +64,10 @@ impl<'de> Deserialize<'de> for ProviderKind {
         Self::from_id(&name)
             .or_else(|| Self::from_earlier_variant_name(&name))
             .ok_or_else(|| {
-                serde::de::Error::unknown_variant(&name, &["codex", "claude", "opencode"])
+                serde::de::Error::unknown_variant(
+                    &name,
+                    &["codex", "claude", "opencode", "antigravity"],
+                )
             })
     }
 }
@@ -139,6 +146,7 @@ impl ProviderKind {
             Self::Codex,
             Self::ClaudeCode,
             Self::OpenCode,
+            Self::Antigravity,
             #[cfg(test)]
             Self::Fake,
         ]
@@ -151,6 +159,7 @@ impl ProviderKind {
             Self::Codex => "codex",
             Self::ClaudeCode => "claude",
             Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
             #[cfg(test)]
             Self::Fake => "fake",
         }
@@ -178,17 +187,37 @@ impl ProviderKind {
             Self::Codex => "Codex",
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
+            Self::Antigravity => "Google Antigravity",
             #[cfg(test)]
             Self::Fake => "Fake provider",
         }
     }
 
+    /// Whether the native connection supports discussion answers only.
+    pub(super) fn answers_only(self) -> bool {
+        self == Self::Antigravity
+    }
+
+    pub(super) fn require_action(
+        self,
+        intent: super::AgentActionIntent,
+        worker: bool,
+    ) -> Result<(), crate::WorkbenchError> {
+        if self.answers_only() && (intent != super::AgentActionIntent::Answer || worker) {
+            return Err(crate::WorkbenchError::InvalidInput("Google Antigravity answers questions. For edits or worker sessions, select a Gemini model through OpenCode.".into()));
+        }
+        Ok(())
+    }
+
     /// Why this provider cannot run a turn in `mode`, or `None` when it can. Auto review needs the
     /// provider's own reviewer, which Codex and Claude Code have and OpenCode does not.
     pub fn mode_unavailable(self, mode: super::AgentMode) -> Option<String> {
+        if self.answers_only() && mode != super::AgentMode::Ask {
+            return Some("Google Antigravity answers questions in Ask mode. For edits, choose a Gemini model through OpenCode.".into());
+        }
         let has_reviewer = match self {
             Self::Codex | Self::ClaudeCode => true,
-            Self::OpenCode => false,
+            Self::OpenCode | Self::Antigravity => false,
             #[cfg(test)]
             Self::Fake => false,
         };
@@ -207,7 +236,7 @@ impl ProviderKind {
         match self {
             Self::Codex => Capability::Available,
             // No compaction proof has passed for Claude Code (REQ-067.9, SCN-255).
-            Self::ClaudeCode | Self::OpenCode => Capability::Unavailable,
+            Self::ClaudeCode | Self::OpenCode | Self::Antigravity => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
@@ -239,7 +268,7 @@ impl ProviderKind {
             Self::ClaudeCode if capabilities.iter().any(|c| c == "msg_lifecycle_v1") => {
                 Capability::Available
             }
-            Self::ClaudeCode => Capability::Unavailable,
+            Self::ClaudeCode | Self::Antigravity => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
@@ -261,7 +290,7 @@ impl ProviderKind {
         match self {
             Self::Codex if codex_fork == Some(false) => Capability::Unavailable,
             Self::Codex | Self::ClaudeCode => Capability::Available,
-            Self::OpenCode => Capability::Unavailable,
+            Self::OpenCode | Self::Antigravity => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Available,
         }
@@ -316,7 +345,7 @@ impl ProviderKind {
                 },
                 compact_now: Available,
             },
-            Self::OpenCode => UsageCapabilities {
+            Self::OpenCode | Self::Antigravity => UsageCapabilities {
                 provider: self,
                 context_footprint: UsageSupport::Partial,
                 context_window: UsageSupport::Partial,
@@ -352,7 +381,7 @@ impl ProviderKind {
     pub(super) fn account_adapter(self) -> Option<AccountAdapter> {
         match self {
             Self::Codex => Some(AccountAdapter::Codex),
-            Self::ClaudeCode | Self::OpenCode => None,
+            Self::ClaudeCode | Self::OpenCode | Self::Antigravity => None,
             #[cfg(test)]
             Self::Fake => None,
         }
@@ -369,12 +398,14 @@ impl ProviderKind {
             command: match self {
                 Self::ClaudeCode => Some("claude auth login".into()),
                 Self::OpenCode => Some("opencode auth login".into()),
+                Self::Antigravity => Some("agy acp --login".into()),
                 Self::Codex => None,
                 #[cfg(test)]
                 Self::Fake => None,
             },
             api_key: match self {
                 Self::Codex => ApiKeySignIn::InApp,
+                Self::Antigravity => ApiKeySignIn::NotOffered,
                 Self::ClaudeCode => ApiKeySignIn::Command {
                     command: "claude auth login --console".into(),
                 },
@@ -408,6 +439,7 @@ impl ProviderKind {
                 None => ProviderProtection::Unconfined,
             },
             Self::OpenCode => ProviderProtection::Unconfined,
+            Self::Antigravity => ProviderProtection::NoCommands,
             #[cfg(test)]
             Self::Fake => ProviderProtection::Unconfined,
         }

@@ -152,7 +152,7 @@ export function steersTurn(snapshot: ComposerSnapshot): boolean {
  * for it or steers it, as any follow-up.
  */
 export function asksBesideTurn(snapshot: ComposerSnapshot): boolean {
-  return steersTurn(snapshot) && snapshot.answerOnly && snapshot.state?.turn_answers_only !== true;
+  return steersTurn(snapshot) && answersOnly(snapshot) && snapshot.state?.turn_answers_only !== true;
 }
 
 /**

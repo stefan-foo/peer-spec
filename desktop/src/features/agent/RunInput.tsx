@@ -67,14 +67,14 @@ export function RunInput({ runId, onClose }: { runId: string; onClose: () => voi
   );
 }
 
-/** The context entry that carries updated instructions; the Instructions part shows them instead. */
+/** Providers can deliver the stable instructions in a context entry. The Instructions part shows them once. */
 const instructionsEntryName = "peerspec_instructions";
 
 function RunInputParts({ runId, input }: { runId: string; input: AgentRunInput }): ReactElement {
   const entries = useRunInputEntries(runId);
   const updated = input.instructions_delivery === "Updated";
   const instructionsLabel = updated ? "Instructions (updated this turn)" : "Instructions";
-  const shownEntries = updated
+  const shownEntries = input.instructions
     ? input.entries.filter((entry) => entry.name !== instructionsEntryName)
     : input.entries;
   // Copying is the person asking for everything, so it reads the entries that were not opened.

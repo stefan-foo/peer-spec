@@ -180,6 +180,8 @@ pub(super) struct ProviderSettings {
     pub claude: ClaudeCodeSettings,
     /// OpenCode's opt-in program. Older settings without this section keep it off.
     pub opencode: ProviderProgram,
+    /// Google's native answer-only provider. Absent from older settings and off until enabled.
+    pub antigravity: ProviderProgram,
     /// Whether OpenCode's web tools are offered.
     pub opencode_web: bool,
     /// Whether Codex turns may search the web (`[provider.codex] web`, SPEC-026 D6).
@@ -208,6 +210,10 @@ impl Default for ProviderSettings {
                 enabled: false,
                 executable_path: None,
             },
+            antigravity: ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
             opencode_web: true,
             codex_web: true,
             claude_web: true,
@@ -230,6 +236,9 @@ impl ProviderSettings {
             ProviderKind::Codex => (self.codex.enabled, &self.codex.executable_path),
             ProviderKind::ClaudeCode => (self.claude.enabled, &self.claude.executable_path),
             ProviderKind::OpenCode => (self.opencode.enabled, &self.opencode.executable_path),
+            ProviderKind::Antigravity => {
+                (self.antigravity.enabled, &self.antigravity.executable_path)
+            }
             #[cfg(test)]
             ProviderKind::Fake => return Err(no_program(provider)),
         };
@@ -245,6 +254,7 @@ impl ProviderSettings {
             ProviderKind::Codex => Ok(self.codex_web),
             ProviderKind::ClaudeCode => Ok(self.claude_web),
             ProviderKind::OpenCode => Ok(self.opencode_web),
+            ProviderKind::Antigravity => Ok(false),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -255,6 +265,9 @@ impl ProviderSettings {
             ProviderKind::Codex => Ok(&mut self.codex_web),
             ProviderKind::ClaudeCode => Ok(&mut self.claude_web),
             ProviderKind::OpenCode => Ok(&mut self.opencode_web),
+            ProviderKind::Antigravity => Err(WorkbenchError::InvalidInput(
+                "Web tools are disabled for Google Antigravity.".into(),
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -266,6 +279,7 @@ impl ProviderSettings {
             ProviderKind::Codex => self.codex_mode,
             ProviderKind::ClaudeCode => self.claude_mode,
             ProviderKind::OpenCode => self.opencode_mode,
+            ProviderKind::Antigravity => AgentMode::Ask,
             #[cfg(test)]
             ProviderKind::Fake => AgentMode::Ask,
         }
@@ -276,6 +290,9 @@ impl ProviderSettings {
             ProviderKind::Codex => Ok(&mut self.codex_mode),
             ProviderKind::ClaudeCode => Ok(&mut self.claude_mode),
             ProviderKind::OpenCode => Ok(&mut self.opencode_mode),
+            ProviderKind::Antigravity => Err(WorkbenchError::InvalidInput(
+                "Google Antigravity uses Ask mode.".into(),
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Err(no_program(provider)),
         }
@@ -431,6 +448,10 @@ pub(super) fn save_program(
             &mut settings.claude.enabled,
             &mut settings.claude.executable_path,
         ),
+        ProviderKind::Antigravity => (
+            &mut settings.antigravity.enabled,
+            &mut settings.antigravity.executable_path,
+        ),
         ProviderKind::OpenCode => (
             &mut settings.opencode.enabled,
             &mut settings.opencode.executable_path,
@@ -474,6 +495,9 @@ pub(super) fn save_web_access(
     enabled: bool,
 ) -> Result<(), WorkbenchError> {
     let mut settings = settings(store)?;
+    if provider == ProviderKind::Antigravity && !enabled {
+        return Ok(());
+    }
     *settings.web_access_mut(provider)? = enabled;
     write_settings(store, &settings)
 }
@@ -489,6 +513,9 @@ pub(super) fn save_mode(
         return Err(WorkbenchError::InvalidInput(reason));
     }
     let mut settings = settings(store)?;
+    if settings.mode(provider) == mode && provider == ProviderKind::Antigravity {
+        return Ok(());
+    }
     *settings.mode_mut(provider)? = mode;
     write_settings(store, &settings)
 }
@@ -545,6 +572,14 @@ fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), Work
         settings.opencode_web,
         serde_json::to_string(&settings.opencode_mode)?
     ));
+    let google = &settings.antigravity;
+    if google.enabled || google.executable_path.is_some() {
+        body.push_str(&format!(
+            "\n[{ANTIGRAVITY_SECTION}]\nenabled = {}\n",
+            google.enabled
+        ));
+        push_executable_path(&mut body, google.executable_path.as_deref())?;
+    }
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
@@ -567,6 +602,7 @@ const CLAUDE_SECTION: &str = "provider.claude";
 const CODEX_SECTION: &str = "provider.codex";
 /// OpenCode's optional settings, added without rewriting existing files on read.
 const OPENCODE_SECTION: &str = "provider.opencode";
+const ANTIGRAVITY_SECTION: &str = "provider.antigravity";
 /// The agent settings that belong to no provider (SPEC-035 D2), without brackets.
 const AGENT_SECTION: &str = "agent";
 
@@ -645,6 +681,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
                 CODEX_SECTION,
                 CLAUDE_SECTION,
                 OPENCODE_SECTION,
+                ANTIGRAVITY_SECTION,
                 AGENT_SECTION,
             ]
             .contains(&name)
@@ -731,6 +768,11 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     };
     let opencode_web = opencode_section.boolean("web", fresh.opencode_web)?;
     let opencode_mode = opencode_section.mode(ProviderKind::OpenCode)?;
+    let mut google = SectionValues::take(&mut sections, ANTIGRAVITY_SECTION);
+    let antigravity = ProviderProgram {
+        enabled: google.boolean("enabled", fresh.antigravity.enabled)?,
+        executable_path: google.optional("executable_path")?,
+    };
     let mut agent = SectionValues::take(&mut sections, AGENT_SECTION);
     // Permission modes of older settings remain meaningful; the retired write policy does not.
     let legacy_mode = if agent.optional::<String>("specification_changes")?.is_some() {
@@ -748,6 +790,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         codex: codex_settings,
         claude: claude_settings,
         opencode,
+        antigravity,
         opencode_web,
         codex_web,
         claude_web,
@@ -1096,6 +1139,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn antigravity_is_opt_in_and_its_tools_cannot_be_enabled() {
+        let fixture = SettingsStore::new();
+        let provider = ProviderKind::Antigravity;
+        let saved = program("/fixture/agy");
+        assert!(
+            !settings(fixture.store())
+                .unwrap()
+                .program(provider)
+                .unwrap()
+                .enabled
+        );
+        save_program(fixture.store(), provider, &saved).unwrap();
+        let loaded = settings(fixture.store()).unwrap();
+        assert_eq!(loaded.program(provider).unwrap(), saved);
+        assert_eq!(loaded.mode(provider), AgentMode::Ask);
+        assert!(!loaded.web_access(provider).unwrap());
+        assert!(save_web_access(fixture.store(), provider, true).is_err());
+        assert!(save_mode(fixture.store(), provider, AgentMode::FullAccess).is_err());
+        assert_eq!(settings(fixture.store()).unwrap(), loaded);
+    }
+
+    #[test]
     fn opencode_settings_upgrade_keeps_existing_sections_and_defaults_missing_keys() {
         let fixture = SettingsStore::new();
         write_settings(fixture.store(), &ProviderSettings::default()).unwrap();
@@ -1397,6 +1462,10 @@ access = \"full_access\"
             codex: codex.clone(),
             claude: claude.clone(),
             opencode: ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
+            antigravity: ProviderProgram {
                 enabled: false,
                 executable_path: None,
             },

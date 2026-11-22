@@ -86,6 +86,44 @@ fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
 
 use ComposerRecipient::{Chat, OwnAgent};
 
+#[test]
+fn antigravity_composer_offers_personal_answers_and_refuses_worker_jobs() {
+    let mut facts = facts(OwnAgent, EditingMode::ParallelSessions);
+    let provider = ProviderKind::Antigravity;
+    let mut selected = configuration();
+    selected.model.provider = provider;
+    facts.provider = Provider::Configured {
+        configuration: selected,
+        readiness: vec![(provider, Readiness::Undiscovered)],
+    };
+    let ready = compose(&facts);
+    assert_eq!(ready.send_unavailable, None);
+    assert_eq!(
+        ready.agent_mode_unavailable,
+        Some(AgentModeUnavailableReason::ProviderAnswersOnly)
+    );
+    facts.effective_mode = EditingMode::SingleWorker;
+    assert!(matches!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ModeUnavailable { .. })
+    ));
+    assert!(
+        provider
+            .require_action(crate::agent::AgentActionIntent::RequestEdit, false)
+            .is_err()
+    );
+    assert!(
+        provider
+            .require_action(crate::agent::AgentActionIntent::Answer, true)
+            .is_err()
+    );
+    assert!(
+        provider
+            .require_action(crate::agent::AgentActionIntent::Answer, false)
+            .is_ok()
+    );
+}
+
 fn anna() -> ComposerRecipient {
     ComposerRecipient::PersonAgent {
         person_id: "anna".into(),

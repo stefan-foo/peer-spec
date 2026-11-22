@@ -771,6 +771,12 @@ impl Workbench {
                 freshness,
                 cancellation,
             ),
+            ProviderKind::Antigravity => providers::antigravity::discover(
+                &self.core,
+                &settings.antigravity,
+                directory,
+                cancellation,
+            ),
             ProviderKind::OpenCode => providers::opencode::discover(
                 &self.core,
                 &settings.opencode,
@@ -890,7 +896,7 @@ impl Workbench {
                     &discovery.models,
                 )?;
             }
-            ProviderKind::ClaudeCode | ProviderKind::OpenCode => {
+            ProviderKind::ClaudeCode | ProviderKind::OpenCode | ProviderKind::Antigravity => {
                 let provider = defaults.model.provider;
                 if !settings.program(provider)?.enabled {
                     if provider == ProviderKind::ClaudeCode {
@@ -1400,6 +1406,10 @@ impl Workbench {
         };
         let mut frozen = frozen;
         let configuration = frozen.configuration.clone();
+        configuration
+            .model
+            .provider
+            .require_action(action_request.0, editing_worker)?;
         if queued_dispatch {
             let input = serde_json::to_string(&frozen)?;
             transaction.execute(

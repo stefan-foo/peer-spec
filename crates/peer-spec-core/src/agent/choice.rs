@@ -83,6 +83,7 @@ pub(super) struct PreparedChoice {
     /// Claude Code's section; a turned-off Claude Code refuses its models at admission.
     claude: ClaudeCodeSettings,
     opencode: super::ProviderProgram,
+    antigravity_enabled: bool,
     explicit: Option<AgentChoice>,
     advertised: Vec<(ProviderKind, Vec<AgentModel>)>,
 }
@@ -113,7 +114,7 @@ impl PreparedChoice {
                         .claude_models()
                         .known(&settings.claude)
                         .map(|known| known.models()),
-                    ProviderKind::OpenCode => None,
+                    ProviderKind::OpenCode | ProviderKind::Antigravity => None,
                     #[cfg(test)]
                     ProviderKind::Fake => Some(super::providers::fake::models()),
                 };
@@ -127,6 +128,7 @@ impl PreparedChoice {
             codex: settings.codex,
             claude: settings.claude,
             opencode: settings.opencode,
+            antigravity_enabled: settings.antigravity.enabled,
             explicit,
             advertised,
         })
@@ -158,6 +160,11 @@ impl PreparedChoice {
         if configuration.model.provider == ProviderKind::OpenCode && !self.opencode.enabled {
             return Err(unavailable(
                 "OpenCode is turned off. Turn it on in Settings, or choose another model. No agent turn was started.",
+            ));
+        }
+        if configuration.model.provider == ProviderKind::Antigravity && !self.antigravity_enabled {
+            return Err(unavailable(
+                "Google Antigravity is turned off. Turn it on in Settings or choose another model.",
             ));
         }
         match self
@@ -289,6 +296,7 @@ mod tests {
             }),
             codex: CodexSettings::default(),
             claude: ClaudeCodeSettings::default(),
+            antigravity_enabled: false,
             opencode: super::super::ProviderProgram {
                 enabled: false,
                 executable_path: None,
