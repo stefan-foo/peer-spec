@@ -237,7 +237,13 @@ fn run_probe(
         ))
         .into());
     }
-    plan.evaluate(response["stdout"].as_str().unwrap_or_default())?;
+    plan.evaluate(response["stdout"].as_str().unwrap_or_default())
+        .map_err(|failure| match failure {
+            ProbeFailure::ReadRefused(folder) if cfg!(windows) => WorkbenchError::ProviderSetupRequired(
+                format!("Codex's Windows sandbox could not read the test {folder} in Peer Spec's private run folder. Check the elevated sandbox setup for the Codex executable selected in Settings, then retry. No agent turn was started."),
+            ),
+            failure => WorkbenchError::from(failure),
+        })?;
     fixture.verify_writes()?;
     Ok(ProbeOutcome::Verified)
 }

@@ -895,10 +895,13 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     if !run.status.is_active() {
         super::steering::finish(connection, &run.run_id)?;
         super::questions::finish(connection, &run.run_id)?;
-        connection.execute(
+        let released = connection.execute(
             "DELETE FROM agent_reservations WHERE run_id=?1",
             [&run.run_id],
         )?;
+        if released != 0 {
+            super::run_summaries::turn_changed(connection, &run.conversation_id)?;
+        }
         // Every terminal path (completion, failure, stop, recovery, owner loss) passes here.
         super::workspace::release(connection, &run.run_id)?;
         if run.status.ended_without_answer() {

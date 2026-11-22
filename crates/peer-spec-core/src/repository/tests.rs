@@ -796,6 +796,7 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();
     let folder = f.base.join("plain");
     std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(f.base.join(".git")).unwrap();
     let added = f
         .app()
         .add_project(
@@ -804,6 +805,11 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
             crate::ProjectTrust::Trusted,
         )
         .unwrap();
+    // A plain project requires no Git program or app-owned hooks directory.
+    let hooks = f.base.join("state/empty-git-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let blocked = hooks.join("unexpected-file");
+    std::fs::write(&blocked, []).unwrap();
     assert!(
         f.app()
             .repository_snapshot(&added.project_id, &Cancellation::new())
@@ -811,6 +817,12 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
             .is_none()
     );
     git(&folder, &["init", "--initial-branch=main"]);
+    assert!(matches!(
+        f.app()
+            .repository_snapshot(&added.project_id, &Cancellation::new()),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    std::fs::remove_file(blocked).unwrap();
     let unborn = f
         .app()
         .repository_snapshot(&added.project_id, &Cancellation::new())
@@ -819,6 +831,28 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     assert!(unborn.head.is_none());
     assert_eq!(unborn.branch.as_deref(), Some("main"));
     assert!(unborn.branches.is_empty());
+}
+
+#[test]
+fn an_empty_git_directory_does_not_shadow_an_enclosing_checkout() {
+    let f = Fixture::new();
+    let folder = f.repo.join("nested");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let added = f
+        .app()
+        .add_project(
+            folder.to_str().unwrap(),
+            "Nested",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    let snapshot = f
+        .app()
+        .repository_snapshot(&added.project_id, &Cancellation::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(Path::new(&snapshot.root), f.repo);
+    assert_eq!(snapshot.project_relative_path, "nested");
 }
 
 #[test]

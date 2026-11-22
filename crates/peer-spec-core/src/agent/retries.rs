@@ -183,12 +183,6 @@ impl Workbench {
             None,
             Some(turn),
         )?;
-        // The retry is the discussion's newest run: the version moves so that its readers, which
-        // hold the newest run's identity in the snapshot, read it again.
-        transaction.execute(
-            "UPDATE conversations SET version=version+1 WHERE id=?1",
-            [conversation_id],
-        )?;
         Ok(started_or_queued(acted, None).1)
     }
 }

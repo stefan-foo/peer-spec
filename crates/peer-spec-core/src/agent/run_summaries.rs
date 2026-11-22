@@ -29,6 +29,19 @@ pub(crate) const DISCUSSION_TURN: &str = "((NOT EXISTS(SELECT 1 FROM editing_job
 pub(crate) const ACTIVE_RUN: &str =
     "json_extract(r.snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying')";
 
+/// Invalidate the discussion snapshot in the same transaction that changes its latest or active
+/// turn. Play, Retry and a turn ending without an answer can all leave its messages unchanged.
+pub(super) fn turn_changed(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE conversations SET version=version+1 WHERE id=?1",
+        [conversation_id],
+    )?;
+    Ok(())
+}
+
 /// The SQL list of [`AgentRunStatus::ended_without_result`](super::AgentRunStatus::ended_without_result)
 /// statuses, for `json_extract(r.snapshot,'$.status') IN ...`; the two change together.
 pub(crate) const ENDED_WITHOUT_RESULT: &str = "('Failed','Interrupted')";

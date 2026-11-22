@@ -1,5 +1,51 @@
 //! Versioned queue commands acknowledge immutable input before provider/source capture.
 use super::*;
+
+/// A waiting request, including a retry or revision, starts with its frozen choices and no
+/// provider output or capture evidence from an earlier attempt.
+fn insert_queued_run(
+    tx: &rusqlite::Connection,
+    run_id: &str,
+    conversation_id: &str,
+    specification_id: &str,
+    message_version: i64,
+    context_id: String,
+    frozen: &capture::FrozenInput,
+) -> Result<AgentRun, WorkbenchError> {
+    let run = AgentRun {
+        run_id: run_id.into(),
+        conversation_id: conversation_id.into(),
+        specification_id: Some(specification_id.into()),
+        project_id: None,
+        captured_message_version: message_version,
+        context_id,
+        excluded_files: Vec::new(),
+        discarded_files: Vec::new(),
+        workspace_notes: Vec::new(),
+        trailer_issue: None,
+        context_refused: false,
+        correction: frozen.correction(),
+        status: AgentRunStatus::Queued,
+        requested_model: frozen.configuration.model.clone(),
+        requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),
+        effective_model: None,
+        effective_reasoning_effort: None,
+        provisional_text: String::new(),
+        provisional_html: None,
+        failure_kind: None,
+        capacity_retry: None,
+        error: None,
+        question_request: None,
+        capture: AgentCaptureState::Pending,
+    };
+    tx.execute(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+        params![run_id, conversation_id, serde_json::to_string(&run)?],
+    )?;
+    crate::agent::run_summaries::turn_changed(tx, conversation_id)?;
+    Ok(run)
+}
+
 impl Workbench {
     pub fn editing_options(&self) -> Result<EditingOptions, WorkbenchError> {
         Ok(options(&self.writer()?.store, None)?.0)
@@ -357,35 +403,8 @@ impl Workbench {
             )
             .optional()?
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let run = AgentRun {
-            run_id: run_id.into(),
-            conversation_id: conversation_id.into(),
-            specification_id: Some(id.clone()),
-            project_id: None,
-            captured_message_version: message_version,
-            context_id,
-            excluded_files: Vec::new(),
-            discarded_files: Vec::new(),
-            workspace_notes: Vec::new(),
-            trailer_issue: None,
-            context_refused: false,
-            correction: frozen.correction(),
-            status: AgentRunStatus::Queued,
-            requested_model: frozen.configuration.model.clone(),
-            requested_reasoning_effort: frozen.configuration.reasoning_effort.clone(),
-            effective_model: None,
-            effective_reasoning_effort: None,
-            provisional_text: String::new(),
-            provisional_html: None,
-            failure_kind: None,
-            capacity_retry: None,
-            error: None,
-            question_request: None,
-            capture: AgentCaptureState::Pending,
-        };
-        tx.execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-            params![run_id, conversation_id, serde_json::to_string(&run)?],
+        let run = insert_queued_run(
+            tx, run_id, conversation_id, id, message_version, context_id, &frozen,
         )?;
         tx.execute(
             "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
@@ -578,14 +597,15 @@ impl Workbench {
             }
             None => bump_revision(tx, &spec)?,
         }
-        let mut run = persistence::load(tx, id)?.ok_or_else(stale)?;
-        run.run_id = new_id.into();
-        run.status = AgentRunStatus::Queued;
-        run.error = None;
-        run.context_id = uuid::Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-            params![new_id, conversation, serde_json::to_string(&run)?],
+        let mut old = persistence::load(tx, id)?.ok_or_else(stale)?;
+        insert_queued_run(
+            tx,
+            new_id,
+            &conversation,
+            &spec,
+            old.captured_message_version,
+            uuid::Uuid::new_v4().to_string(),
+            &frozen,
         )?;
         tx.execute(
             "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
@@ -597,7 +617,6 @@ impl Workbench {
             params![id, superseded],
         )?;
         tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')",params![id,new_id])?;
-        let mut old = persistence::load(tx, id)?.ok_or_else(stale)?;
         if old.status == AgentRunStatus::Queued {
             old.status = AgentRunStatus::Stopped;
             old.error = Some(format!("{superseded}."));

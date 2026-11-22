@@ -194,7 +194,7 @@ fn removable_worktree(
                 .into(),
         ));
     }
-    let target = inspect(git, &root, cancellation)?.ok_or_else(non_git)?;
+    let target = inspect_checkout(git, &root, cancellation)?;
     if Path::new(&target.root) != root || target.common_directory != source.common_directory {
         return Err(WorkbenchError::Conflict(
             "The worktree's repository identity changed. Refresh the repository.".into(),
