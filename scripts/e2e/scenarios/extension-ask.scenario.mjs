@@ -22,6 +22,7 @@ import {
   runPackager,
   VIEWER_FRAME,
 } from "./extension-steps.mjs";
+import { fixtureSpecification } from "./conversation-steps.mjs";
 import { chooseDocument } from "./documents-steps.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
@@ -31,8 +32,8 @@ export const description =
   "An extension viewer asks the agent in the background: the hello-viewer sample's Ask sends a request about a selected card without opening a composer or the Discussions panel; its chip reads Cooking, then Applied when the fake Codex changed the file directly, and Undo takes the change back; the next Ask continues the same discussion and the chip opens it in the panel; the viewer's Full screen button hides the navigator, document bar and docked panel (the panel floats over the viewer on Ctrl+Shift+D), Escape in the frame leaves it, F11 from the page enters it and Escape leaves it; light and dark screenshots (needs fake-codex.exe)";
 
 const DOCUMENT_NAME = "sample.hello.json";
-const ORIGINAL = '{\n  "greeting": "Hello from the sample",\n  "count": 3\n}\n';
-const CHANGED = '{\n  "greeting": "Hello from the sample",\n  "count": 4\n}\n';
+const ORIGINAL = '{\n  "greeting": "count",\n  "\\u0063ount": 3\n}\n';
+const CHANGED = ORIGINAL.replace(": 3", ": 4");
 const ROW = `${PAGE} .extension-row[data-extension-id="hello-viewer"]`;
 
 function check(condition, message) {
@@ -141,6 +142,12 @@ export async function run(app) {
   await askAbout(window, "count", "Raise the count to 4", "#ask");
   const cooking = await waitForBar(window, "the chip to read Cooking", (bar) => bar.chip === "Cooking");
   check(cooking.status === "Sent in a new discussion", `The first request reads ${JSON.stringify(cooking.status)}.`);
+  const specification = await fixtureSpecification(window);
+  const anchors = await invoke(window, "discussion_anchors", { specification_id: specification.id });
+  const anchor = anchors.find((entry) => entry.summary.id === cooking.discussion)?.anchor.Read?.original;
+  const countKey = String.raw`"\u0063ount"`;
+  check(anchor?.selected_source === countKey && anchor.range.start === ORIGINAL.indexOf(countKey),
+    "The discussion was not anchored to the selected count property's original spelling.");
   const after = await chrome(window);
   check(after.panel === before.panel, `Asking changed the Discussions panel from ${before.panel} to ${after.panel}.`);
   check(await window.evaluate(`document.querySelector(".comment-composer") === null`), "Asking opened a composer.");
