@@ -108,7 +108,16 @@ async function foldProbe(window) {
   await window.click('.design-bar button[aria-label="More design controls"]');
   await window.waitForSelector('[role="menu"]');
   await window.screenshot("16-fold-440-menu");
-  await chooseMenuEntry(window, "5 requests blocked…");
+  // CDN availability can change the count. This check exercises the folded control.
+  await window.waitUntil("the folded menu to offer its blocked requests", () =>
+    window.evaluate(`(() => {
+      const item = [...document.querySelectorAll('[role="menu"] .ps-menu-item')]
+        .find((item) => /^[1-9][0-9]* requests? blocked…$/.test(item.querySelector(".ps-menu-label")?.textContent ?? ""));
+      if (!item || item.disabled) return false;
+      item.click();
+      return true;
+    })()`),
+  );
   await window.waitForSelector(".design-blocked-list");
   await window.screenshot("16-fold-440-blocked");
   await window.press("Escape");
