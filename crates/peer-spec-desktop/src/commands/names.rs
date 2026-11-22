@@ -177,6 +177,8 @@ macro_rules! application_commands {
             discussions::preview_discussion_deletion,
             discussions::delete_discussion,
             discussions::open_discussion_window,
+            dictation::recognize_local_dictation,
+            dictation::end_local_dictation,
             composer::start_chat_draft,
             composer::start_reply_draft,
             composer::start_side_chat_draft,

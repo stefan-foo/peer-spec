@@ -73,6 +73,8 @@ import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
+import { DictationControls } from "./DictationControls";
+import { useComposerDictation } from "./useComposerDictation";
 import type { CatalogCompletionSource } from "./useSkillCompletion";
 import { VisibilityChoice } from "./VisibilityChoice";
 import { useAttachmentDrop } from "./useAttachmentDrop";
@@ -249,6 +251,9 @@ export function Composer({
   }, [stoppable]);
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
+  const dictationBlocked = !snapshot.loaded || busy || snapshot.submissionPending || refining;
+  const dictation = useComposerDictation(session, snapshot.projection, dictationBlocked);
+  const dictating = dictation.phase !== "idle";
   // The start composer goes to the agent whatever the draft saved (SPEC-015 D6): it has no To chip.
   const starting = presentation === "start";
   const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
@@ -324,6 +329,7 @@ export function Composer({
     else void session.stopRun();
   };
   const send = (queueOnly = false) => {
+    if (dictating) return;
     if (
       !starting &&
       compactsOnSend &&
@@ -508,6 +514,11 @@ export function Composer({
           </span>
         </InlineNotice>
       )}
+      {dictation.notice && (
+        <InlineNotice severity="information" onDismiss={dictation.cancel}>
+          {dictation.notice}
+        </InlineNotice>
+      )}
       {peopleFailure !== null && <InlineNotice>{peopleFailure}</InlineNotice>}
       {(snapshot.failure !== null || pasteFailure !== null) && (
         <InlineNotice
@@ -589,6 +600,7 @@ export function Composer({
         />
         <div className="composer-input-host">
           <SkillInput
+            fieldRef={dictation.field}
             editor={session}
             projection={snapshot.projection}
             disabled={!snapshot.loaded}
@@ -615,6 +627,10 @@ export function Composer({
               return true;
             }}
             onEscape={() => {
+              if (dictating) {
+                dictation.cancel();
+                return true;
+              }
               // Esc in the empty composer (the one whose send button is Stop) stops the discussion's own turn.
               if (!stopsTurn || stopping) return false;
               stop();
@@ -637,7 +653,7 @@ export function Composer({
                   size="small"
                   label="Refine prompt"
                   icon={<Icon name="agent" size={14} />}
-                  disabled={busy || refining}
+                  disabled={busy || refining || dictating}
                   onClick={() => {
                     session.refine();
                   }}
@@ -679,6 +695,7 @@ export function Composer({
               picker.current?.click();
             }}
           />
+          <DictationControls dictation={dictation} disabled={dictationBlocked} />
           {/* The controls at the end wrap below the others as one group when the panel is narrow. */}
           <span className="composer-controls-end">
             {refining && (
@@ -757,7 +774,7 @@ export function Composer({
                   label="Continue conversation"
                   title={`${advice.help} (${enterKey})`}
                   icon={<span className="agent-play-glyph" />}
-                  disabled={!advice.canSend}
+                  disabled={!advice.canSend || dictating}
                   onClick={() => {
                     send();
                   }}
@@ -780,7 +797,7 @@ export function Composer({
                     />
                   }
                   data-answer-only={snapshot.answerOnly ? "true" : undefined}
-                  disabled={!advice.canSend}
+                  disabled={!advice.canSend || dictating}
                   onClick={(event) => {
                     send(event.ctrlKey || event.metaKey);
                   }}

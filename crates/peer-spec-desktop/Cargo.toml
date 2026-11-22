@@ -54,4 +54,4 @@ tauri-runtime-wry.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The capture window's extended styles (SPEC-024 design §10); the version the core uses.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

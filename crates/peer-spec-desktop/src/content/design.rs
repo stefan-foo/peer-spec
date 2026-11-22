@@ -45,9 +45,10 @@ pub(crate) fn is_design_navigation(url: &tauri::Url) -> bool {
     {
         return false;
     }
-    let Some(segments) = url.path_segments().and_then(|segments| {
-        segments.map(decoded_segment).collect::<Option<Vec<_>>>()
-    }) else {
+    let Some(segments) = url
+        .path_segments()
+        .and_then(|segments| segments.map(decoded_segment).collect::<Option<Vec<_>>>())
+    else {
         return false;
     };
     segments.len() >= 2
@@ -88,6 +89,7 @@ fn response(
             header::CONTENT_SECURITY_POLICY,
             design_content_security_policy(&origins::of_scheme(DESIGN_SCHEME), scripts),
         )
+        .header("Permissions-Policy", super::CONTENT_PERMISSIONS_POLICY)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::REFERRER_POLICY, "no-referrer")
@@ -239,6 +241,10 @@ mod tests {
         }));
         assert_eq!(document.status(), StatusCode::OK);
         assert_eq!(document.headers()[header::CONTENT_TYPE], HTML);
+        assert_eq!(
+            document.headers()["Permissions-Policy"],
+            "microphone=(), on-device-speech-recognition=()"
+        );
         assert_eq!(
             directive(&document, "script-src"),
             format!(
