@@ -26,6 +26,7 @@
 //!   `low` and `high` variants, text input, a 200000-token window).
 //! - `initial_model_lists`: successive catalog snapshots served before `models`.
 //! - `empty_plugin_lists`: initial inventory requests before the built-in plugin is active.
+//! - `plugin_delay_ms`: optional delay before reporting or advancing plugin readiness.
 //!   `models_before_plugins`: the partial model list until that activation.
 //! - `saved`: the `data` of `GET /api/permission/saved` (default none).
 //! - `turns`: the steps of each prompt that starts a session execution, by its index in the
@@ -232,6 +233,9 @@ impl Server {
                 }
             }
             ("GET", ["api", "plugin"]) => {
+                if let Some(ms) = self.script["plugin_delay_ms"].as_u64() {
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
                 let mut state = self.state.lock().unwrap();
                 state.plugin_reads += 1;
                 let plugins = if state.plugin_reads

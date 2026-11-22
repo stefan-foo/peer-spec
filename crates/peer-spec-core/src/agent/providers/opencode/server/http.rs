@@ -157,6 +157,12 @@ impl Http {
             (Method::Patch, Some(body)) => self.with(agent.patch(&url), query).send_json(body),
             (Method::Patch, None) => self.with(agent.patch(&url), query).send_empty(),
         };
+        Self::decode(result)
+    }
+
+    fn decode(
+        result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<Reply, WorkbenchError> {
         let mut response = result.map_err(|_| unreachable_server())?;
         let status = response.status().as_u16();
         let text = response
@@ -174,9 +180,20 @@ impl Http {
         Ok(Reply { status, body })
     }
 
-    pub(super) fn get(&self, path: &str, what: &str) -> Result<Value, WorkbenchError> {
-        self.request(Method::Get, path, &[], None)?
-            .into_success(what)
+    /// Reads a catalog endpoint within the caller's remaining activation budget.
+    pub(super) fn get_with_timeout(
+        &self,
+        path: &str,
+        what: &str,
+        timeout: Duration,
+    ) -> Result<Value, WorkbenchError> {
+        let url = format!("{}{path}", self.origin);
+        let request = self
+            .with(self.requests.get(url), &[])
+            .config()
+            .timeout_global(Some(timeout))
+            .build();
+        Self::decode(request.call())?.into_success(what)
     }
 
     pub(super) fn post(

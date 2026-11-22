@@ -562,36 +562,40 @@ fn repair_defaults(
     visibility: &ModelVisibility,
     models: &[AgentModel],
 ) -> Result<(), WorkbenchError> {
-    let pickable = visibility.picker_state(models).models;
-    let Some(first) = pickable.first() else {
+    // Default repair needs only the first visible choice and the handful of saved selections.
+    // Building all picker rows here duplicates the catalog work of reading Settings.
+    let hidden_models = visibility.hidden_ids();
+    let fallback = models.iter().find_map(|model| {
+        if hidden_models.contains(&(model.provider, model.id.as_str())) {
+            return None;
+        }
+        Some(InlineChatDefaults {
+            reasoning_effort: visibility.efforts(model).into_iter().next()?,
+            model: ModelRef {
+                provider: model.provider,
+                model_id: model.id.clone(),
+            },
+        })
+    });
+    let Some(fallback) = fallback else {
         return Ok(());
     };
-    let fallback = InlineChatDefaults {
-        model: ModelRef {
-            provider: first.provider,
-            model_id: first.id.clone(),
-        },
-        reasoning_effort: first.reasoning_efforts[0].clone(),
-    };
     let hidden = |selection: &InlineChatDefaults| {
-        if models.iter().any(|model| model.is(&selection.model)) {
-            !pickable.iter().any(|model| {
-                model.is(&selection.model)
-                    && model
-                        .reasoning_efforts
-                        .contains(&selection.reasoning_effort)
-            })
-        } else {
-            // Discovery absence is not a visibility edit. Keep an unknown saved choice unless
-            // its model or level is explicitly excluded by the preference.
-            visibility.hidden_models.contains(&selection.model)
-                || visibility.model_reasoning.iter().any(|entry| {
-                    entry.model == selection.model
-                        && !entry
-                            .shown_reasoning_efforts
-                            .contains(&selection.reasoning_effort)
-                })
+        if hidden_models.contains(&(selection.model.provider, selection.model.model_id.as_str())) {
+            return true;
         }
+        if let Some(model) = models.iter().find(|model| model.is(&selection.model)) {
+            return !visibility
+                .efforts(model)
+                .contains(&selection.reasoning_effort);
+        }
+        // Discovery absence alone keeps the saved choice. A saved level restriction still applies.
+        visibility.model_reasoning.iter().any(|entry| {
+            entry.model == selection.model
+                && !entry
+                    .shown_reasoning_efforts
+                    .contains(&selection.reasoning_effort)
+        })
     };
     // Read and validate every snapshot under the writer before replacing any file.
     let discussions = super::discussion_defaults_at(&state.store)?;
