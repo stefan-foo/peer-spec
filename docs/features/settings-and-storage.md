@@ -6,6 +6,10 @@ Appearance, the Settings page, per-discussion choices, diagnostics, the data dir
 
 Settings → General → Theme offers System, Light and Dark across the app and the rendered documents.
 
+## Dictation
+
+**Settings → General → Dictation** shows the installed local recognizer and its language. **Install speech pack** downloads a browser pack for the device language when one is available. A matching installed Windows speech recognizer enables dictation immediately and the browser pack is optional. Installation updates the open composer. The Windows check is `node scripts/e2e/run.mjs dictation`.
+
 ## Per-discussion choices
 
 Each discussion autosaves its own recipient, model and reasoning effort and restores them across navigation and restarts. Changing one discussion changes no other. Settings supplies the defaults, and a Single worker specification's worker model and effort apply when the worker job is dispatched, so Send is not disabled by an unavailable worker model. Empty unposted composers remain transient.

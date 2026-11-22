@@ -1,4 +1,9 @@
-import { endLocalDictation, recognizeLocalDictation } from "../../ipc/dictation";
+import {
+  availableWindowsDictationLanguage,
+  endLocalDictation,
+  recognizeLocalDictation,
+} from "../../ipc/dictation";
+import { describeFailure } from "../../ipc/host";
 import { currentPlatform } from "../../theme/platform";
 
 type SpeechOptions = { langs: string[]; processLocally: true };
@@ -28,19 +33,29 @@ export interface DictationRecording {
   end: (discard: boolean) => Promise<void>;
 }
 
-export type DictationSupport =
-  | { kind: "ready"; start: () => DictationRecording }
-  | { kind: "install"; install: () => Promise<boolean>; windows: (() => DictationRecording) | null }
-  | { kind: "downloading"; windows: (() => DictationRecording) | null };
+export interface DictationSupport {
+  recognizer: { source: "browser" | "windows"; language: string; start: () => DictationRecording } | null;
+  pack: "installed" | "downloading" | "unavailable" | { install: () => Promise<boolean> };
+  windowsFailure: string | null;
+}
+
+/** Some embedded engines expose the property but ignore it. Read it back before trusting local mode. */
+function enableLocalMode(recognition: LocalRecognition): boolean {
+  try {
+    recognition.processLocally = true;
+  } catch (error) {
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "NotSupportedError"))
+      return false;
+    throw error;
+  }
+  return Object.is(true, recognition.processLocally);
+}
 
 function browserRecording(recognition: LocalRecognition, language: string): DictationRecording {
   recognition.lang = language;
   recognition.continuous = true;
   recognition.interimResults = false;
-  recognition.processLocally = true;
-  // Read the host getter back: an embedded recognizer may reject the requested mode.
-  if (!Object.is(true, recognition.processLocally))
-    throw new Error("On-device speech recognition is unavailable.");
+  if (!enableLocalMode(recognition)) throw new Error("On-device speech recognition is unavailable.");
   let end!: (discard: boolean) => void;
   const result = new Promise<string>((resolve, reject) => {
     let transcript = "";
@@ -118,36 +133,50 @@ export async function localDictationSupport(language: string): Promise<Dictation
     SpeechRecognition?: SpeechConstructor;
     webkitSpeechRecognition?: SpeechConstructor;
   };
-  const windows =
-    currentPlatform === "windows"
-      ? () => {
-          const id = crypto.randomUUID();
-          return {
-            result: recognizeLocalDictation(id, language),
-            end: (discard: boolean) => endLocalDictation(id, discard),
-          };
-        }
-      : null;
+  let pack: DictationSupport["pack"] = "unavailable";
   const api = host.SpeechRecognition ?? host.webkitSpeechRecognition;
-  if (api?.available && api.install && "processLocally" in api.prototype) {
+  if (api?.available && "processLocally" in api.prototype) {
     const options: SpeechOptions = { langs: [language], processLocally: true };
     let availability: string;
     try {
       availability = await api.available(options);
+      if (["available", "downloadable", "downloading"].includes(availability) && !enableLocalMode(new api()))
+        availability = "unavailable";
     } catch (error) {
-      if (windows && error instanceof DOMException && error.name === "NotSupportedError")
-        return { kind: "ready", start: windows };
-      throw error;
+      if (!(error instanceof DOMException && error.name === "NotSupportedError")) throw error;
+      availability = "unavailable";
     }
     if (availability === "available")
-      return { kind: "ready", start: () => browserRecording(new api(), language) };
+      return {
+        recognizer: { source: "browser", language, start: () => browserRecording(new api(), language) },
+        pack: "installed",
+        windowsFailure: null,
+      };
     if (availability === "downloadable") {
-      const install = api.install.bind(api);
-      return { kind: "install", install: () => install(options), windows };
-    }
-    if (availability === "downloading") return { kind: "downloading", windows };
-    if (availability !== "unavailable") throw new Error("Could not determine on-device speech availability.");
+      if (api.install) {
+        const install = api.install.bind(api);
+        pack = { install: () => install(options) };
+      }
+    } else if (availability === "downloading") pack = "downloading";
+    else if (availability !== "unavailable")
+      throw new Error("Could not determine on-device speech availability.");
   }
-  if (windows) return { kind: "ready", start: windows };
-  throw new Error("On-device dictation is unavailable for " + language + " on this device.");
+  if (currentPlatform === "windows") {
+    try {
+      const installed = await availableWindowsDictationLanguage(language);
+      if (installed !== null) {
+        const start = () => {
+          const id = crypto.randomUUID();
+          return {
+            result: recognizeLocalDictation(id, installed),
+            end: (discard: boolean) => endLocalDictation(id, discard),
+          };
+        };
+        return { recognizer: { source: "windows", language: installed, start }, pack, windowsFailure: null };
+      }
+    } catch (error) {
+      return { recognizer: null, pack, windowsFailure: describeFailure(error) };
+    }
+  }
+  return { recognizer: null, pack, windowsFailure: null };
 }

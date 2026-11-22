@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { CollaborationSettings } from "./CollaborationSettings";
+import { DictationSettings } from "./DictationSettings";
 import { ExternalEditorSettings } from "./ExternalEditorSettings";
 import { ReadingSettings } from "./ReadingSettings";
 import { SettingsPage } from "./SettingsPage";
@@ -13,6 +14,7 @@ export function GeneralSettings({ appearance }: { appearance: AppearanceModel })
     <SettingsPage title="General">
       <AppearanceSettings appearance={appearance} />
       <ReadingSettings />
+      <DictationSettings />
       <ExternalEditorSettings />
       <CollaborationSettings />
     </SettingsPage>

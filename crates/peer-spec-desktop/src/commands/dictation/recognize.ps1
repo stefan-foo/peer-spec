@@ -1,9 +1,10 @@
-# Bundled with the desktop host. stdin carries the language on the first line. EOF means finish.
+# stdin carries the operation and language on separate lines. EOF finishes a recording.
 # System.Speech uses an installed in-process recognizer and captures no audio to disk.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $engine = $null
 try {
+    $operation = [Console]::ReadLine()
     $language = [Console]::ReadLine()
     Add-Type -AssemblyName System.Speech
     # Only use Microsoft's installed desktop dictation engines, including when another vendor
@@ -36,6 +37,11 @@ try {
     if (-not $match) { exit 11 }
     $engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($match)
     $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    if ($operation -eq 'check') {
+        [Console]::Write($match.Culture.Name)
+        exit 0
+    }
+    if ($operation -ne 'record') { exit 13 }
     try { $engine.SetInputToDefaultAudioDevice() } catch { exit 12 }
     Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -SourceIdentifier 'dictated'
     Register-ObjectEvent -InputObject $engine -EventName RecognizeCompleted -SourceIdentifier 'finished'

@@ -125,6 +125,31 @@ fn valid_language(language: &str) -> bool {
         })
 }
 
+/// Checks the installed Windows engine and grammar for this language without opening a microphone.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn available_windows_dictation_language(
+    language: String,
+) -> Result<Option<String>, WorkbenchFailure> {
+    if !valid_language(&language) {
+        return Err(failure(WorkbenchError::InvalidInput(
+            "Choose a supported dictation language.".into(),
+        )));
+    }
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || windows::available_language(&language))
+            .await
+            .map_err(|_| {
+                failure(WorkbenchError::Unavailable(
+                    "The dictation service closed.".into(),
+                ))
+            })?
+            .map_err(failure)
+    }
+    #[cfg(not(windows))]
+    Ok(None)
+}
+
 /// Starts a bounded local microphone capture on an explicit composer action. An installed
 /// matching Windows recognizer is required. The host never falls back to a network service.
 #[tauri::command(rename_all = "snake_case")]
