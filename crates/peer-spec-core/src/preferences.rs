@@ -301,7 +301,7 @@ pub enum ReaderLineSpacing {
 /// The pixel range of [`PresentationPreferences::navigator_width`].
 pub const NAVIGATOR_WIDTH: std::ops::RangeInclusive<u32> = 200..=360;
 /// The pixel range of [`PresentationPreferences::discussions_panel_width`].
-pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=520;
+pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=1600;
 /// The pixel range of [`PresentationPreferences::side_chat_width`].
 pub const SIDE_CHAT_WIDTH: std::ops::RangeInclusive<u32> = 280..=960;
 /// The pixel range of [`PresentationPreferences::side_chat_height`].
@@ -342,7 +342,7 @@ pub struct PresentationPreferences {
     /// The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]).
     #[serde(default = "default_navigator_width")]
     pub navigator_width: u32,
-    /// The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]).
+    /// The pinned Discussions panel's width in pixels, 300 to 1600 ([`DISCUSSIONS_PANEL_WIDTH`]).
     #[serde(default = "default_discussions_panel_width")]
     pub discussions_panel_width: u32,
     /// The width in pixels of side chats on this device (SPEC-033 REQ-254.1), 280 to 960
@@ -1163,7 +1163,7 @@ mod tests {
 
         preferences.navigator_pinned = false;
         preferences.navigator_width = 200;
-        preferences.discussions_panel_width = 520;
+        preferences.discussions_panel_width = 1600;
         preferences.side_chat_width = 280;
         preferences.side_chat_height = 1600;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
@@ -1196,7 +1196,7 @@ mod tests {
             |p| p.navigator_width = 199,
             |p| p.navigator_width = 361,
             |p| p.discussions_panel_width = 299,
-            |p| p.discussions_panel_width = 521,
+            |p| p.discussions_panel_width = 1601,
             |p| p.side_chat_width = 279,
             |p| p.side_chat_width = 961,
             |p| p.side_chat_height = 319,
@@ -1352,7 +1352,10 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let loaded = app.presentation_preferences().unwrap();
             assert_eq!(loaded.navigator_width, 360);
-            assert_eq!(loaded.discussions_panel_width, 520);
+            assert_eq!(
+                loaded.discussions_panel_width,
+                discussions_panel_width.min(1600)
+            );
             assert_eq!(
                 (loaded.side_chat_width, loaded.side_chat_height),
                 (960, 1600)
