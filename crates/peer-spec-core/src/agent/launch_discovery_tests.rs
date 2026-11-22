@@ -123,10 +123,14 @@ fn a_provider_change_during_the_launch_discovery_applies_to_its_setup() {
     let discovery = LatestDiscovery::default();
     let changes = crate::change_feed::ChangeFeed::new();
     discovery.begin().expect("the launch starts");
-    assert!(discovery.update(
-        |setup| setup.diagnostic = Some("checked again".into()),
-        &changes
-    ));
+    assert!(
+        discovery
+            .update(
+                |setup| setup.diagnostic = Some("checked again".into()),
+                &changes
+            )
+            .is_none()
+    );
     discovery.record(
         &AgentSetup {
             available: true,
@@ -145,7 +149,11 @@ fn a_provider_change_during_the_launch_discovery_applies_to_its_setup() {
     }
     // Without a settled setup nothing is recorded; the caller discovers every provider.
     let empty = LatestDiscovery::default();
-    assert!(!empty.update(|setup| setup.available = true, &changes));
+    assert!(
+        empty
+            .update(|setup| setup.available = true, &changes)
+            .is_some()
+    );
 }
 
 /// A host that will start the launch discovery schedules it first: a window opened in between
