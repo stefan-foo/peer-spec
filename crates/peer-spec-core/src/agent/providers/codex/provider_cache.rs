@@ -38,7 +38,7 @@ use super::{executable::verify_binary, policy, prompt_protocol};
 use crate::WorkbenchError;
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
 use crate::agent::{
-    AgentConfiguration, AgentModel,
+    AgentConfiguration, AgentModel, SessionSwitches,
     policy::{ContainmentPolicy, PropertyRecord},
     stop::StopCheckpoint,
 };
@@ -121,7 +121,7 @@ impl ProviderCache {
         verify_binary(executable)?;
         let key = DiscoveryKey {
             executable: self.executable_identity(executable)?,
-            configuration: configuration_digest(configuration)?,
+            configuration: configuration_digest(&configuration.switches())?,
             cwd: cwd.to_owned(),
         };
         if let Some(models) = self.lock().discoveries.get(&key) {
@@ -142,10 +142,11 @@ impl ProviderCache {
     /// nothing is cached for the current executable and configuration.
     pub(in crate::agent) fn advertised_models(
         &self,
-        configuration: &AgentConfiguration,
+        executable: &Path,
+        switches: &SessionSwitches,
         cwd: &Path,
     ) -> Option<Vec<AgentModel>> {
-        let (executable, configuration) = self.cached_identity(configuration)?;
+        let (executable, configuration) = self.cached_identity(executable, switches)?;
         let key = DiscoveryKey {
             executable,
             configuration,
@@ -161,9 +162,10 @@ impl ProviderCache {
     /// that sorts first answers, so the result is stable.
     pub(in crate::agent) fn known_models(
         &self,
-        configuration: &AgentConfiguration,
+        executable: &Path,
+        switches: &SessionSwitches,
     ) -> Option<Vec<AgentModel>> {
-        let (executable, configuration) = self.cached_identity(configuration)?;
+        let (executable, configuration) = self.cached_identity(executable, switches)?;
         let state = self.lock();
         state
             .discoveries
@@ -177,12 +179,12 @@ impl ProviderCache {
     /// digest, for the lookups that must not hash the executable or start a process.
     fn cached_identity(
         &self,
-        configuration: &AgentConfiguration,
+        executable: &Path,
+        switches: &SessionSwitches,
     ) -> Option<(ProgramIdentity, String)> {
         Some((
-            self.digests
-                .memoized(Path::new(&configuration.executable_path))?,
-            configuration_digest(configuration).ok()?,
+            self.digests.memoized(executable)?,
+            configuration_digest(switches).ok()?,
         ))
     }
 
@@ -242,7 +244,7 @@ impl ProviderCache {
         verify_binary(executable)?;
         let key = ProbeKey {
             executable: self.executable_identity(executable)?,
-            configuration: configuration_digest(configuration)?,
+            configuration: configuration_digest(&configuration.switches())?,
             policy_version: containment.version(),
             policy: crate::files::digest(format!("{containment:?}").as_bytes()),
             probe_version: peer_spec_probe::PROBE_VERSION,
@@ -271,7 +273,7 @@ impl ProviderCache {
     ) -> Result<(), WorkbenchError> {
         let key = DiscoveryKey {
             executable: self.executable_identity(Path::new(&configuration.executable_path))?,
-            configuration: configuration_digest(configuration)?,
+            configuration: configuration_digest(&configuration.switches())?,
             cwd: cwd.to_owned(),
         };
         let mut state = self.lock();
@@ -293,11 +295,11 @@ impl ProviderCache {
 }
 
 /// See the module documentation.
-fn configuration_digest(configuration: &AgentConfiguration) -> Result<String, WorkbenchError> {
+fn configuration_digest(switches: &SessionSwitches) -> Result<String, WorkbenchError> {
     let value = serde_json::json!({
-        "integrations": policy::integration_overrides(&configuration.switches()),
-        "skill_roots": if configuration.skills_enabled {
-            policy::skill_read_roots(&configuration.switches(), Path::new("/"))?
+        "integrations": policy::integration_overrides(switches),
+        "skill_roots": if switches.skills_enabled {
+            policy::skill_read_roots(switches, Path::new("/"))?
         } else {
             Vec::new()
         },

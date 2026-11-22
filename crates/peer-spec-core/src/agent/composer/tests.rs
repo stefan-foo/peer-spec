@@ -19,21 +19,8 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
     }
 }
 
-fn configuration() -> AgentConfiguration {
-    AgentConfiguration {
-        executable_path: "/usr/bin/codex".into(),
-        model: crate::agent::ModelRef::codex("default-model"),
-        reasoning_effort: "medium".into(),
-        mcp_servers_enabled: true,
-        plugins_enabled: true,
-        skills_enabled: true,
-        debug_diagnostics: false,
-    }
-}
-
 fn discovered() -> Provider {
     Provider::Configured {
-        configuration: configuration(),
         readiness: vec![(
             ProviderKind::Codex,
             Readiness::Discovered(vec![
@@ -71,7 +58,10 @@ fn facts(to: ComposerRecipient, effective: EditingMode) -> ComposerFacts {
         agents: Vec::new(),
         to_unavailable: None,
         unsandboxed_claude_commands: false,
-        settings: persistence::ProviderSettings::default(),
+        settings: persistence::ProviderSettings {
+            default_model: saved("default-model", "medium"),
+            ..Default::default()
+        },
         discovered: Vec::new(),
         compact_command: CompactCommand::CompactsNow,
     }
@@ -90,10 +80,14 @@ use ComposerRecipient::{Chat, OwnAgent};
 fn antigravity_composer_offers_personal_answers_and_refuses_worker_jobs() {
     let mut facts = facts(OwnAgent, EditingMode::ParallelSessions);
     let provider = ProviderKind::Antigravity;
-    let mut selected = configuration();
-    selected.model.provider = provider;
+    facts
+        .settings
+        .default_model
+        .as_mut()
+        .unwrap()
+        .model
+        .provider = provider;
     facts.provider = Provider::Configured {
-        configuration: selected,
         readiness: vec![(provider, Readiness::Undiscovered)],
     };
     let ready = compose(&facts);
@@ -192,7 +186,6 @@ fn chat_and_another_persons_agent_need_no_provider() {
     for provider in [
         Provider::NotConfigured,
         Provider::Configured {
-            configuration: configuration(),
             readiness: vec![(
                 ProviderKind::Codex,
                 Readiness::Unavailable("missing".into()),
@@ -301,43 +294,29 @@ fn a_message_for_a_turn_in_progress_is_a_follow_up_in_every_mode() {
 /// failure is still an error.
 #[test]
 fn an_unresolvable_saved_executable_is_a_provider_reason_not_an_error() {
-    let (judged, unresolved) = resolve_for_composer(configuration(), |_| {
+    let saved = std::path::PathBuf::from("/saved/codex");
+    let (judged, unresolved) = choice::resolved_path(saved.clone(), || {
         Err(WorkbenchError::Unavailable(
             "The installed Codex app packages could not be listed: denied".into(),
         ))
     })
     .unwrap();
-    assert_eq!(
-        judged,
-        configuration(),
-        "the saved selection is kept as saved"
-    );
-    let detail = unresolved.expect("the reason is kept");
+    assert_eq!(judged, saved);
+    let detail = unresolved.unwrap();
     let mut facts = facts(OwnAgent, ParallelSessions);
     facts.provider = Provider::Configured {
-        configuration: judged,
         readiness: vec![(ProviderKind::Codex, Readiness::Unavailable(detail.clone()))],
     };
     assert_eq!(
         compose(&facts).send_unavailable,
         Some(SendUnavailableReason::ProviderUnavailable { detail })
     );
-
-    let moved = AgentConfiguration {
-        executable_path: "/resolved/codex".into(),
-        ..configuration()
-    };
-    let resolved = moved.clone();
+    let moved = std::path::PathBuf::from("/resolved/codex");
     assert_eq!(
-        resolve_for_composer(configuration(), move |_| Ok(resolved)).unwrap(),
+        choice::resolved_path(saved.clone(), || Ok(moved.clone())).unwrap(),
         (moved, None)
     );
-    assert!(
-        resolve_for_composer(configuration(), |_| Err(WorkbenchError::Closed(
-            "closed".into()
-        )))
-        .is_err()
-    );
+    assert!(choice::resolved_path(saved, || Err(WorkbenchError::Closed("closed".into()))).is_err());
 }
 
 #[test]
@@ -355,7 +334,6 @@ fn provider_reasons_follow_the_native_order() {
     assert_eq!(
         reason(
             Provider::Configured {
-                configuration: configuration(),
                 readiness: vec![(
                     ProviderKind::Codex,
                     Readiness::Unavailable("Choose an installed Codex.".into())
@@ -370,7 +348,6 @@ fn provider_reasons_follow_the_native_order() {
     assert_eq!(
         reason(
             Provider::Configured {
-                configuration: configuration(),
                 readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)]
             },
             None
@@ -403,10 +380,15 @@ fn provider_reasons_follow_the_native_order() {
 #[test]
 fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
     let mut facts = facts(OwnAgent, ParallelSessions);
-    let mut empty = configuration();
-    empty.model.model_id = String::new();
+    facts
+        .settings
+        .default_model
+        .as_mut()
+        .unwrap()
+        .model
+        .model_id
+        .clear();
     facts.provider = Provider::Configured {
-        configuration: empty,
         readiness: vec![(
             ProviderKind::Codex,
             Readiness::Discovered(vec![model("default-model", &["medium"])]),
@@ -453,6 +435,53 @@ fn set_composer_preferences(fixture: &ProposalFixture, json: &str) {
         .database()
         .execute("UPDATE conversations SET composer_preferences=?1", [json])
         .unwrap();
+}
+
+#[test]
+fn a_discussion_model_can_send_before_a_global_default_is_chosen() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let program = crate::agent::ProviderProgram {
+        enabled: true,
+        executable_path: None,
+    };
+    app.save_provider_program(ProviderKind::OpenCode, program)
+        .unwrap();
+    let model = ModelRef {
+        provider: ProviderKind::OpenCode,
+        model_id: "google/gemini-2.5-flash".into(),
+    };
+    let selected = InlineChatDefaults {
+        model: model.clone(),
+        reasoning_effort: "default".into(),
+    };
+    assert!(app.agent_configuration().unwrap().is_none());
+    let inputs = choice::PreparedChoice::prepare(&app.core, None, None).unwrap();
+    assert!(matches!(
+        inputs.resolve(None, None),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    let preferences = serde_json::json!({"to": {"kind": "own_agent"}, "model": selected});
+    set_composer_preferences(&fixture, &preferences.to_string());
+    let state = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(state.send_unavailable, None);
+    assert_eq!(state.selection.unwrap().model, model);
+    assert_eq!(inputs.resolve(Some(&selected), None).unwrap().model, model);
+    assert_eq!(
+        inputs
+            .resolve(None, Some((&model, "default")))
+            .unwrap()
+            .model,
+        model
+    );
+    let explicit = super::super::AgentChoice {
+        model: model.clone(),
+        reasoning_effort: "default".into(),
+        integrations: None,
+    };
+    let inputs = choice::PreparedChoice::prepare(&app.core, Some(explicit), None).unwrap();
+    assert_eq!(inputs.resolve(None, None).unwrap().model, model);
+    assert!(app.agent_configuration().unwrap().is_none());
 }
 
 #[test]
@@ -701,7 +730,6 @@ fn the_composer_reports_whether_the_selected_model_takes_images() {
     let mut unreported = model("unreported", &["low"]);
     unreported.image_input = InputSupport::Unknown;
     facts.provider = Provider::Configured {
-        configuration: configuration(),
         readiness: vec![(
             ProviderKind::Codex,
             Readiness::Discovered(vec![sees, blind, unreported]),
@@ -715,7 +743,6 @@ fn the_composer_reports_whether_the_selected_model_takes_images() {
     assert_eq!(select(&mut facts, "saved-model"), InputSupport::Unsupported);
     assert_eq!(select(&mut facts, "unreported"), InputSupport::Unknown);
     facts.provider = Provider::Configured {
-        configuration: configuration(),
         readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)],
     };
     assert_eq!(select(&mut facts, "default-model"), InputSupport::Unknown);
@@ -800,7 +827,6 @@ fn the_composer_reports_permission_modes_without_a_write_policy() {
 fn an_auto_review_the_provider_does_not_offer_refuses_the_send() {
     let mut opencode = facts(OwnAgent, ParallelSessions);
     opencode.provider = Provider::Configured {
-        configuration: configuration(),
         readiness: vec![(ProviderKind::OpenCode, Readiness::Undiscovered)],
     };
     opencode.preferences.model = Some(InlineChatDefaults {

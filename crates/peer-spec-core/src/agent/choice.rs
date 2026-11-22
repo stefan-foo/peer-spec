@@ -26,14 +26,13 @@
 //! advertised is still refused. A model is a [`ModelRef`], so the same rules choose between models
 //! of different providers (D22).
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
-    persistence,
+    AgentConfiguration, AgentModel, CodexSettings, ModelRef, ProviderKind, persistence,
     providers::{claude, codex},
     unavailable,
 };
 use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults, wire::required_option};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Integration switches chosen for one turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,13 +76,9 @@ impl AgentChoice {
 /// The inputs of choice resolution read before the admission transaction: the Settings defaults
 /// (a file read) and the model lists known without starting a provider, per provider.
 pub(super) struct PreparedChoice {
-    defaults: Option<AgentConfiguration>,
-    /// Codex's settings; a turned-off Codex refuses its models at admission.
-    codex: CodexSettings,
-    /// Claude Code's section; a turned-off Claude Code refuses its models at admission.
-    claude: ClaudeCodeSettings,
-    opencode: super::ProviderProgram,
-    antigravity_enabled: bool,
+    settings: persistence::ProviderSettings,
+    codex_path: PathBuf,
+    codex_unavailable: Option<String>,
     explicit: Option<AgentChoice>,
     advertised: Vec<(ProviderKind, Vec<AgentModel>)>,
 }
@@ -98,17 +93,27 @@ impl PreparedChoice {
         if let Some(choice) = &explicit {
             choice.validate()?;
         }
-        let settings = persistence::settings_at(core.directory())?;
-        let defaults = settings.configuration()?;
+        let mut settings = persistence::settings_at(core.directory())?;
+        if let Some(switches) = explicit.as_ref().and_then(|choice| choice.integrations) {
+            settings.codex.mcp_servers_enabled = switches.mcp_servers_enabled;
+            settings.codex.plugins_enabled = switches.plugins_enabled;
+            settings.codex.skills_enabled = switches.skills_enabled;
+        }
+        let (codex_path, codex_unavailable) = codex_path(&settings.codex)?;
         let mut advertised = Vec::new();
-        if let (Some(defaults), Some(cwd)) = (&defaults, working_directory) {
-            let configuration = with_integrations(defaults.clone(), explicit.as_ref());
+        if let Some(cwd) = working_directory {
             for &provider in ProviderKind::all() {
                 let models = match provider {
                     ProviderKind::Codex => settings
                         .codex
                         .enabled
-                        .then(|| core.provider_cache().advertised_models(&configuration, cwd))
+                        .then(|| {
+                            core.provider_cache().advertised_models(
+                                &codex_path,
+                                &settings.session_switches(),
+                                cwd,
+                            )
+                        })
                         .flatten(),
                     ProviderKind::ClaudeCode => core
                         .claude_models()
@@ -124,11 +129,9 @@ impl PreparedChoice {
             }
         }
         Ok(Self {
-            defaults,
-            codex: settings.codex,
-            claude: settings.claude,
-            opencode: settings.opencode,
-            antigravity_enabled: settings.antigravity.enabled,
+            settings,
+            codex_path,
+            codex_unavailable,
             explicit,
             advertised,
         })
@@ -142,31 +145,42 @@ impl PreparedChoice {
         saved: Option<&InlineChatDefaults>,
         worker: Option<(&ModelRef, &str)>,
     ) -> Result<AgentConfiguration, WorkbenchError> {
-        let defaults = self.defaults.clone().ok_or_else(|| {
-            unavailable("Choose a default model in Settings before starting an agent turn.")
+        let selection = select_model(
+            self.explicit.as_ref(),
+            saved,
+            worker,
+            self.settings.default_model.as_ref(),
+        )
+        .ok_or_else(|| {
+            unavailable("Choose a model for this discussion or set a default model in Settings.")
         })?;
-        let mut configuration = with_integrations(defaults, self.explicit.as_ref());
-        let (model, effort) = select_model(self.explicit.as_ref(), saved, worker, &configuration);
-        configuration.model = model;
-        configuration.reasoning_effort = effort;
-        if configuration.model.provider == ProviderKind::Codex {
-            codex::executable::require_enabled(&self.codex)?;
+        match selection.model.provider {
+            ProviderKind::Codex => {
+                codex::executable::require_enabled(&self.settings.codex)?;
+                if let Some(reason) = &self.codex_unavailable {
+                    return Err(unavailable(reason));
+                }
+            }
+            ProviderKind::ClaudeCode if !self.settings.claude.enabled => {
+                return Err(claude::executable::refusal(
+                    &crate::agent::InstallState::Disabled,
+                ));
+            }
+            ProviderKind::OpenCode if !self.settings.opencode.enabled => {
+                return Err(unavailable(
+                    "OpenCode is turned off. Turn it on in Settings, or choose another model. No agent turn was started.",
+                ));
+            }
+            ProviderKind::Antigravity if !self.settings.antigravity.enabled => {
+                return Err(unavailable(
+                    "Google Antigravity is turned off. Turn it on in Settings or choose another model.",
+                ));
+            }
+            _ => {}
         }
-        if configuration.model.provider == ProviderKind::ClaudeCode && !self.claude.enabled {
-            return Err(claude::executable::refusal(
-                &crate::agent::InstallState::Disabled,
-            ));
-        }
-        if configuration.model.provider == ProviderKind::OpenCode && !self.opencode.enabled {
-            return Err(unavailable(
-                "OpenCode is turned off. Turn it on in Settings, or choose another model. No agent turn was started.",
-            ));
-        }
-        if configuration.model.provider == ProviderKind::Antigravity && !self.antigravity_enabled {
-            return Err(unavailable(
-                "Google Antigravity is turned off. Turn it on in Settings or choose another model.",
-            ));
-        }
+        let configuration = self
+            .settings
+            .configuration_with(&selection, self.codex_path.to_string_lossy().into_owned());
         match self
             .advertised
             .iter()
@@ -178,35 +192,49 @@ impl PreparedChoice {
     }
 }
 
-/// `configuration` with the explicit choice's integration switches, when it names them.
-fn with_integrations(
-    mut configuration: AgentConfiguration,
-    explicit: Option<&AgentChoice>,
-) -> AgentConfiguration {
-    if let Some(integrations) = explicit.and_then(|choice| choice.integrations) {
-        configuration.mcp_servers_enabled = integrations.mcp_servers_enabled;
-        configuration.plugins_enabled = integrations.plugins_enabled;
-        configuration.skills_enabled = integrations.skills_enabled;
-    }
-    configuration
+/// Codex's path is part of every stored configuration. A failure to resolve it is a
+/// refusal for Codex alone; it cannot prevent a different enabled provider from running.
+pub(super) fn codex_path(
+    codex: &CodexSettings,
+) -> Result<(PathBuf, Option<String>), WorkbenchError> {
+    resolved_path(
+        codex
+            .executable_path
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_default(),
+        || persistence::codex_executable(codex),
+    )
 }
 
-/// The model and reasoning effort of a turn by the module's precedence: the explicit choice, the
-/// discussion's saved composer model, the Single worker override (given only for a worker
-/// submission), then the Settings defaults in `defaults`. The composer state resolves the same
-/// selection to decide whether a send is possible, so both always agree.
+pub(super) fn resolved_path(
+    saved: PathBuf,
+    resolve: impl FnOnce() -> Result<PathBuf, WorkbenchError>,
+) -> Result<(PathBuf, Option<String>), WorkbenchError> {
+    match resolve() {
+        Ok(path) => Ok((path, None)),
+        Err(WorkbenchError::Unavailable(detail)) => Ok((saved, Some(detail))),
+        Err(error) => Err(error),
+    }
+}
+
+/// The same precedence decides what the composer displays and what admission freezes.
+/// A missing Settings default is a valid first-run state.
 pub(super) fn select_model(
     explicit: Option<&AgentChoice>,
     saved: Option<&InlineChatDefaults>,
     worker: Option<(&ModelRef, &str)>,
-    defaults: &AgentConfiguration,
-) -> (ModelRef, String) {
-    match (explicit, saved, worker) {
-        (Some(choice), _, _) => (choice.model.clone(), choice.reasoning_effort.clone()),
-        (None, Some(saved), _) => (saved.model.clone(), saved.reasoning_effort.clone()),
-        (None, None, Some((model, effort))) => (model.clone(), effort.to_owned()),
-        (None, None, None) => (defaults.model.clone(), defaults.reasoning_effort.clone()),
-    }
+    default: Option<&InlineChatDefaults>,
+) -> Option<InlineChatDefaults> {
+    let (model, effort) = explicit
+        .map(|choice| (&choice.model, choice.reasoning_effort.as_str()))
+        .or_else(|| saved.map(|choice| (&choice.model, choice.reasoning_effort.as_str())))
+        .or(worker)
+        .or_else(|| default.map(|choice| (&choice.model, choice.reasoning_effort.as_str())))?;
+    Some(InlineChatDefaults {
+        model: model.clone(),
+        reasoning_effort: effort.to_owned(),
+    })
 }
 
 /// The reasoning effort a turn uses with `model` (SPEC-021 REQ-137.2): `reasoning_effort` when
@@ -285,22 +313,12 @@ mod tests {
 
     fn prepared() -> PreparedChoice {
         PreparedChoice {
-            defaults: Some(AgentConfiguration {
-                executable_path: "/usr/bin/codex".into(),
-                model: ModelRef::codex("three-levels"),
-                reasoning_effort: "medium".into(),
-                mcp_servers_enabled: true,
-                plugins_enabled: true,
-                skills_enabled: true,
-                debug_diagnostics: false,
-            }),
-            codex: CodexSettings::default(),
-            claude: ClaudeCodeSettings::default(),
-            antigravity_enabled: false,
-            opencode: super::super::ProviderProgram {
-                enabled: false,
-                executable_path: None,
+            settings: persistence::ProviderSettings {
+                default_model: Some(saved("three-levels", "medium")),
+                ..Default::default()
             },
+            codex_path: "/usr/bin/codex".into(),
+            codex_unavailable: None,
             explicit: None,
             advertised: vec![(
                 ProviderKind::Codex,
@@ -339,7 +357,7 @@ mod tests {
     #[test]
     fn a_session_start_runs_a_level_the_model_no_longer_offers_at_its_default() {
         let models = [model("three-levels", &["low", "medium", "high"], "medium")];
-        let mut configuration = prepared().defaults.unwrap();
+        let mut configuration = prepared().resolve(None, None).unwrap();
         configuration.reasoning_effort = "xhigh".into();
         let opened = with_offered_effort(configuration.clone(), &models).unwrap();
         assert_eq!(opened.reasoning_effort, "medium");

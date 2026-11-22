@@ -166,7 +166,7 @@ describe("sendAdvice", () => {
   it("shows the core's reason and holds a message to your agent back with it", () => {
     const advice = advise({ state: { ...readyState, send_unavailable: "ProviderNotConfigured" } });
     expect(advice.canSend).toBe(false);
-    expect(advice.notice).toBe("The agent is not set up. Configure it in Settings before sending.");
+    expect(advice.notice).toBe("Choose a model here or set a default in Settings.");
     expect(advice.help).toBe(advice.notice);
   });
 
