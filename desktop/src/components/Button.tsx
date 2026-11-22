@@ -63,8 +63,10 @@ export type IconButtonVariant = Extract<ButtonVariant, "borderless" | "toolbar" 
 export type IconButtonProps = Omit<ButtonOwnProps, "variant"> & {
   variant?: IconButtonVariant;
 } & Omit<ComponentProps<"button">, "type" | "className" | "children" | "aria-label"> & {
-    /** The accessible name, also the tooltip. Icon-only buttons need one. */
+    /** The accessible name and default tooltip. */
     label: string;
+    /** An explanation for the tooltip when the action name alone needs more context. */
+    tooltipLabel?: string;
     /** The glyph, decorative. */
     icon: ReactNode;
     /** The keyboard shortcut as the platform spells it (`shortcutLabel`), added to the tooltip. */
@@ -81,6 +83,7 @@ export type IconButtonProps = Omit<ButtonOwnProps, "variant"> & {
 export function IconButton({
   label,
   icon,
+  tooltipLabel,
   shortcut,
   unavailable,
   variant = "borderless",
@@ -93,7 +96,7 @@ export function IconButton({
   const explained = rest.disabled === true && unavailable !== undefined && unavailable !== null;
   const { describedBy, bubble } = useTooltip(
     ownRef,
-    explained ? { label: unavailable, shortcut: undefined } : { label, shortcut },
+    explained ? { label: unavailable, shortcut: undefined } : { label: tooltipLabel ?? label, shortcut },
   );
   const attachRef = useCallback(
     (node: HTMLButtonElement | null): void => {

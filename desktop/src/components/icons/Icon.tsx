@@ -15,6 +15,7 @@ const glyphs = {
   // Window and navigation
   sidebar: "SidebarSimple", // sidebar.left
   panel: "SidebarSimple", // mirrored sidebar for the right pane
+  dictate: "Microphone", // mic
   search: "MagnifyingGlass", // magnifyingglass
   more: "DotsThree", // ellipsis
   add: "Plus", // plus
