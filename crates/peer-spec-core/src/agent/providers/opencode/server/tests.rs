@@ -206,15 +206,122 @@ fn usage(cost: Value) -> Value {
     json!({"usage":{"cost":cost,"tokens":{"input":101,"output":49,"reasoning":31,"cache":{"read":2944,"write":6}}}})
 }
 
+/// The server accepts the GET and starts a valid response but withholds the rest of its body.
+/// The same close operation the driver performs on its child releases the socket on cancellation.
+fn stalled_info(cancel_on_read: bool) -> crate::WorkbenchError {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let http = super::Http::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "test",
+        "fixture",
+    )
+    .unwrap();
+    let cancellation = Cancellation::new();
+    let signal = cancellation.clone();
+    let (stop, stopped) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /api/info "));
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{")
+                .unwrap();
+            if cancel_on_read {
+                signal.cancel();
+            }
+            // The watchdog also bounds a regression that waits for a full HTTP request timeout.
+            let stopped = stopped.recv_timeout(Duration::from_secs(10));
+            if cancel_on_read {
+                assert!(stopped.is_ok(), "cancelling must close the server");
+            } else {
+                assert_ne!(stopped, Err(mpsc::RecvTimeoutError::Timeout));
+            }
+        });
+        let budget = if cancel_on_read {
+            super::START_LIMIT
+        } else {
+            Duration::from_secs(2)
+        };
+        super::wait_for_info(&http, Instant::now() + budget, &cancellation, move || {
+            let _ = stop.send(());
+        })
+        .unwrap_err()
+    })
+}
+
+#[test]
+fn cancelling_startup_interrupts_an_incomplete_info_response() {
+    assert!(matches!(
+        stalled_info(true),
+        crate::WorkbenchError::Cancelled(_)
+    ));
+}
+
+#[test]
+fn an_incomplete_info_response_expires_at_the_existing_startup_deadline() {
+    assert!(
+        stalled_info(false)
+            .to_string()
+            .contains("did not start within 30 seconds")
+    );
+}
+
+#[test]
+fn a_checkout_can_cancel_while_another_caller_holds_startup() {
+    let server = FakeServer::new(json!({}));
+    let servers = server.app.core.opencode_servers();
+    let executable = server
+        .folder
+        .join(format!("opencode{}", std::env::consts::EXE_SUFFIX));
+    let directory = super::directory(server.app.core.directory()).unwrap();
+    let first = servers
+        .checkout(&executable, &directory, &Cancellation::new())
+        .unwrap();
+    let starting = super::recover_lock(&servers.starting);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Cancel at a checkpoint during the wait. No sleep is needed to guess when it began.
+            let cancellation = Cancellation::after_checkpoints(5);
+            let result = servers.checkout(&executable, &directory, &cancellation);
+            let _ = sender.send(matches!(result, Err(crate::WorkbenchError::Cancelled(_))));
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(5));
+        drop(starting);
+        assert_eq!(
+            result,
+            Ok(true),
+            "the waiting checkout must stop before the first releases startup"
+        );
+    });
+    let next = servers
+        .checkout(&executable, &directory, &Cancellation::new())
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.server, &next.server));
+    assert_eq!(server.starts().len(), 1);
+}
+
 #[test]
 fn discovery_of_version_2_lists_the_servers_models_with_their_variants() {
-    let server = FakeServer::new(json!({"initial_model_lists":[[]]}));
+    let server = FakeServer::new(json!({"initial_model_lists":[[]], "info_unavailable":1}));
     let status = server
         .app
         .check_provider(ProviderKind::OpenCode, &Cancellation::new())
         .unwrap();
     assert_eq!(status.state, InstallState::Ready, "{status:?}");
     assert_eq!(status.version.as_deref(), Some("2.1.4"));
+    assert_eq!(server.requests("GET", "/api/info").len(), 2);
     let start = &server.starts()[0];
     assert_eq!(start["argv"][1], "serve");
     assert!(

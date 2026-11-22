@@ -36,15 +36,16 @@ use crate::{Cancellation, WorkbenchError};
 use http::Http;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long an unused server keeps running.
 const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// Longest wait for a started server's address and its `/api/info`.
+/// Longest wait for another start, the server address and its `/api/info` together.
 const START_LIMIT: Duration = Duration::from_secs(30);
+const START_POLL: Duration = Duration::from_millis(50);
 
 /// One running OpenCode server. Its process ends when the last holder drops it.
 pub(in crate::agent) struct Server {
@@ -63,6 +64,7 @@ impl Server {
         executable: &Path,
         program: ProgramIdentity,
         directory: &Path,
+        deadline: Instant,
         cancellation: &Cancellation,
     ) -> Result<Self, WorkbenchError> {
         let scratch = directory.join("tmp");
@@ -74,45 +76,15 @@ impl Server {
         );
         let (command, launch_environment) = launch::command(executable, directory, &password)?;
         let mut process = JsonProcess::<Value>::spawn(command, directory, &scratch, "OpenCode")?;
-        let deadline = Instant::now() + START_LIMIT;
-        let origin = loop {
-            cancellation.check()?;
-            if Instant::now() >= deadline {
-                return Err(unavailable(
-                    "OpenCode's server did not start within 30 seconds.",
-                ));
-            }
-            match process.receiver.recv_timeout(Duration::from_millis(50)) {
-                Ok(Ok(line)) => match line["url"].as_str() {
-                    Some(url) => break url.to_owned(),
-                    None => {
-                        return Err(unavailable("OpenCode's server did not report its address."));
-                    }
-                },
-                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
-                    return Err(unavailable(
-                        "OpenCode's server ended before it reported its address.",
-                    ));
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-        };
+        let line = startup_reply(&process.receiver, deadline, cancellation)?
+            .map_err(|_| unavailable("OpenCode's server ended before it reported its address."))?;
+        let origin = line["url"]
+            .as_str()
+            .ok_or_else(|| unavailable("OpenCode's server did not report its address."))?;
         // Nothing reads the server's later output, which must not fill its pipe.
         process.discard_output();
-        let http = Http::new(&origin, launch::USERNAME, &password)?;
-        let info = loop {
-            cancellation.check()?;
-            let reply = http.request(http::Method::Get, "/api/info", &[], None)?;
-            if reply.succeeded() {
-                break reply.body;
-            }
-            // 503 while the service boots, with retry-after 1.
-            if reply.status != 503 || Instant::now() >= deadline {
-                reply.into_success("its status read")?;
-                return Err(unavailable("OpenCode's server did not become ready."));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        };
+        let http = Http::new(origin, launch::USERNAME, &password)?;
+        let info = wait_for_info(&http, deadline, cancellation, || process.terminate())?;
         let version = info["version"]
             .as_str()
             .filter(|version| version.len() <= 64)
@@ -152,6 +124,75 @@ impl Server {
             Ok(None)
         )
     }
+}
+
+/// Waits for one startup message, including a cancellation and deadline check before accepting it.
+fn startup_reply<T>(
+    receiver: &Receiver<T>,
+    deadline: Instant,
+    cancellation: &Cancellation,
+) -> Result<T, WorkbenchError> {
+    loop {
+        cancellation.check()?;
+        let wait = startup_remaining(deadline)?.min(START_POLL);
+        match receiver.recv_timeout(wait) {
+            Ok(reply) => {
+                cancellation.check()?;
+                startup_remaining(deadline)?;
+                return Ok(reply);
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(unavailable("OpenCode's server ended during startup."));
+            }
+        }
+    }
+}
+
+fn startup_remaining(deadline: Instant) -> Result<Duration, WorkbenchError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(unavailable(
+            "OpenCode's server did not start within 30 seconds.",
+        ));
+    }
+    Ok(remaining)
+}
+
+/// The status GET may block until the deadline. On cancellation, end the starting process so its
+/// socket closes and the scoped reader exits before the start returns.
+fn wait_for_info(
+    http: &Http,
+    deadline: Instant,
+    cancellation: &Cancellation,
+    stop_server: impl FnOnce(),
+) -> Result<Value, WorkbenchError> {
+    std::thread::scope(|scope| {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("peer-opencode-startup".into())
+            .spawn_scoped(scope, move || {
+                let read = || loop {
+                    cancellation.check()?;
+                    let remaining = startup_remaining(deadline)?;
+                    let reply = http.get_reply_with_timeout("/api/info", remaining)?;
+                    if reply.status != 503 {
+                        return reply.into_success("its status read");
+                    }
+                    std::thread::sleep(
+                        Duration::from_millis(200).min(startup_remaining(deadline)?),
+                    );
+                };
+                let _ = sender.send(read());
+            })?;
+        match startup_reply(&receiver, deadline, cancellation) {
+            Ok(result) => result,
+            Err(error) => {
+                stop_server();
+                Err(error)
+            }
+        }
+    })
 }
 
 impl Drop for Server {
@@ -240,10 +281,21 @@ impl OpenCodeServers {
         directory: &Path,
         cancellation: &Cancellation,
     ) -> Result<Lease, WorkbenchError> {
+        cancellation.check()?;
         let program = self.digests.identity(executable, "OpenCode")?;
-        let _start = recover_lock(&self.starting);
+        let deadline = Instant::now() + START_LIMIT;
+        let _start = loop {
+            cancellation.check()?;
+            let remaining = startup_remaining(deadline)?;
+            match self.starting.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(START_POLL.min(remaining)),
+            }
+        };
         let retired = {
             let mut registry = recover_lock(&self.shared.registry);
+            cancellation.check()?;
             if registry.closed {
                 return Err(closing());
             }
@@ -257,8 +309,15 @@ impl OpenCodeServers {
         };
         // A replaced server ends here unless a turn still holds it.
         drop(retired);
-        let server = Arc::new(Server::start(executable, program, directory, cancellation)?);
+        let server = Arc::new(Server::start(
+            executable,
+            program,
+            directory,
+            deadline,
+            cancellation,
+        )?);
         let mut registry = recover_lock(&self.shared.registry);
+        cancellation.check()?;
         if registry.closed {
             return Err(closing());
         }

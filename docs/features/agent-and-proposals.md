@@ -220,7 +220,8 @@ including its ACP-only limits. A major version other than 1 or 2 is refused.
 turn): `opencode serve --stdio --hostname 127.0.0.1 --port 0`, on this computer only, with a random
 password made for that start and kept only in memory (`OPENCODE_PASSWORD`; OpenCode removes it from
 its own environment before any tool runs, and it is never logged or written). The server must print
-its address and report version 2 on `/api/info` within 30 seconds. Every discussion has its own
+its address and report version 2 on `/api/info` within the same 30-second deadline. Cancelling
+a start also stops the server if its status response is stalled. Every discussion has its own
 OpenCode session on that server. A server whose process ended (a crash) or whose program changed is
 replaced at the next use; one unused for 10 minutes stops; Peer Spec stops it when it quits, also
 while a model check still uses it. Closing its stdin ends `--stdio` mode and the process tree is

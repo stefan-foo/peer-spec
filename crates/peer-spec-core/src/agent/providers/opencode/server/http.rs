@@ -187,13 +187,23 @@ impl Http {
         what: &str,
         timeout: Duration,
     ) -> Result<Value, WorkbenchError> {
+        self.get_reply_with_timeout(path, timeout)?
+            .into_success(what)
+    }
+
+    /// Reads an idempotent GET with the caller's connection-to-body deadline, preserving its status.
+    pub(super) fn get_reply_with_timeout(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<Reply, WorkbenchError> {
         let url = format!("{}{path}", self.origin);
         let request = self
             .with(self.requests.get(url), &[])
             .config()
             .timeout_global(Some(timeout))
             .build();
-        Self::decode(request.call())?.into_success(what)
+        Self::decode(request.call())
     }
 
     pub(super) fn post(
