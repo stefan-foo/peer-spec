@@ -379,18 +379,15 @@ fn instruction_revisions(
 impl Manifest {
     /// The access this capture was admitted with ([`legacy_access`]).
     pub(super) fn access(&self) -> Access {
-        legacy_access(self.access, self.legacy_automatic_approval)
+        legacy_access(self.access.as_ref(), self.legacy_automatic_approval)
     }
 
     /// What a run's later steps read of this capture ([`CaptureIdentity`]).
     fn identity(&self) -> CaptureIdentity {
         CaptureIdentity {
             action: self.action.clone(),
-            access: Some(CapturedAccess::Current {
-                mode: self.access().mode(),
-                specification_changes: None,
-            }),
-            legacy_automatic_approval: false,
+            access: self.access,
+            legacy_automatic_approval: self.legacy_automatic_approval,
             project: self.project.as_ref().map(|_| serde::de::IgnoredAny),
             design_request: self
                 .design_request
@@ -892,8 +889,8 @@ pub(super) struct Manifest {
     action: AgentAction,
     /// The discussion's access, read at admission and kept for the whole run (SPEC-035 D1).
     /// Older captures have none and read [`Self::legacy_automatic_approval`] instead.
-    #[serde(default)]
-    access: Access,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    access: Option<CapturedAccess>,
     /// The automatic approval of a capture admitted before Access (SPEC-035 D4): `true` reads as
     /// asking with specification changes applied directly. A new capture never sets it; a
     /// re-encoded old one keeps it.
@@ -1115,20 +1112,21 @@ struct CapturedDesignAction {
     action: crate::design::requests::DesignAction,
 }
 
-/// Read-only authority of immutable captures. Retired choices are decoded here so replaying
-/// old evidence never turns an unapproved private-copy result into an approved write.
-#[derive(Deserialize)]
+/// Authority frozen at admission. Re-encoding a queued historical request preserves its
+/// original grant when dispatch refreshes the context and publishes the capture.
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(untagged)]
 enum CapturedAccess {
     Current {
         mode: super::AgentMode,
+        #[serde(skip_serializing_if = "Option::is_none")]
         specification_changes: Option<CapturedWritePolicy>,
     },
     Level(super::LegacyAccessLevel),
 }
 
 /// Historical write authority, never offered or persisted by a new turn.
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CapturedWritePolicy {
     Review,
@@ -1161,11 +1159,7 @@ impl CapturedAccess {
 impl CaptureIdentity {
     /// The access the run was admitted with.
     pub fn access(&self) -> Access {
-        let access = match &self.access {
-            Some(access) => access.permissions(),
-            None => Access::new(super::AgentMode::Ask),
-        };
-        legacy_access(access, self.legacy_automatic_approval)
+        legacy_access(self.access.as_ref(), self.legacy_automatic_approval)
     }
 
     /// Whether the copy's change of the run is applied when its turn ends, without review
@@ -1180,29 +1174,35 @@ impl CaptureIdentity {
     pub fn applies_edits_automatically(&self) -> bool {
         self.action.intent == AgentActionIntent::RequestEdit
             && self.project.is_none()
-            && !self.is_variations()
-            && self
-                .access
-                .as_ref()
-                .map_or(self.legacy_automatic_approval, CapturedAccess::applies_copy)
+            && !self.requires_review_copy()
     }
 
-    /// Whether the turn answers a design request for variations, which always works in a copy.
-    fn is_variations(&self) -> bool {
-        self.design_request.as_ref().is_some_and(|request| {
-            request.action == crate::design::requests::DesignAction::Variations
-        })
+    /// Refinements start from the selected proposal's checked entries, including rejected
+    /// entries. Variations and turns admitted under a historical review policy also require
+    /// an explicit decision.
+    fn requires_review_copy(&self) -> bool {
+        !self
+            .access
+            .as_ref()
+            .map_or(self.legacy_automatic_approval, CapturedAccess::applies_copy)
+            || self.selected_refinement_proposal_id.is_some()
+            || self.design_request.as_ref().is_some_and(|request| {
+                request.action == crate::design::requests::DesignAction::Variations
+            })
     }
 }
 
 /// The access of a capture that froze `access`, or, when it was admitted before Access, its
 /// automatic approval (`legacy_automatic_approval`) as asking with specification changes applied
 /// directly.
-fn legacy_access(access: Access, legacy_automatic_approval: bool) -> Access {
+fn legacy_access(access: Option<&CapturedAccess>, legacy_automatic_approval: bool) -> Access {
     if legacy_automatic_approval {
         Access::new(super::AgentMode::Ask)
     } else {
-        access
+        access.map_or(
+            Access::new(super::AgentMode::Ask),
+            CapturedAccess::permissions,
+        )
     }
 }
 impl FrozenInput {
@@ -1279,8 +1279,8 @@ impl FrozenInput {
     }
 
     /// Whether a specification discussion's turn edits the real specification folder (SPEC-035
-    /// D5): its access edits in place, it is no design variations request, which always works in a
-    /// copy, and the specification is this device's own. A joined specification
+    /// D5): a turn on this device's own specification edits in place unless its result requires
+    /// review (a variation or explicit proposal refinement). A joined specification
     /// ([`crate::collaboration::replica::is_joined`]) is its host's: the turn works in a copy whose
     /// change is applied when the turn ends ([`CaptureIdentity::applies_edits_automatically`]),
     /// which sends a guest replica's change to the host; a shared copy in the person's checkout
@@ -1295,7 +1295,7 @@ impl FrozenInput {
             return Ok(false);
         };
         Ok(self.manifest.project.is_none()
-            && !identity.is_variations()
+            && !identity.requires_review_copy()
             && !crate::collaboration::replica::is_joined(connection, specification_id)?)
     }
 
@@ -1371,6 +1371,14 @@ impl FrozenInput {
             .correction
             .as_ref()
             .map(|correction| correction.run)
+    }
+
+    /// The saved source change for an automatic correction, for revalidation at dispatch.
+    pub(super) fn correction_target(&self) -> Option<&str> {
+        self.manifest
+            .correction
+            .as_ref()
+            .map(|correction| correction.proposal_id.as_str())
     }
 
     pub(super) fn worker_context_action(
@@ -2314,7 +2322,10 @@ pub(super) fn freeze_prepared(
             selected_refinement_proposal_id: refinement_proposal_id.map(str::to_owned),
             selected_refinement: None,
             action,
-            access,
+            access: Some(CapturedAccess::Current {
+                mode: access.mode(),
+                specification_changes: None,
+            }),
             legacy_automatic_approval: false,
             another_persons_request,
             worker_options: None,

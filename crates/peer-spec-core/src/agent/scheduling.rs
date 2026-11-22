@@ -100,10 +100,24 @@ fn withdraw_waiting_job(
     job_id: &str,
     diagnostic: &str,
 ) -> Result<String, WorkbenchError> {
+    withdraw_unstarted_job(tx, job_id, diagnostic, false)
+}
+
+/// A dispatcher may also withdraw its claimed job while the provider run is still Queued.
+/// User-facing queue operations only withdraw jobs that the dispatcher has yet to claim.
+pub(super) fn withdraw_unstarted_job(
+    tx: &rusqlite::Connection,
+    job_id: &str,
+    diagnostic: &str,
+    claimed: bool,
+) -> Result<String, WorkbenchError> {
     let specification_id: String = tx
         .query_row(
-            "UPDATE editing_jobs SET state='Skipped',diagnostic=?2,version=version+1 WHERE id=?1 AND state IN('Queued','NeedsResubmission') RETURNING specification_id",
-            params![job_id, diagnostic],
+            "UPDATE editing_jobs SET state='Skipped',diagnostic=?2,version=version+1 WHERE id=?1
+             AND ((NOT ?3 AND state IN('Queued','NeedsResubmission')) OR (?3 AND state='Running' AND
+                  EXISTS(SELECT 1 FROM agent_runs WHERE id=?1 AND json_extract(snapshot,'$.status')='Queued')))
+             RETURNING specification_id",
+            params![job_id, diagnostic, claimed],
             |row| row.get(0),
         )
         .optional()?

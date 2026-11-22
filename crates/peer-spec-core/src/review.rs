@@ -632,17 +632,24 @@ pub(crate) fn carried_proposal(
     proposal_id: &str,
 ) -> Result<CarriedProposal, WorkbenchError> {
     let proposal = persistence::load(connection, proposal_id)?;
-    let revised: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM proposals WHERE conversation_id=?1 AND predecessor_id=?2)",
-        params![proposal.summary.conversation_id, proposal_id],
-        |row| row.get(0),
-    )?;
+    let revised = has_revision(connection, &proposal.summary)?;
     Ok(CarriedProposal {
         pending: proposal.summary.status == ProposalStatus::Pending && !revised,
         rejected: proposal.summary.status == ProposalStatus::Rejected,
         conversation_id: proposal.summary.conversation_id,
         entries: proposal.entries,
     })
+}
+
+fn has_revision(
+    connection: &rusqlite::Connection,
+    summary: &ProposalSummary,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE conversation_id=?1 AND predecessor_id=?2)",
+        params![summary.conversation_id, summary.proposal_id],
+        |row| row.get(0),
+    )?)
 }
 
 fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
@@ -1957,10 +1964,35 @@ fn turn_change_findings(
 /// person's decision or Undo ends the chain.
 pub(crate) fn fix_may_follow(summary: &ProposalSummary) -> bool {
     if summary.applied_in_place {
-        summary.status == ProposalStatus::Accepted && summary.reverted_by.is_none()
+        summary.status == ProposalStatus::Accepted
+            && summary.reverted_by.is_none()
+            && summary.undone_paths.is_empty()
     } else {
         summary.status == ProposalStatus::Pending
     }
+}
+
+/// Checks the target of an automatic correction in the admission transaction. For a direct edit,
+/// another applied change touching any of its files supersedes the original correction prompt.
+pub(crate) fn correction_target_is_open(
+    connection: &rusqlite::Connection,
+    id: &str,
+) -> Result<bool, WorkbenchError> {
+    let summary = persistence::load(connection, id)?.summary;
+    if !fix_may_follow(&summary) {
+        return Ok(false);
+    }
+    if !summary.applied_in_place {
+        return Ok(summary.operation_status.is_none() && !has_revision(connection, &summary)?);
+    }
+    let later_change: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals p WHERE p.specification_id=?1 AND p.ordinal>?2 AND p.status=?3
+         AND EXISTS(SELECT 1 FROM json_each(p.evidence,'$.summary.affected_paths') later
+                    JOIN json_each(?4) original ON original.value=later.value))",
+        params![summary.specification_id, summary.ordinal, serde_json::to_string(&ProposalStatus::Accepted)?, serde_json::to_string(&summary.affected_paths)?],
+        |row| row.get(0),
+    )?;
+    Ok(!later_change)
 }
 
 /// The validators' findings for proposal `id` when an automatic fix may be asked for (SPEC-031
