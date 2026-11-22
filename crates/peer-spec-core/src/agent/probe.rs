@@ -378,20 +378,21 @@ impl ProbePlan {
             .collect()
     }
 
-    /// The verdict on the probe's `report`: the first check whose observation is not the
-    /// expected one fails the probe.
+    /// A refused fixture read can be transient. Report it only when all policy checks pass.
     pub(in crate::agent) fn evaluate(&self, report: &str) -> Result<(), ProbeFailure> {
         let observations =
             peer_spec_probe::parse_report(report, self.checks.len()).map_err(|error| {
                 ProbeFailure::Inconclusive(format!("its report is unreadable ({error})"))
             })?;
+        let mut refused_read = None;
         for (planned, observation) in self.checks.iter().zip(observations) {
             let Some(observed) = planned.expected.mismatch(&observation) else {
                 continue;
             };
             return Err(match planned.verifies {
                 Verifies::ReadableFixture(folder) if observation == Observation::Refused => {
-                    ProbeFailure::ReadRefused(folder)
+                    refused_read.get_or_insert(folder);
+                    continue;
                 }
                 Verifies::ReadableFixture(folder) => {
                     ProbeFailure::Inconclusive(format!("the {folder} read {observed}"))
@@ -403,7 +404,7 @@ impl ProbePlan {
                 },
             });
         }
-        Ok(())
+        refused_read.map_or(Ok(()), |folder| Err(ProbeFailure::ReadRefused(folder)))
     }
 }
 
