@@ -96,18 +96,39 @@ pub(in crate::agent) fn verify_runtime(
     let parent = scratch
         .parent()
         .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
-    let mut retried = false;
+    let mut previous_failure = None;
     loop {
         stop.check()?;
         let fixture = ProbeFixture::create(parent)?;
-        let result = run_probe(executable, probe, &fixture, configuration, policy, stop);
+        // All probe arguments are absolute. If Windows could not enter the read-only fixture
+        // repository, retry from the folder the same sandbox already grants for scratch writes.
+        let command_cwd = match previous_failure {
+            Some(ProbeRejection::WindowsWorkingDirectory) => fixture.scratch(),
+            _ => fixture.repository(),
+        };
+        let result = run_probe(
+            executable,
+            probe,
+            &fixture,
+            &command_cwd,
+            configuration,
+            policy,
+            stop,
+        );
         let cleanup = fixture.remove();
         let outcome = result?;
         cleanup?;
         match outcome {
             ProbeOutcome::Verified => return Ok(matrix(policy, platform::HOST_OS)),
-            ProbeOutcome::InternalFailure if !retried => retried = true,
-            ProbeOutcome::InternalFailure => {
+            ProbeOutcome::Rejected(reason) if previous_failure.is_none() => {
+                previous_failure = Some(reason);
+            }
+            ProbeOutcome::Rejected(ProbeRejection::WindowsWorkingDirectory) => {
+                return Err(unavailable(
+                    "Codex could not open the sandbox working folder (Windows error 267). Check that your Peer Spec data folder is accessible to the Windows sandbox, then retry. No agent turn was started.",
+                ));
+            }
+            ProbeOutcome::Rejected(ProbeRejection::Internal) => {
                 return Err(unavailable(
                     "Codex could not run Peer Spec's sandbox check after two attempts (RPC code -32603). Update or restart Codex, then retry. No agent turn was started.",
                 ));
@@ -120,13 +141,20 @@ pub(in crate::agent) fn verify_runtime(
 /// Property failures, stops, and other protocol errors propagate immediately.
 enum ProbeOutcome {
     Verified,
-    InternalFailure,
+    Rejected(ProbeRejection),
+}
+
+/// A preflight command rejected before any provider turn can run.
+enum ProbeRejection {
+    Internal,
+    WindowsWorkingDirectory,
 }
 
 fn run_probe(
     executable: &Path,
     probe: &Path,
     fixture: &ProbeFixture,
+    command_cwd: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
     stop: &StopCheckpoint,
@@ -180,13 +208,23 @@ fn run_probe(
     let response = match transport.request_or_rejection(
         "command/exec",
         json!({
-            "command":command, "cwd":fixture.repository(),
+            "command":command, "cwd":command_cwd,
             "permissionProfile":"peer-ask", "timeoutMs":30000
         }),
     )? {
         SetupResponse::Accepted(response) => response,
         SetupResponse::Rejected(error) if transport::probe_internal_failure(&error) => {
-            return Ok(ProbeOutcome::InternalFailure);
+            let directory_refused = cfg!(windows)
+                && error["message"].as_str().is_some_and(|message| {
+                    message
+                        .trim()
+                        .ends_with("CreateProcessWithLogonW failed: 267")
+                });
+            return Ok(ProbeOutcome::Rejected(if directory_refused {
+                ProbeRejection::WindowsWorkingDirectory
+            } else {
+                ProbeRejection::Internal
+            }));
         }
         SetupResponse::Rejected(error) => {
             return Err(transport::rpc_rejection("command/exec", &error));

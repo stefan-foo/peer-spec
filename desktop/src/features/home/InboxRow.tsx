@@ -12,10 +12,12 @@ export function InboxRow({
   item,
   now,
   onOpen,
+  elapsed,
   ...buttonProps
 }: {
   item: DiscussionInboxRow;
   now: Date;
+  elapsed?: string | null;
   onOpen: (item: DiscussionInboxRow) => void;
 } & Omit<ComponentProps<"button">, "onClick" | "children">) {
   const row = waitingRow(item, now);
@@ -50,7 +52,7 @@ export function InboxRow({
         )}
         {row.unread && <span className="home-waiting-unread" title="Unread messages" />}
         <span className="home-waiting-time" title={row.time?.full}>
-          {row.time?.text}
+          {elapsed ?? row.time?.text}
         </span>
       </button>
       {item.discussion.attention === "Question" && (
