@@ -282,7 +282,7 @@ fn a_live_composer_becomes_a_saved_draft_whose_revisions_keep_their_attachments(
 }
 
 #[test]
-fn a_draft_holds_at_most_ten_attachments_and_32_mb() {
+fn a_draft_holds_at_most_ten_attachments() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let mut draft = chat_draft(&app, &fixture);
@@ -300,7 +300,12 @@ fn a_draft_holds_at_most_ten_attachments_and_32_mb() {
         draft,
         "a refusal keeps the draft"
     );
+}
 
+#[test]
+fn a_draft_holds_at_most_32_mb_of_attachments() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
     let mut draft = chat_draft(&app, &fixture);
     let file = vec![b'a'; 17 * 1024 * 1024];
     draft = app

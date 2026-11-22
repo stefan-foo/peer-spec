@@ -999,6 +999,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_draft_viewer_contexts_1",
             "sqlite_autoindex_follow_up_viewer_contexts_1",
             "sqlite_autoindex_message_viewer_contexts_1",
+            "sqlite_autoindex_agent_reply_metadata_1",
             "draft_version_viewer_contexts_deleted",
             "follow_up_viewer_contexts_deleted",
             "message_viewer_contexts_deleted",

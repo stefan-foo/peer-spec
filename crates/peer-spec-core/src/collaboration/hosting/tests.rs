@@ -391,6 +391,8 @@ fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
         Err(WorkbenchError::InvalidInput(_))
     ));
 
+    let discard = app.preview_draft_deletion(&solo.id).unwrap();
+    app.delete_draft(&solo.id, &discard.revision_token).unwrap();
     fixture.share(false);
     let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
     assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
@@ -1437,20 +1439,18 @@ fn the_runtime_discloses_a_rejection_after_the_decision_signal() {
 fn a_new_discussion_starts_on_your_agent_alone_and_on_chat_while_shared() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    let to = || {
-        app.start_chat_draft(
-            &DiscussionOwner::specification(&fixture.specification_id),
-            &new_id(),
-        )
-        .unwrap()
-        .composer_preferences
-        .to
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let new_recipient = || {
+        let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
+        let preview = app.preview_draft_deletion(&draft.id).unwrap();
+        app.delete_draft(&draft.id, &preview.revision_token).unwrap();
+        draft.composer_preferences.to
     };
-    assert_eq!(to(), ComposerRecipient::OwnAgent);
+    assert_eq!(new_recipient(), ComposerRecipient::OwnAgent);
     fixture.share(false);
-    assert_eq!(to(), ComposerRecipient::Chat);
+    assert_eq!(new_recipient(), ComposerRecipient::Chat);
     app.stop_sharing(&fixture.specification_id).unwrap();
-    assert_eq!(to(), ComposerRecipient::OwnAgent);
+    assert_eq!(new_recipient(), ComposerRecipient::OwnAgent);
 }
 
 /// SPEC-020 D3: a shared discussion that started as an Ask (its first message went to your agent)

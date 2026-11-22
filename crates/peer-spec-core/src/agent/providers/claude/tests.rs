@@ -249,12 +249,14 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     let env = &invocations[0]["env"];
     assert_eq!(env["DISABLE_TELEMETRY"], "1");
     assert_eq!(env["DISABLE_ERROR_REPORTING"], "1");
-    for unchanged in [
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CONFIG_DIR",
-        "CLAUDE_CODE_SIMPLE",
-    ] {
+    for credential in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert_eq!(
+            env[credential].as_bool(),
+            Some(std::env::var_os(credential).is_some()),
+            "{credential}"
+        );
+    }
+    for unchanged in ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE"] {
         assert_eq!(
             env[unchanged],
             json!(std::env::var(unchanged).ok()),
@@ -268,7 +270,8 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         requests[0],
         json!({"type": "control_request", "request_id": "peer-spec-hooks", "request": {
             "subtype": "initialize", "hooks": {"PreToolUse": [{"matcher": "AskUserQuestion",
-                "hookCallbackIds": ["ask_hook"], "timeout": 3600}]}}})
+                "hookCallbackIds": ["ask_hook"], "timeout": 3600},
+                {"matcher":"Edit|Write","hookCallbackIds":["project_write_hook"], "timeout":3600}]}}})
     );
     assert_eq!(requests[1]["type"], "user");
     assert!(
@@ -1673,6 +1676,11 @@ fn stop_while_a_claude_approval_is_open_denies_it() {
 #[test]
 fn a_refused_question_hook_continues_the_turn_with_a_notice() {
     let claude = Claude::new(json!({"hooks": "refuse", "ask": question_input()}));
+    // Full access has no scoped file-write hook. Only the optional question hook was refused.
+    claude
+        .app
+        .save_default_access(crate::agent::Access::FULL)
+        .unwrap();
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     assert!(run.question_request.is_none());
@@ -1693,6 +1701,20 @@ fn a_refused_question_hook_continues_the_turn_with_a_notice() {
                 "permissionDecisionReason": notice}}}})
         ]
     );
+}
+
+/// Scoped in-place access needs the file-write boundary even when the message asks for an answer.
+#[test]
+fn a_refused_scoped_write_hook_fails_the_turn() {
+    let claude = Claude::new(json!({"hooks": "refuse"}));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .is_some_and(|message| message.contains("refused the selected-project file boundary"))
+    );
+    assert!(run.question_request.is_none());
 }
 
 /// SPEC-026 D6, SCN-422 (probe 4): with web access on (the default) the turn names the web tools,

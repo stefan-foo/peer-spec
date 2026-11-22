@@ -33,16 +33,12 @@ fn bind(fixture: &ProposalFixture, provider: ProviderKind, boundary: Value) -> A
         .unwrap();
     database
         .execute(
-            "INSERT INTO agent_contexts(conversation_id,context_id,provider_thread_id) VALUES(?1,?2,'thread')",
+            "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
             params![fixture.conversation_id, run.context_id],
         )
         .unwrap();
-    database
-        .execute(
-            "INSERT INTO agent_continuity(context_id,provider_thread_id,boundary,provider) VALUES(?1,'thread',?2,?3)",
-            params![run.context_id, boundary.to_string(), provider.id()],
-        )
-        .unwrap();
+    continuity::pending(&database, &run).unwrap();
+    continuity::bind(&database, &run, "thread", &boundary).unwrap();
     run
 }
 
