@@ -165,7 +165,7 @@ export async function run(app) {
   check(existsSync(join(folder, DESIGN)) && readFileSync(join(folder, DESIGN), "utf8") === SETTINGS, "The turn did not write the design directly.");
   // SCN-484, REQ-186: the new design previews in the review, after side only, with its elements outlined.
   await window.click(`${PANEL_THREAD} .change-card-file-row`);
-  await window.waitForName("Agent change", { role: "dialog" });
+  await window.waitForName("Changes during this turn", { role: "dialog" });
   const renderedCard = await window.waitUntil("the new design previewed in the review", () =>
     window.evaluate(`(() => {
       const root = document.querySelector("dialog[open] .rendered-review");

@@ -9,11 +9,11 @@
 //!   bounds is retained in the private Git store, including binary assets and unknown extensions.
 //!   The capture keeps its source digests while the turn runs. Git compares immutable before
 //!   and after trees; project branches, attributes and the person's index are never used.
-//! - **Turn change.** Whatever the turn's outcome (completed, stopped or failed), [`record`]
+//! - **Turn change.** For an admitted edit (completed, stopped or failed), [`record`]
 //!   compares the folder with the snapshot, which also catches changes made by commands, and
 //!   records one turn change: an `Accepted` proposal with `applied_in_place`
 //!   (`review::publish_turn_change`), with its local history entries. A turn that changed nothing
-//!   records nothing. Undo is `review`'s (`Workbench::undo_turn_change`).
+//!   records nothing. Answer-only turns and worker handoffs never claim observed changes. Undo is `review`'s (`Workbench::undo_turn_change`).
 //! - **Other writes meanwhile.** Peer Spec's own writes of the specification while the turn runs
 //!   (an accepted suggestion, a guest's edit, the person's own change) go through
 //!   [`InPlaceTurns::write_beside_turn`], which reads each written file again into the turn's
@@ -959,6 +959,19 @@ pub(super) fn record(
     run_id: &str,
     baseline: &TurnBaseline,
 ) -> Result<Option<String>, WorkbenchError> {
+    // A folder diff has no author. Only an admitted edit may claim it, including when recovery
+    // compares a retained baseline long after the provider has exited.
+    let (action, output_id): (String, String) = core.reads()?.query_row(
+        "SELECT json_extract(manifest,'$.action'), json_extract(manifest,'$.proposal_id')
+         FROM agent_captures WHERE run_id=?1",
+        [run_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let action: super::AgentAction = serde_json::from_str(&action)?;
+    if action.intent != super::AgentActionIntent::RequestEdit {
+        mark_settled(&core.writer()?.store.connection, run_id)?;
+        return Ok(None);
+    }
     let root = &baseline.root;
     // Compared without the lock, so Peer Spec's writes meanwhile do not wait for the walk; when
     // one wrote meanwhile, the comparison is made again under the lock, which is then kept until
@@ -996,11 +1009,6 @@ pub(super) fn record(
     )?;
     let mut run = persistence::load(&transaction, run_id)?
         .ok_or_else(|| super::unavailable("The in-place turn has no admitted provider run."))?;
-    let output_id: String = transaction.query_row(
-        "SELECT json_extract(manifest,'$.proposal_id') FROM agent_captures WHERE run_id=?1",
-        [run_id],
-        |row| row.get(0),
-    )?;
     let mut recorded = None;
     // Every changed text document; a deleted one has no revision. A change too large to record
     // did not store its texts, so it announces no revision at all.

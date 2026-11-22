@@ -165,13 +165,12 @@ fn await_run(app: &Workbench, run_id: &str, ready: impl Fn(&AgentRun) -> bool) -
 /// Runs one Request edit turn of the person's latest message whose fake agent writes `writes`
 /// (path, text) in its working folder, and waits for its end.
 fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]) -> AgentRun {
-    let run = start_edit_turn(app, fixture);
-    finish_edit_turn(app, run, writes)
+    let run = start_turn(app, fixture, AgentActionIntent::RequestEdit);
+    finish_turn(app, run, writes)
 }
 
-/// Starts a Request edit turn of the person's latest message and waits until its fake agent asks
-/// what to write: the turn holds its specification and its snapshot is taken.
-fn start_edit_turn(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
+/// Waits until the fake agent asks its question, after the in-place snapshot has been captured.
+fn start_turn(app: &Workbench, fixture: &ProposalFixture, intent: AgentActionIntent) -> AgentRun {
     let conversation = &fixture.conversation_id;
     let trigger = app.latest_human_message(conversation).unwrap().unwrap();
     let run = app
@@ -180,7 +179,7 @@ fn start_edit_turn(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
             &uuid::Uuid::new_v4().to_string(),
             app.read_conversation(conversation).unwrap().message_version,
             &trigger.id,
-            AgentActionIntent::RequestEdit,
+            intent,
             None,
         )
         .unwrap();
@@ -189,8 +188,8 @@ fn start_edit_turn(app: &Workbench, fixture: &ProposalFixture) -> AgentRun {
     })
 }
 
-/// Answers the turn `run` started by [`start_edit_turn`] with `writes` and waits for its end.
-fn finish_edit_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> AgentRun {
+/// Answers the held turn with a fake write script (used only for edits) and waits for settlement.
+fn finish_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> AgentRun {
     let request = run.question_request.unwrap();
     let draft = app
         .read_agent_question_draft(&run.run_id, &request.request_id)
@@ -230,6 +229,71 @@ fn read(fixture: &ProposalFixture, path: &str) -> String {
 }
 
 #[test]
+fn answer_and_worker_handoff_do_not_claim_external_edits_live_or_on_recovery() {
+    for intent in [
+        AgentActionIntent::Answer,
+        AgentActionIntent::PrepareWorkerRequest,
+    ] {
+        let (fixture, app) = in_place_setup();
+        let run = start_turn(&app, &fixture, intent);
+        let path = fixture.root.join("spec/README.md");
+        write(&path, "Edited in another application during the turn.\n");
+        let run = finish_turn(&app, run, &[]);
+        assert_eq!(run.status, AgentRunStatus::Completed, "{intent:?}: {run:?}");
+        assert!(
+            app.agent_run_proposal(&run.run_id).unwrap().is_none(),
+            "{intent:?}"
+        );
+        assert!(run.excluded_files.is_empty());
+        assert_eq!(
+            read(&fixture, "README.md"),
+            "Edited in another application during the turn.\n"
+        );
+
+        // Resume from the old snapshot, as after exiting between the provider's answer and
+        // recording its change. The committed answer receipt must survive recovery unmodified.
+        let receipt = || -> (String, Option<String>) {
+            app.core
+                .reads()
+                .unwrap()
+                .query_row(
+                    "SELECT digest,proposal_id FROM agent_result_receipts WHERE run_id=?1",
+                    [&run.run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        let before = receipt();
+        assert!(before.1.is_none());
+        app.writer().unwrap().store.connection.execute(
+            &format!("UPDATE agent_runs SET snapshot=json_remove(snapshot,'{SETTLED_KEY}') WHERE id=?1"),
+            [&run.run_id],
+        ).unwrap();
+        write(&path, "Further changes while the app was closed.\n");
+        record_unsettled(&app.core);
+        assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
+        assert_eq!(receipt(), before);
+        assert_eq!(
+            read(&fixture, "README.md"),
+            "Further changes while the app was closed.\n"
+        );
+        assert!(
+            app.version_history(&fixture.specification_id, "README.md")
+                .unwrap()
+                .entries
+                .iter()
+                .all(|entry| entry.proposal_id.is_none())
+        );
+        assert!(
+            unsettled_runs(&app.core.reads().unwrap())
+                .unwrap()
+                .iter()
+                .all(|(id, _)| id != &run.run_id)
+        );
+    }
+}
+
+#[test]
 fn git_binary_changes_survive_restart_and_undo_preserves_exact_bytes() {
     let (fixture, app) = in_place_setup();
     let image = fixture.root.join("spec/assets/logo.png");
@@ -241,12 +305,12 @@ fn git_binary_changes_survive_restart_and_undo_preserves_exact_bytes() {
     write(&image, original_image);
     write(&font, original_font);
 
-    let run = start_edit_turn(&app, &fixture);
+    let run = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
     write(&image, [0, 3, 255, 4]);
     std::fs::remove_file(&font).unwrap();
     write(&added, [0, 5, 252]);
     write(&contact, "BEGIN:VCARD\r\nFN:Contact\r\nEND:VCARD\r\n");
-    let run = finish_edit_turn(&app, run, &[]);
+    let run = finish_turn(&app, run, &[]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     assert!(run.excluded_files.is_empty(), "{run:?}");
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
@@ -555,7 +619,7 @@ fn document_notices(app: &Workbench, after: u64) -> Vec<(String, String)> {
 #[test]
 fn writes_beside_an_in_place_turn_stay_out_of_its_change_and_its_undo() {
     let (fixture, app) = in_place_setup();
-    let run = start_edit_turn(&app, &fixture);
+    let run = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
 
     // The person edits README.md and accepts a suggestion for rules.yaml meanwhile.
     let readme = read(&fixture, "README.md");
@@ -594,7 +658,7 @@ fn writes_beside_an_in_place_turn_stay_out_of_its_change_and_its_undo() {
         .notices_after(0)
         .last()
         .map_or(0, |notice| notice.sequence);
-    let run = finish_edit_turn(&app, run, &[("notes.md", "# Agent notes\n")]);
+    let run = finish_turn(&app, run, &[("notes.md", "# Agent notes\n")]);
     assert_eq!(run.status, AgentRunStatus::Completed, "{run:?}");
     let change = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     assert!(change.applied_in_place);

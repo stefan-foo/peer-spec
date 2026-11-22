@@ -4,13 +4,14 @@
 // heading and list where the preview had them. Light and dark screenshots. SPEC-034 D5: the turn's earlier
 // commentary message stays visible as ordinary agent prose, separate from folded reasoning.
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { ask, installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
+  FIXTURE_SPECIFICATION,
   openFixtureDocument,
   PANEL,
   PANEL_THREAD,
@@ -105,7 +106,7 @@ export async function run(app) {
   });
 
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  await ask(window, specification.id, QUESTION);
+  const turn = await ask(window, specification.id, QUESTION, undefined, { answerOnly: true });
   await showDiscussionsPanel(window);
   await pinDiscussionsPanel(window);
   await window.waitUntil("the discussion row", async () => window.evaluate(`!![...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)}))`), { timeout: 60_000 });
@@ -157,6 +158,11 @@ export async function run(app) {
 
   // Released: the message is posted and the preview is gone; the blocks are where the preview had them
   // (measured from the end of the work line, which now also holds the commentary row, SPEC-034 D5).
+  // The fake is already streaming and can only answer. An independent file write from this process
+  // during that wait must survive as the person's edit, with no agent change or Undo.
+  const designPath = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION, "design.md");
+  const edited = Buffer.concat([readFileSync(designPath), Buffer.from("\nExternal edit while the standalone Ask was running.\n")]);
+  writeFileSync(designPath, edited);
   writeFileSync(releaseFile, "release");
   await window.waitUntil(
     "the posted message",
@@ -199,4 +205,11 @@ export async function run(app) {
   await window.screenshot("05-worked-dark");
   await window.setAppearance("Light");
   await assertCommentaryPresentation(window, "posted");
+  await window.waitUntil("the read-only Ask to finish", async () =>
+    (await invoke(window, "agent_run", { run_id: turn.submission_id })).status === "Completed", { timeout: 30_000 });
+  if (!readFileSync(designPath).equals(edited)) throw new StepFailure("The Ask changed the externally edited document.");
+  const proposal = await invoke(window, "agent_run_proposal", { run_id: turn.submission_id });
+  if (proposal !== null) throw new StepFailure("The read-only Ask claimed the external file edit as its own change.");
+  const hasChangeControl = await window.evaluate(`!!document.querySelector(${JSON.stringify(PANEL_THREAD + ' :is(.change-card, .proposal-card, button[title="Undo the changes this made"])')})`);
+  if (hasChangeControl) throw new StepFailure("The read-only Ask showed a change card or offered Undo for the person's edit.");
 }

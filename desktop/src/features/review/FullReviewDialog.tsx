@@ -85,7 +85,7 @@ export function FullReviewDialog({
   proposalId: string;
   view: ReviewView;
   review: DiscussionReview;
-  /** Defaults to "Agent change" (as Version history names it) for a change made in place, else "Suggested changes". */
+  /** Defaults to "Changes during this turn" for an in-place snapshot comparison, else "Suggested changes". */
   title?: string;
   /** The file to show first; the first file when `null` or not part of the suggestion. */
   initialPath?: string | null;
@@ -111,7 +111,7 @@ export function FullReviewDialog({
     <ModalDialog
       title={
         title ??
-        (presentation?.detail.summary.applied_in_place === true ? "Agent change" : "Suggested changes")
+        (presentation?.detail.summary.applied_in_place === true ? "Changes during this turn" : "Suggested changes")
       }
       onCancel={onClose}
       busy={busy}
