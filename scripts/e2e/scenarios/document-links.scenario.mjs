@@ -141,6 +141,54 @@ async function rightClickLink(window, selector) {
   await window.rightClickAt(x, y);
 }
 
+/** A click approved for the previous document must not launch its URL after a tab switch. */
+async function checkDelayedLink(window) {
+  await window.evaluate(`(() => {
+    const original = window.fetch;
+    let resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    const state = { held: false, release: () => { window.fetch = original; resume(); } };
+    window.__e2eDelayedLink = state;
+    window.fetch = async function (input, init) {
+      const response = await original.call(this, input, init);
+      if (String(input instanceof Request ? input.url : input) === "http://ipc.localhost/check_frame_message") {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const verdict = await json();
+          if (verdict?.RendererMessage?.name === "openExternalLink") {
+            state.held = true;
+            await gate;
+          }
+          return verdict;
+        };
+      }
+      return response;
+    };
+  })()`);
+  try {
+    await clickLink(window, `a[data-ps-external="${WEB_LINK}"]`);
+    await window.waitUntil("the core to approve the old document's web link", () =>
+      window.evaluate("window.__e2eDelayedLink.held"));
+    await window.clickByName("Design", { role: "tab" });
+    await waitForDocument(window, "Design", "E2E-001 Design");
+    // Releasing the already-parsed verdict lets Tauri's callback and the reader's continuation
+    // finish in this task's microtasks. A subsequent real IPC round trip crosses the same
+    // isolation frame that records opener requests, after any made by the click.
+    await window.evaluate(`(async () => {
+      window.__e2eDelayedLink.release();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await window.__TAURI_INTERNALS__.invoke("app_info", {});
+    })()`);
+    if ((await invocations(window)).some(call => call.command === "open_external_link")) {
+      throw new StepFailure("The previous document's web link reached the desktop opener after switching tabs.");
+    }
+  } finally {
+    await window.evaluate("window.__e2eDelayedLink.release(); delete window.__e2eDelayedLink");
+  }
+  await window.clickByName("Requirements", { role: "tab" });
+  await waitForDocument(window, "Requirements", "E2E-001 Reading fixture");
+}
+
 export async function run(app) {
   const { window } = app;
   // Short enough that the fixture overflows, so a heading link has somewhere to scroll.
@@ -154,6 +202,7 @@ export async function run(app) {
   await setAppearance(window, "Light");
   await stubExternalCommands(window);
   await window.screenshot("01-requirements");
+  await checkDelayedLink(window);
 
   // 1. The table's Design link selects the Design tab and shows design.md.
   await clickLink(window, 'table a[data-ps-doc="design.md"]');

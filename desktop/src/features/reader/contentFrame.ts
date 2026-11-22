@@ -80,6 +80,8 @@ export class ContentFrameChannel {
   private readonly check: FrameMessageCheck;
   private readonly events: ContentFrameEvents;
   private readonly pending = new Map<number, PendingCall>();
+  private currentWindow: Window | null;
+  private closed = false;
   private nextCallId = 1;
   private nextGeneration = 1;
   /** The renderer generation the window shows; renderer messages for others are superseded. */
@@ -90,8 +92,8 @@ export class ContentFrameChannel {
     this.check = check;
     this.events = events;
     liveFrames.add(frame);
-    const opened = frame();
-    if (opened !== null) openedFrames.add(opened);
+    this.currentWindow = frame();
+    if (this.currentWindow !== null) openedFrames.add(this.currentWindow);
   }
 
   /** Starts a new renderer generation and returns it, for a `render` call. */
@@ -102,7 +104,8 @@ export class ContentFrameChannel {
 
   /** Calls host message `name` of the protocol in the frame; settles with the function's result. */
   call(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const target = this.frame();
+    if (this.closed) return Promise.reject(new Error("The document view closed."));
+    const target = this.refreshWindow();
     if (target === null) {
       return Promise.reject(new Error("The document view is not loaded."));
     }
@@ -118,8 +121,8 @@ export class ContentFrameChannel {
   async receive(event: MessageEvent): Promise<void> {
     // A window that no longer exists (a frame removed after it posted) has no source to judge, and
     // nothing of it is processed; the reader re-renders cards and message frames routinely.
-    if (event.source === null) return;
-    const fromFrame = event.source === this.frame();
+    if (this.closed || event.source === null) return;
+    const fromFrame = event.source === this.refreshWindow();
     if (!fromFrame) {
       // Tauri's isolation frame also posts to this window; only an envelope is ours to judge, and
       // another content frame's envelope belongs to that frame's channel.
@@ -131,19 +134,25 @@ export class ContentFrameChannel {
       }
       return;
     }
-    // The frame element can be replaced under one channel; remember each window it showed.
-    openedFrames.add(event.source);
     const generation = this.generation;
+    // A render owns its messages. Ready, CSP violations and pending call results belong to the frame
+    // window itself, so a new render in the same window still receives them.
+    const stillCurrent = () =>
+      !this.closed &&
+      event.source === this.refreshWindow() &&
+      (generation === this.generation || field(event.data, "kind") !== "message");
     let verdict: FrameMessage;
     try {
       verdict = await this.check(event.data, generation);
     } catch (error: unknown) {
+      if (!stillCurrent()) return;
       this.events.diagnostic({
         kind: "failed",
         message: `A document view message could not be checked: ${String(error)}`,
       });
       return;
     }
+    if (!stillCurrent()) return;
     if (verdict === "Ready") {
       this.events.ready();
     } else if ("CallResult" in verdict) {
@@ -172,10 +181,25 @@ export class ContentFrameChannel {
 
   /** Rejects every call still waiting for the frame. */
   dispose(): void {
+    this.closed = true;
     liveFrames.delete(this.frame);
-    for (const pending of this.pending.values()) {
-      pending.reject(new Error("The document view closed."));
+    this.currentWindow = null;
+    this.rejectPending("The document view closed.");
+  }
+
+  /** Calls and their replies belong to the window they were posted to, across renders in that window. */
+  private refreshWindow(): Window | null {
+    const current = this.frame();
+    if (current !== this.currentWindow) {
+      this.rejectPending("The document view was replaced.");
+      this.currentWindow = current;
+      if (current !== null) openedFrames.add(current);
     }
+    return current;
+  }
+
+  private rejectPending(reason: string): void {
+    for (const pending of this.pending.values()) pending.reject(new Error(reason));
     this.pending.clear();
   }
 
