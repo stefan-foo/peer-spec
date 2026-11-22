@@ -295,6 +295,32 @@ describe("Providers page opening", () => {
 });
 
 describe("Providers page checks", () => {
+  it("shows setup guidance for a missing program and an alert only when Find fails", async () => {
+    const missing: ProviderStatus = {
+      ...claude,
+      state: "NotInstalled",
+      version: null,
+      executable_path: null,
+    };
+    show(missing);
+    vi.mocked(checkProvider).mockResolvedValueOnce(missing).mockRejectedValueOnce(new Error("Access denied"));
+    const view = mount(h(ProvidersPage));
+    await settle();
+    click(button(view.container, "Find"));
+    await settle();
+
+    const details = query(view.container, ".provider-details");
+    expect(details.querySelectorAll(".ps-notice")).toHaveLength(1);
+    expect(query(details, '[data-severity="information"]').textContent).toContain("Install Claude Code");
+    expect(details.querySelector('[role="alert"]')).toBeNull();
+
+    click(button(view.container, "Find"));
+    await settle();
+    expect(details.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(query(details, '[role="alert"]').textContent).toContain("Access denied");
+    view.unmount();
+  });
+
   it("checks only the selected provider with Check again", async () => {
     show(codex, claude);
     const view = mount(h(ProvidersPage));

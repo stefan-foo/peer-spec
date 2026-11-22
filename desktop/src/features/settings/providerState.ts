@@ -67,7 +67,7 @@ export function installStateView(
     return {
       label: "Not installed",
       unavailable: true,
-      guidance: `Install ${name}, or choose the path of its native ${programNames[provider]} program. Launcher scripts are never run.`,
+      guidance: `Install ${name}, or use Choose… to select the ${programNames[provider]} executable.`,
     };
   }
   // The sign-in block of the details says how to sign in; no second guidance repeats it.

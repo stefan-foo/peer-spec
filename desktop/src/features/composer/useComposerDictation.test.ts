@@ -2,6 +2,7 @@
 import { act, createElement as h, useSyncExternalStore } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { InlineNotice } from "../../components/InlineNotice";
 import { mount, queryOf } from "../../components/mountForTest";
 import { DictationControls } from "./DictationControls";
 import { localDictationSupport } from "./localDictation";
@@ -36,7 +37,13 @@ function Editor({ owner }: { owner: ReturnType<typeof draft> }) {
     {},
     h("textarea", { ref: dictation.field, value: projection.text, readOnly: true }),
     h(DictationControls, { dictation, disabled: false }),
-    h("output", {}, dictation.notice),
+    dictation.notice
+      ? h(InlineNotice, {
+          severity: dictation.notice.severity,
+          onDismiss: dictation.cancel,
+          children: dictation.notice.message,
+        })
+      : null,
   );
 }
 
@@ -135,6 +142,39 @@ it("removes the entire reference chip when dictated text replaces a partial sele
     });
     expect(owner.getProjection()).toEqual({ text: "See notes now", mentions: [] });
     expect(field.selectionStart).toBe(9);
+  } finally {
+    app.unmount();
+  }
+});
+
+it("shows one dismissal during speech setup and announces a successful installation as information", async () => {
+  const install = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+  vi.mocked(localDictationSupport).mockResolvedValue({ kind: "install", install, windows: null });
+  const app = mount(h(Editor, { owner: draft("") }));
+  try {
+    await choose(app.container, "Dictate");
+    expect(app.container.querySelector('[role="status"]')?.textContent).toContain(navigator.language);
+    const dismissals = Array.from(app.container.querySelectorAll("button")).filter(
+      (button) => (button.getAttribute("aria-label") ?? button.textContent) === "Dismiss",
+    );
+    expect(dismissals).toHaveLength(1);
+    await choose(app.container, "Install speech pack");
+    expect(install).toHaveBeenCalledOnce();
+    expect(app.container.querySelector('[role="status"]')?.textContent).toContain("Speech pack installed.");
+    expect(app.container.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    app.unmount();
+  }
+});
+
+it("announces microphone failures and keeps the draft available", async () => {
+  vi.mocked(localDictationSupport).mockRejectedValue(new Error("Microphone access denied."));
+  const owner = draft("unsent");
+  const app = mount(h(Editor, { owner }));
+  try {
+    await choose(app.container, "Dictate");
+    expect(app.container.querySelector('[role="alert"]')?.textContent).toContain("Microphone access denied.");
+    expect(owner.getProjection().text).toBe("unsent");
   } finally {
     app.unmount();
   }

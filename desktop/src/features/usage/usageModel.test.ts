@@ -283,8 +283,16 @@ describe("the account limits", () => {
     expect(failed.freshness).toMatch(/^Stale: the refresh failed\. Last read /);
     expect(failed.stale).toBe(true);
     expect(failed.buckets[0]?.windows[0]?.percentText).toBe("34%");
-    expect(failed.failure).toContain("The last refresh failed");
-    expect(failed.failure).toContain("Codex did not answer in time.");
+    expect(failed.failure?.tone).toBe("error");
+    expect(failed.failure?.text).toContain("The last refresh failed");
+    expect(failed.failure?.text).toContain("Codex did not answer in time.");
+  });
+
+  it.each(["Disabled", "NotInstalled"] as const)("shows the %s setup reason as information", (kind) => {
+    const detail =
+      kind === "Disabled" ? "Codex is turned off in Settings." : "The codex program was not found.";
+    const model = limitsModel("codex", limits(null, { last_failure: { kind, detail, at: at(10, 49) } }), now);
+    expect(model.failure).toEqual({ text: expect.stringContaining(detail), tone: "information" });
   });
 
   it("show an unreported figure as unavailable, never zero", () => {
