@@ -310,11 +310,11 @@ impl Workbench {
             &cancellation.into(),
         )?;
         let replacement = status.clone();
-        let adopted = self.agents.latest_discovery.update(
+        let unapplied = self.agents.latest_discovery.update(
             move |setup| super::replace_status(setup, &replacement),
             self.core.changes(),
         );
-        if !adopted {
+        if unapplied.is_some() {
             self.discover_agent_with_cancellation(cancellation)?;
         }
         Ok(status)

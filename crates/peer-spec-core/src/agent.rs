@@ -619,11 +619,29 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
+        let setup = self.discover_providers(
+            ProviderKind::all().iter().copied(),
+            &settings,
+            &directory,
+            cancellation,
+        )?;
+        self.agents
+            .latest_discovery
+            .record(&setup, self.core.changes());
+        Ok(setup)
+    }
+
+    /// Collects only the providers whose current facts are still needed for this snapshot.
+    fn discover_providers(
+        &self,
+        providers: impl Iterator<Item = ProviderKind>,
+        settings: &persistence::ProviderSettings,
+        directory: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<AgentSetup, WorkbenchError> {
         let discovered: Vec<_> = std::thread::scope(|scope| {
-            let running: Vec<_> = ProviderKind::all()
-                .iter()
-                .map(|&provider| {
-                    let (settings, directory) = (&settings, &directory);
+            let running: Vec<_> = providers
+                .map(|provider| {
                     scope.spawn(move || {
                         self.discover_provider(
                             provider,
@@ -655,9 +673,6 @@ impl Workbench {
             let (status, models) = discovery?;
             replace_provider(&mut setup, &status, &models);
         }
-        self.agents
-            .latest_discovery
-            .record(&setup, self.core.changes());
         Ok(setup)
     }
 
@@ -704,15 +719,23 @@ impl Workbench {
         let (status, models) =
             self.discover_provider(provider, &settings, &directory, freshness, cancellation)?;
         let replacement = status.clone();
-        let adopted = self.agents.latest_discovery.update(
+        let unapplied = self.agents.latest_discovery.update(
             move |setup| {
                 replace_provider(setup, &replacement, &models);
                 setup.configuration = configuration;
             },
             self.core.changes(),
         );
-        if !adopted {
-            self.discover_agent_with_cancellation(cancellation)?;
+        if let Some(apply_checked_provider) = unapplied {
+            let others = ProviderKind::all()
+                .iter()
+                .copied()
+                .filter(|other| *other != provider);
+            let mut setup = self.discover_providers(others, &settings, &directory, cancellation)?;
+            apply_checked_provider(&mut setup);
+            self.agents
+                .latest_discovery
+                .record(&setup, self.core.changes());
         }
         Ok(status)
     }
@@ -1231,7 +1254,8 @@ impl Workbench {
         if personal_answer && asks::in_progress(transaction, conversation_id, None)? {
             return Err(asks::ask_in_progress());
         }
-        let side_ask = personal_answer && queued.is_none()
+        let side_ask = personal_answer
+            && queued.is_none()
             && asks::runs_beside_turn(transaction, conversation_id)?;
         let admitted_conversation =
             crate::conversations::required_conversation(transaction, conversation_id)?;
