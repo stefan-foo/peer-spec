@@ -4,6 +4,7 @@ use super::{InlineChatDefaults, MAX_SHOWN_CHOICES, ModelDefault};
 use crate::agent::{AgentModel, ModelRef, ProviderKind};
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[cfg(test)]
 #[path = "model_visibility_tests.rs"]
@@ -18,14 +19,12 @@ pub struct ModelReasoningVisibility {
     pub shown_reasoning_efforts: Vec<String>,
 }
 
-/// Personal picker choices in `model-visibility.json`. An absent model list offers newly
-/// discovered models too. Reasoning restrictions belong to individual models, never providers.
+/// Personal picker exceptions in `model-visibility.json`. New models are visible by default.
+/// Hidden provider/model identities survive absence from the current catalog.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelVisibility {
-    #[serde(deserialize_with = "crate::wire::required_option")]
-    #[cfg_attr(feature = "specta", specta(type = Option<Vec<ModelRef>>))]
-    pub shown_models: Option<Vec<ModelRef>>,
+    pub hidden_models: Vec<ModelRef>,
     pub model_reasoning: Vec<ModelReasoningVisibility>,
 }
 
@@ -71,6 +70,14 @@ pub struct ModelPickerState {
     pub groups: Vec<ProviderModelGroup>,
     /// No shown model is reported. Hidden choices stay hidden until the person shows one.
     pub unavailable: bool,
+}
+
+/// Earlier per-model preference format, which saved every shown model on the first hide.
+#[derive(Deserialize)]
+struct ShownVisibility {
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    shown_models: Option<Vec<ModelRef>>,
+    model_reasoning: Vec<ModelReasoningVisibility>,
 }
 
 /// Previous strict file shape. It is accepted only through this typed upgrade.
@@ -122,26 +129,21 @@ impl ModelVisibility {
     }
     fn validate(&self) -> Result<(), WorkbenchError> {
         let valid_ref = |model: &ModelRef| !model.model_id.trim().is_empty();
-        if self
-            .shown_models
-            .as_ref()
-            .is_some_and(|models| !distinct(models) || !models.iter().all(valid_ref))
-            || self.model_reasoning.len() > MAX_SHOWN_CHOICES
-            || self
-                .model_reasoning
-                .iter()
-                .enumerate()
-                .any(|(index, entry)| {
-                    !valid_ref(&entry.model)
-                        || !distinct(&entry.shown_reasoning_efforts)
-                        || entry
-                            .shown_reasoning_efforts
-                            .iter()
-                            .any(|effort| effort.trim().is_empty())
-                        || self.model_reasoning[..index]
-                            .iter()
-                            .any(|earlier| earlier.model == entry.model)
-                })
+        let mut hidden = HashSet::new();
+        let mut restricted = HashSet::new();
+        if !self
+            .hidden_models
+            .iter()
+            .all(|model| valid_ref(model) && hidden.insert(model))
+            || self.model_reasoning.iter().any(|entry| {
+                !valid_ref(&entry.model)
+                    || !distinct(&entry.shown_reasoning_efforts)
+                    || entry
+                        .shown_reasoning_efforts
+                        .iter()
+                        .any(|effort| effort.trim().is_empty())
+                    || !restricted.insert(&entry.model)
+            })
         {
             return Err(WorkbenchError::InvalidInput(
                 "Show at least one model and one reasoning level per model, each listed once."
@@ -151,10 +153,11 @@ impl ModelVisibility {
         Ok(())
     }
 
-    fn shown(&self, model: &AgentModel) -> bool {
-        self.shown_models
-            .as_ref()
-            .is_none_or(|shown| shown.iter().any(|entry| model.is(entry)))
+    fn hidden_ids(&self) -> HashSet<(ProviderKind, &str)> {
+        self.hidden_models
+            .iter()
+            .map(|model| (model.provider, model.model_id.as_str()))
+            .collect()
     }
 
     fn efforts(&self, model: &AgentModel) -> Vec<String> {
@@ -174,15 +177,17 @@ impl ModelVisibility {
 
     fn validate_supported(&self, models: &[AgentModel]) -> Result<(), WorkbenchError> {
         self.validate()?;
+        let hidden = self.hidden_ids();
+        let shown = |model: &AgentModel| !hidden.contains(&(model.provider, model.id.as_str()));
         if models.is_empty() {
             return Err(WorkbenchError::Unavailable(
                 "Refresh models before changing visibility.".into(),
             ));
         }
-        if !models.iter().any(|model| self.shown(model))
+        if !models.iter().any(shown)
             || models
                 .iter()
-                .any(|model| self.shown(model) && self.efforts(model).is_empty())
+                .any(|model| shown(model) && self.efforts(model).is_empty())
         {
             return Err(WorkbenchError::InvalidInput(
                 "Keep at least one model shown and a supported reasoning level for every shown model.".into(),
@@ -204,43 +209,28 @@ impl ModelVisibility {
         Ok(())
     }
 
-    /// Shows or hides every model of `targets`. Saved models the latest discovery (`models`) does
-    /// not list stay in the list; exactly the discovered models shown is saved as the absent list,
-    /// the form that also offers models discovered later.
-    fn set_models_shown(&mut self, targets: &[ModelRef], shown: bool, models: &[AgentModel]) {
-        let mut refs = self.shown_models.clone().unwrap_or_else(|| {
-            models
-                .iter()
-                .map(|model| ModelRef {
-                    provider: model.provider,
-                    model_id: model.id.clone(),
-                })
-                .collect()
-        });
+    /// Edits just the named models. Other exceptions remain even while their provider is absent.
+    fn set_models_shown(&mut self, targets: &[ModelRef], shown: bool) {
         if shown {
-            for target in targets {
-                if !refs.contains(target) {
-                    refs.push(target.clone());
-                }
-            }
+            let targets: HashSet<_> = targets.iter().collect();
+            self.hidden_models.retain(|model| !targets.contains(model));
         } else {
-            refs.retain(|entry| !targets.contains(entry));
-        }
-        self.shown_models = if refs.len() == models.len()
-            && models
+            let hidden: HashSet<_> = self.hidden_models.iter().collect();
+            let additions: Vec<_> = targets
                 .iter()
-                .all(|model| refs.iter().any(|entry| model.is(entry)))
-        {
-            None
-        } else {
-            Some(refs)
-        };
+                .filter(|model| !hidden.contains(*model))
+                .cloned()
+                .collect();
+            self.hidden_models.extend(additions);
+        }
     }
 
     fn picker_state(&self, models: &[AgentModel]) -> ModelPickerState {
+        let hidden = self.hidden_ids();
+        let shown = |model: &AgentModel| !hidden.contains(&(model.provider, model.id.as_str()));
         let narrowed: Vec<_> = models
             .iter()
-            .filter(|model| self.shown(model))
+            .filter(|model| shown(model))
             .filter_map(|model| {
                 let efforts = self.efforts(model);
                 let first = efforts.first()?;
@@ -256,7 +246,7 @@ impl ModelVisibility {
         let rows = models
             .iter()
             .map(|model| {
-                let shown = self.shown(model);
+                let shown = shown(model);
                 let efforts = self.efforts(model);
                 ModelVisibilityRow {
                     model: model.clone(),
@@ -278,7 +268,7 @@ impl ModelVisibility {
         for model in models {
             if groups.iter().all(|group| group.provider != model.provider) {
                 let own = || models.iter().filter(|each| each.provider == model.provider);
-                let shown = own().filter(|each| self.shown(each)).count();
+                let shown = own().filter(|each| shown(each)).count();
                 groups.push(ProviderModelGroup {
                     provider: model.provider,
                     shown: u32::try_from(shown).unwrap_or(u32::MAX),
@@ -297,13 +287,47 @@ impl ModelVisibility {
     }
 }
 
+impl ShownVisibility {
+    fn upgrade(self, models: &[AgentModel]) -> Result<ModelVisibility, WorkbenchError> {
+        let mut visibility = ModelVisibility {
+            hidden_models: Vec::new(),
+            model_reasoning: self.model_reasoning,
+        };
+        visibility.validate()?;
+        if let Some(shown) = self.shown_models {
+            if !distinct(&shown) || shown.iter().any(|model| model.model_id.trim().is_empty()) {
+                return Err(WorkbenchError::InvalidInput(
+                    "Invalid saved model visibility.".into(),
+                ));
+            }
+            if models.is_empty() {
+                return Err(WorkbenchError::Unavailable(
+                    "Model visibility will update when a provider reports its models.".into(),
+                ));
+            }
+            let shown: HashSet<_> = shown
+                .iter()
+                .map(|model| (model.provider, model.model_id.as_str()))
+                .collect();
+            visibility.hidden_models = models
+                .iter()
+                .filter(|model| !shown.contains(&(model.provider, model.id.as_str())))
+                .map(|model| ModelRef {
+                    provider: model.provider,
+                    model_id: model.id.clone(),
+                })
+                .collect();
+        }
+        Ok(visibility)
+    }
+}
+
 impl LegacyVisibility {
     fn upgrade(self, models: &[AgentModel]) -> Result<ModelVisibility, WorkbenchError> {
-        let mut upgraded = ModelVisibility {
+        let mut previous = ShownVisibility {
             shown_models: self.shown_models,
             model_reasoning: Vec::new(),
         };
-        upgraded.validate()?;
         if let Some(global) = self.shown_reasoning_efforts {
             if !distinct(&global) || global.iter().any(|effort| effort.trim().is_empty()) {
                 return Err(WorkbenchError::InvalidInput(
@@ -316,7 +340,7 @@ impl LegacyVisibility {
                 ));
             }
             for model in models {
-                upgraded.model_reasoning.push(ModelReasoningVisibility {
+                previous.model_reasoning.push(ModelReasoningVisibility {
                     model: ModelRef {
                         provider: model.provider,
                         model_id: model.id.clone(),
@@ -324,19 +348,17 @@ impl LegacyVisibility {
                     shown_reasoning_efforts: global.clone(),
                 });
             }
-            upgraded.reconcile_supported(models)?;
             // Keep restrictions on unavailable saved models; intersect them when they return.
-            for model in upgraded.shown_models.as_deref().unwrap_or_default() {
+            for model in previous.shown_models.as_deref().unwrap_or_default() {
                 if !models.iter().any(|candidate| candidate.is(model)) {
-                    upgraded.model_reasoning.push(ModelReasoningVisibility {
+                    previous.model_reasoning.push(ModelReasoningVisibility {
                         model: model.clone(),
                         shown_reasoning_efforts: global.clone(),
                     });
                 }
             }
         }
-        upgraded.validate()?;
-        Ok(upgraded)
+        previous.upgrade(models)
     }
 }
 
@@ -411,7 +433,7 @@ impl Workbench {
         } else {
             // A table edit changes only its target, rather than replacing the person's list with
             // the current discovery.
-            visibility.set_models_shown(&[model], shown, &models);
+            visibility.set_models_shown(&[model], shown);
         }
         save_visibility(&writer, &visibility, &models)
     }
@@ -452,7 +474,7 @@ impl Workbench {
                 model_id: model.id.clone(),
             })
             .collect();
-        visibility.set_models_shown(&targets, shown, &models);
+        visibility.set_models_shown(&targets, shown);
         save_visibility(&writer, &visibility, &models)
     }
 
@@ -477,18 +499,31 @@ fn read_visibility(
         repair_defaults(state, &visibility, models)?;
         return Ok(visibility);
     }
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Current(ModelVisibility),
-        Legacy(LegacyVisibility),
-    }
-    let stored = serde_json::from_slice::<Stored>(&std::fs::read(path)?).map_err(|error| {
+    let invalid = |error: serde_json::Error| {
         WorkbenchError::InvalidInput(format!("Invalid model-visibility.json: {error}"))
-    })?;
-    let (mut visibility, upgrade) = match stored {
-        Stored::Current(visibility) => (visibility, false),
-        Stored::Legacy(legacy) => (legacy.upgrade(models)?, true),
+    };
+    let bytes = std::fs::read(path)?;
+    let stored: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    // A present but malformed field must not fall through to an older, less restrictive format.
+    let (mut visibility, upgrade) = if stored.get("hidden_models").is_some() {
+        (
+            serde_json::from_slice::<ModelVisibility>(&bytes).map_err(invalid)?,
+            false,
+        )
+    } else if stored.get("model_reasoning").is_some() {
+        (
+            serde_json::from_slice::<ShownVisibility>(&bytes)
+                .map_err(invalid)?
+                .upgrade(models)?,
+            true,
+        )
+    } else {
+        (
+            serde_json::from_slice::<LegacyVisibility>(&bytes)
+                .map_err(invalid)?
+                .upgrade(models)?,
+            true,
+        )
     };
     visibility.validate()?;
     let reconciled = visibility.reconcile_supported(models)?;
@@ -549,10 +584,7 @@ fn repair_defaults(
         } else {
             // Discovery absence is not a visibility edit. Keep an unknown saved choice unless
             // its model or level is explicitly excluded by the preference.
-            visibility
-                .shown_models
-                .as_ref()
-                .is_some_and(|shown| !shown.contains(&selection.model))
+            visibility.hidden_models.contains(&selection.model)
                 || visibility.model_reasoning.iter().any(|entry| {
                     entry.model == selection.model
                         && !entry
