@@ -43,12 +43,15 @@ use crate::state::LaunchedWorkbench;
 use asset_url::{
     AssetRequest, AssetRoute, AttachmentRequest, CANVAS_PICTURE_ROUTE, CanvasPictureRequest,
 };
-pub(crate) use design::{DESIGN_SCHEME, serve_design};
 #[cfg(target_os = "macos")]
 pub(crate) use design::is_design_navigation;
+pub(crate) use design::{DESIGN_SCHEME, serve_design};
 #[cfg(target_os = "macos")]
 pub(crate) use plugin::is_plugin_viewer_navigation;
 pub(crate) use plugin::{PLUGIN_SCHEME, serve_plugin};
+
+/// Browser features reserved for the trusted composer, including when content is printed in its own window.
+const CONTENT_PERMISSIONS_POLICY: &str = "microphone=(), on-device-speech-recognition=()";
 
 /// Scheme of the renderer protocol.
 pub(crate) const RENDERER_SCHEME: &str = "peerspec-renderer";
@@ -229,6 +232,7 @@ fn response_under(
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_SECURITY_POLICY, policy)
+        .header("Permissions-Policy", CONTENT_PERMISSIONS_POLICY)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
         .body(body)

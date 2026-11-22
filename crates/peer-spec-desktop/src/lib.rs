@@ -128,6 +128,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
+        .manage(commands::dictation::Dictation::default())
         .manage(design_capture::DesignCapture::default())
         .manage(design_capture::Looks::default())
         .manage(design_capture::AppViews::default())
@@ -138,10 +139,20 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(content::ASSET_SCHEME, content::serve_asset)
         .register_asynchronous_uri_scheme_protocol(content::DESIGN_SCHEME, content::serve_design)
         .register_asynchronous_uri_scheme_protocol(content::PLUGIN_SCHEME, content::serve_plugin)
+        .on_page_load(|webview, page| {
+            if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                webview
+                    .state::<commands::dictation::Dictation>()
+                    .forget_window(webview.label());
+            }
+        })
         .on_window_event(|window, event| {
             window_state::on_window_event(window, event);
             app_windows::on_main_window_event(window, event);
             if let tauri::WindowEvent::Destroyed = event {
+                window
+                    .state::<commands::dictation::Dictation>()
+                    .forget_window(window.label());
                 if let Ok(workbench) = window.state::<state::LaunchedWorkbench>().workbench() {
                     if let Err(error) =
                         workbench.set_open_documents_for_view(window.label(), Vec::new())

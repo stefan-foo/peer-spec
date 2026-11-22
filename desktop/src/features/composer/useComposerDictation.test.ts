@@ -1,0 +1,138 @@
+// @vitest-environment happy-dom
+import { act, createElement as h, useSyncExternalStore } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { mount, queryOf } from "../../components/mountForTest";
+import { DictationControls } from "./DictationControls";
+import { localDictationSupport } from "./localDictation";
+import { type Projection } from "./mentionProjection";
+import { useComposerDictation } from "./useComposerDictation";
+
+vi.mock("./localDictation", () => ({ localDictationSupport: vi.fn() }));
+afterEach(() => vi.resetAllMocks());
+
+function draft(text: string) {
+  let projection: Projection = { text, mentions: [] };
+  const listeners = new Set<() => void>();
+  return {
+    getProjection: () => projection,
+    setProjection: (next: Projection) => {
+      projection = next;
+      for (const notify of listeners) notify();
+      return true;
+    },
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+  };
+}
+
+function Editor({ owner }: { owner: ReturnType<typeof draft> }) {
+  const projection = useSyncExternalStore(owner.subscribe, owner.getProjection);
+  const dictation = useComposerDictation(owner, projection, false);
+  return h(
+    "div",
+    {},
+    h("textarea", { ref: dictation.field, value: projection.text, readOnly: true }),
+    h(DictationControls, { dictation, disabled: false }),
+    h("output", {}, dictation.notice),
+  );
+}
+
+function prepare() {
+  let complete!: (result: string) => void;
+  const result = new Promise<string>((resolve) => {
+    complete = resolve;
+  });
+  const end = vi.fn<(discard: boolean) => Promise<void>>().mockResolvedValue(undefined);
+  vi.mocked(localDictationSupport).mockResolvedValue({ kind: "ready", start: () => ({ result, end }) });
+  return { complete, end };
+}
+
+async function choose(container: HTMLElement, label: string) {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === label,
+  );
+  if (!button) throw new Error("No button: " + label);
+  await act(() => {
+    button.click();
+    return Promise.resolve();
+  });
+}
+
+it("replaces the selected text, restores the caret, and leaves the message editable", async () => {
+  const recording = prepare();
+  const owner = draft("hello old world");
+  const app = mount(h(Editor, { owner }));
+  try {
+    const field = queryOf(app.container, "textarea", HTMLTextAreaElement);
+    field.setSelectionRange(6, 9);
+    await choose(app.container, "Dictate");
+    await choose(app.container, "Finish dictation");
+    expect(recording.end).toHaveBeenCalledWith(false);
+    await act(() => {
+      recording.complete("new");
+      return Promise.resolve();
+    });
+    expect(owner.getProjection().text).toBe("hello new world");
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(9);
+    expect(field.selectionEnd).toBe(9);
+  } finally {
+    app.unmount();
+  }
+});
+
+it.each(["cancel", "edit", "switch", "unmount"])("discards late speech after %s", async (reason) => {
+  const recording = prepare();
+  const first = draft("first draft");
+  const second = draft("second draft");
+  const app = mount(h(Editor, { owner: first }));
+  let mounted = true;
+  try {
+    await choose(app.container, "Dictate");
+    if (reason === "cancel") await choose(app.container, "Cancel dictation");
+    if (reason === "edit")
+      act(() => {
+        first.setProjection({ text: "manual edit", mentions: [] });
+      });
+    if (reason === "switch") app.rerender(h(Editor, { owner: second }));
+    if (reason === "unmount") {
+      app.unmount();
+      mounted = false;
+    }
+    expect(recording.end).toHaveBeenCalledWith(true);
+    await act(() => {
+      recording.complete("late words");
+      return Promise.resolve();
+    });
+    expect(first.getProjection().text).toBe(reason === "edit" ? "manual edit" : "first draft");
+    expect(second.getProjection().text).toBe("second draft");
+  } finally {
+    if (mounted) app.unmount();
+  }
+});
+
+it("removes the entire reference chip when dictated text replaces a partial selection", async () => {
+  const recording = prepare();
+  const owner = draft("");
+  owner.setProjection({
+    text: "See #chapter now",
+    mentions: [{ start: 4, end: 12, reference: "heading", path: "guide.md", source: "#chapter" }],
+  });
+  const app = mount(h(Editor, { owner }));
+  try {
+    const field = queryOf(app.container, "textarea", HTMLTextAreaElement);
+    field.setSelectionRange(6, 10);
+    await choose(app.container, "Dictate");
+    await act(() => {
+      recording.complete("notes");
+      return Promise.resolve();
+    });
+    expect(owner.getProjection()).toEqual({ text: "See notes now", mentions: [] });
+    expect(field.selectionStart).toBe(9);
+  } finally {
+    app.unmount();
+  }
+});
