@@ -430,7 +430,7 @@
     "setReaderViewport": {
       "arguments": [
         {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
           "minimum": 0,
           "name": "y",
           "type": "number"
@@ -494,6 +494,7 @@
     "maximumDiscussionPins": 1024,
     "maximumDiscussionTitleBytes": 512,
     "maximumDiscussionWorkMarkupCharacters": 1000000,
+    "maximumDocumentHeight": 2147483647,
     "maximumExcerptCharacters": 4000,
     "maximumExternalUrlBytes": 2048,
     "maximumFindQueryBytes": 1024,
@@ -582,7 +583,8 @@
           "type": "string"
         },
         "height": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
+          "minimum": 0,
           "type": "number"
         }
       },
@@ -642,7 +644,7 @@
           "type": "string"
         },
         "viewportHeight": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
           "type": "number"
         },
         "viewportWidth": {
@@ -680,12 +682,12 @@
           "type": "string"
         },
         "height": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
           "minimum": 0,
           "type": "number"
         },
         "scrollTo": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
           "minimum": 0,
           "nullable": true,
           "type": "number"
@@ -755,7 +757,7 @@
           "type": "array"
         },
         "viewportHeight": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
           "type": "number"
         },
         "viewportWidth": {
@@ -947,7 +949,8 @@
           "type": "string"
         },
         "height": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
+          "minimum": 0,
           "type": "number"
         },
         "markers": {
@@ -955,7 +958,8 @@
           "values": "markerBounds"
         },
         "offset": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
+          "minimum": 0,
           "type": "number"
         },
         "requestID": {
@@ -963,7 +967,8 @@
           "type": "string"
         },
         "viewport": {
-          "limit": "maximumGeometryMagnitude",
+          "limit": "maximumDocumentHeight",
+          "minimum": 0,
           "type": "number"
         }
       },
@@ -1092,7 +1097,7 @@
         "type": "number"
       },
       "y": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       }
     },
@@ -1125,7 +1130,7 @@
     },
     "documentPlacement": {
       "documentHeight": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       },
       "documentWidth": {
@@ -1137,7 +1142,7 @@
         "type": "number"
       },
       "documentY": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       },
       "height": {
@@ -1149,11 +1154,11 @@
         "type": "number"
       },
       "scrollY": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       },
       "viewportHeight": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       },
       "viewportWidth": {
@@ -1209,7 +1214,7 @@
         "type": "number"
       },
       "y": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       }
     },
@@ -1241,7 +1246,7 @@
         "type": "number"
       },
       "y": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       }
     },
@@ -1251,7 +1256,7 @@
         "type": "number"
       },
       "y": {
-        "limit": "maximumGeometryMagnitude",
+        "limit": "maximumDocumentHeight",
         "type": "number"
       }
     },

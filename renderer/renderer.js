@@ -3014,7 +3014,10 @@
       height: size,
       columnRight: rootRect.right - (Number.isFinite(padding) ? padding * scale : 0)
     };
-    const fits = Object.values(placement).every(value => Number.isFinite(value) && Math.abs(value) <= limits.maximumGeometryMagnitude);
+    const fits = Object.entries(placement).every(([key, value]) => {
+      const limit = key === "y" ? limits.maximumDocumentHeight : limits.maximumGeometryMagnitude;
+      return Number.isFinite(value) && Math.abs(value) <= limit;
+    });
     return fits ? placement : null;
   }
 
