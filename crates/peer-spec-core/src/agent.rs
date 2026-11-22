@@ -179,15 +179,9 @@ pub(crate) fn images_unreadable(subject: &str) -> WorkbenchError {
     ))
 }
 
-/// Replaces `status`'s provider entry and models in `setup`, keeping the other providers' facts.
-/// Entries and models stay in provider order ([`ProviderKind::all`]), each provider's models in
-/// the order it listed them. A Codex status also sets the setup's Codex summary
-/// ([`summarize_codex`]).
-fn replace_provider(setup: &mut AgentSetup, status: &ProviderStatus, models: &[AgentModel]) {
-    replace_status(setup, status);
-    setup
-        .models
-        .retain(|model| model.provider != status.provider);
+/// Replaces just one provider's model list, retaining its order and the other providers' facts.
+fn replace_models(setup: &mut AgentSetup, provider: ProviderKind, models: &[AgentModel]) {
+    setup.models.retain(|model| model.provider != provider);
     setup.models.extend(models.iter().cloned());
     setup
         .models
@@ -562,16 +556,9 @@ impl Workbench {
 
     #[cfg(test)]
     pub(crate) fn record_test_models(&self, models: Vec<AgentModel>) {
-        self.agents.latest_discovery.record(
-            &AgentSetup {
-                available: true,
-                diagnostic: None,
-                models,
-                configuration: None,
-                providers: Vec::new(),
-            },
-            self.core.changes(),
-        );
+        self.agents
+            .latest_discovery
+            .record_test_models(models, self.core.changes());
     }
 
     /// The switches a provider spawn applies now (Codex's integrations and the shared switches),
@@ -615,35 +602,50 @@ impl Workbench {
         &self,
         cancellation: &Cancellation,
     ) -> Result<AgentSetup, WorkbenchError> {
+        self.discover_agent_read(self.agents.latest_discovery.next_read(), cancellation)
+    }
+
+    /// Uses the order reserved by the manual refresh or scheduled launch.
+    fn discover_agent_read(
+        &self,
+        read: u64,
+        cancellation: &Cancellation,
+    ) -> Result<AgentSetup, WorkbenchError> {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
-        let setup = self.discover_providers(
+        let providers = self.discover_providers(
+            read,
             ProviderKind::all().iter().copied(),
             &settings,
             &directory,
             cancellation,
         )?;
-        self.agents
-            .latest_discovery
-            .record(&setup, self.core.changes());
-        Ok(setup)
+        cancellation.check()?;
+        Ok(self.agents.latest_discovery.record(
+            read,
+            providers,
+            settings.configuration()?,
+            self.core.changes(),
+        ))
     }
 
     /// Collects only the providers whose current facts are still needed for this snapshot.
     fn discover_providers(
         &self,
+        read: u64,
         providers: impl Iterator<Item = ProviderKind>,
         settings: &persistence::ProviderSettings,
         directory: &Path,
         cancellation: &Cancellation,
-    ) -> Result<AgentSetup, WorkbenchError> {
-        let discovered: Vec<_> = std::thread::scope(|scope| {
+    ) -> Result<Vec<(ProviderStatus, Vec<AgentModel>)>, WorkbenchError> {
+        std::thread::scope(|scope| {
             let running: Vec<_> = providers
                 .map(|provider| {
                     scope.spawn(move || {
                         self.discover_provider(
+                            read,
                             provider,
                             settings,
                             directory,
@@ -661,19 +663,7 @@ impl Workbench {
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
                 })
                 .collect()
-        });
-        let mut setup = AgentSetup {
-            available: false,
-            diagnostic: None,
-            models: Vec::new(),
-            configuration: settings.configuration()?,
-            providers: Vec::new(),
-        };
-        for discovery in discovered {
-            let (status, models) = discovery?;
-            replace_provider(&mut setup, &status, &models);
-        }
-        Ok(setup)
+        })
     }
 
     /// Check again (SPEC-021 REQ-134.3): reads one provider's program, version, sign-in and
@@ -712,32 +702,42 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<ProviderStatus, WorkbenchError> {
         cancellation.check()?;
+        let read = self.agents.latest_discovery.next_read();
         let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory())?;
         let directory = self.agent_setup_directory()?;
         let configuration = settings.configuration()?;
-        let (status, models) =
-            self.discover_provider(provider, &settings, &directory, freshness, cancellation)?;
-        let replacement = status.clone();
-        let unapplied = self.agents.latest_discovery.update(
-            move |setup| {
-                replace_provider(setup, &replacement, &models);
-                setup.configuration = configuration;
-            },
+        let (status, models) = self.discover_provider(
+            read,
+            provider,
+            &settings,
+            &directory,
+            freshness,
+            cancellation,
+        )?;
+        cancellation.check()?;
+        let latest = &self.agents.latest_discovery;
+        let (checked, needs_setup) = latest.update(
+            read,
+            status,
+            Some((models, configuration.clone())),
             self.core.changes(),
         );
-        if let Some(apply_checked_provider) = unapplied {
-            let others = ProviderKind::all()
-                .iter()
-                .copied()
-                .filter(|other| *other != provider);
-            let mut setup = self.discover_providers(others, &settings, &directory, cancellation)?;
-            apply_checked_provider(&mut setup);
-            self.agents
-                .latest_discovery
-                .record(&setup, self.core.changes());
+        if !needs_setup {
+            return Ok(checked);
         }
-        Ok(status)
+        let others = ProviderKind::all()
+            .iter()
+            .copied()
+            .filter(|other| *other != provider);
+        let found = self.discover_providers(read, others, &settings, &directory, cancellation)?;
+        cancellation.check()?;
+        let setup = latest.record(read, found, configuration, self.core.changes());
+        Ok(setup
+            .providers
+            .into_iter()
+            .find(|entry| entry.provider == provider)
+            .expect("the first full setup retains the checked provider"))
     }
 
     /// The folder discovery and status checks run in, created when missing.
@@ -757,6 +757,7 @@ impl Workbench {
     /// fails they are its curated list (SPEC-021 D7).
     fn discover_provider(
         &self,
+        read: u64,
         provider: ProviderKind,
         settings: &persistence::ProviderSettings,
         directory: &Path,
@@ -764,8 +765,9 @@ impl Workbench {
         cancellation: &Cancellation,
     ) -> Result<(ProviderStatus, Vec<AgentModel>), WorkbenchError> {
         match provider {
-            ProviderKind::Codex => self.discover_codex(settings, directory, cancellation),
+            ProviderKind::Codex => self.discover_codex(read, settings, directory, cancellation),
             ProviderKind::ClaudeCode => self.core.claude_models().for_status(
+                read,
                 providers::claude::executable::status(&settings.claude, directory, cancellation)?,
                 directory,
                 freshness,
@@ -804,6 +806,7 @@ impl Workbench {
     /// unread sign-in does not block it.
     fn discover_codex(
         &self,
+        read: u64,
         settings: &persistence::ProviderSettings,
         directory: &Path,
         cancellation: &Cancellation,
@@ -825,20 +828,23 @@ impl Workbench {
         let executable_path = executable.to_string_lossy().into_owned();
         Ok(match discovery {
             Ok((result, sign_in)) => {
-                if let Some(configuration) = settings.configuration()? {
+                let models = if let Some(configuration) = settings.configuration()? {
                     self.core.provider_cache().record_discovery(
+                        read,
                         &configuration,
                         directory,
-                        &result.models,
-                    )?;
-                }
+                        result.models,
+                    )?
+                } else {
+                    result.models
+                };
                 let status = ProviderStatus::answered(
                     ProviderKind::Codex,
                     executable_path,
                     result.version,
                     sign_in,
                 );
-                (status, result.models)
+                (status, models)
             }
             Err(error) => {
                 let installed = executable.is_file();
@@ -870,6 +876,7 @@ impl Workbench {
     /// refused before that provider starts.
     pub fn configure_agent(&self, defaults: InlineChatDefaults) -> Result<(), WorkbenchError> {
         defaults.validate()?;
+        let read = self.agents.latest_discovery.next_read();
         let settings = persistence::settings_at(self.core.directory())?;
         match defaults.model.provider {
             ProviderKind::Codex => {
@@ -891,9 +898,10 @@ impl Workbench {
                 )?;
                 self.save_default_model(&defaults)?;
                 self.core.provider_cache().record_discovery(
+                    read,
                     &configuration,
                     &directory,
-                    &discovery.models,
+                    discovery.models,
                 )?;
             }
             ProviderKind::ClaudeCode | ProviderKind::OpenCode | ProviderKind::Antigravity => {
@@ -919,6 +927,7 @@ impl Workbench {
                     None => {
                         let _temporary_files = self.temporary_files_lease()?;
                         self.discover_provider(
+                            read,
                             provider,
                             &settings,
                             &self.agent_setup_directory()?,

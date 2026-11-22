@@ -556,9 +556,10 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     app.core
         .provider_cache()
         .record_discovery(
+            app.agents.latest_discovery.next_read(),
             &configuration,
             &settings_directory,
-            &[model("fixture", &["high"]), model("other", &["low"])],
+            vec![model("fixture", &["high"]), model("other", &["low"])],
         )
         .unwrap();
     assert_eq!(
@@ -599,17 +600,19 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     app.core
         .provider_cache()
         .record_discovery(
+            app.agents.latest_discovery.next_read(),
             &configuration,
             std::path::Path::new(&crate::test_support::absolute("/")),
-            &[model("fixture", &["high"])],
+            vec![model("fixture", &["high"])],
         )
         .unwrap();
     app.core
         .provider_cache()
         .record_discovery(
+            app.agents.latest_discovery.next_read(),
             &configuration,
             &working_directory,
-            &[model("project-only", &["high"])],
+            vec![model("project-only", &["high"])],
         )
         .unwrap();
     set_composer_preferences(
@@ -620,6 +623,56 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         app.composer_state(conversation).unwrap().send_unavailable,
         None
     );
+}
+
+/// A scheduled launch may start its provider after another window already checked it. The
+/// composer and the full catalog must both retain the newer inventory for the same program.
+#[test]
+fn a_late_settings_discovery_keeps_the_checked_model_sendable() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    action_tests::configure(&fixture);
+    let inventory = |id: &str| {
+        serde_json::json!({"rules": [
+            {"method":"model/list", "steps":[{"respond":{"data":[{
+                "model":id, "displayName":id, "description":"", "hidden":false,
+                "supportedReasoningEfforts":[{"reasoningEffort":"high"}],"defaultReasoningEffort":"high"
+            }],"nextCursor":null}}]},
+            {"method":"account/read", "steps":[{"respond":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}]}
+        ]})
+    };
+    let program = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "catalog",
+        &inventory("fixture"),
+    );
+    app.save_provider_program(
+        ProviderKind::Codex,
+        crate::agent::ProviderProgram {
+            enabled: true,
+            executable_path: Some(program.to_string_lossy().into_owned()),
+        },
+    )
+    .unwrap();
+    set_composer_preferences(&fixture, r#"{"to":{"kind":"own_agent"},"model":null}"#);
+    let launch = app.discover_agent_at_launch();
+    app.check_provider(ProviderKind::Codex, &crate::Cancellation::new())
+        .unwrap();
+    crate::test_support::fake_provider::write_script(&program, &inventory("retired"));
+    crate::execution::tests::block_on(launch).unwrap();
+    let catalog = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+    assert!(
+        catalog
+            .models
+            .iter()
+            .any(|model| model.is(&ModelRef::codex("fixture")))
+    );
+    let composer = app.composer_state(&fixture.conversation_id).unwrap();
+    assert_eq!(
+        composer.selection.unwrap().model,
+        ModelRef::codex("fixture")
+    );
+    assert_eq!(composer.send_unavailable, None);
 }
 
 #[test]

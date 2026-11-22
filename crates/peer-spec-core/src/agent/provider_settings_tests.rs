@@ -691,6 +691,72 @@ fn codex_sign_in_completes_on_codex_notification_and_reads_status_again() {
     assert!(!requests.contains("chatgptAuthTokens") && !requests.contains("apiKey"));
 }
 
+/// A pending login has not changed the account observed by Check again. Once Codex confirms
+/// completion the account on that program is authoritative, provided it is still selected.
+#[test]
+fn codex_sign_in_completing_after_a_check_reports_the_current_programs_account() {
+    for program_change in ["keep", "disable", "replace"] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let provider = ProviderKind::Codex;
+        let folder = fixture.root.join("pending-sign-in");
+        std::fs::create_dir_all(&folder).unwrap();
+        let release = folder.join("finish-login");
+        let (swap, signed_in_now) = SignInCodex::changed(&folder, signed_in());
+        let original = SignInCodex::install(
+            &folder,
+            signed_out(),
+            serde_json::json!([signed_in_now, {"method": "account/login/start",
+                "steps": [login_started(), {"wait_file": release}, swap,
+                {"emit": {"method": "account/login/completed", "params": {"loginId": "login-1",
+                "success": true}}}]}]),
+        );
+        configure(&app, original.executable.clone());
+        app.discover_agent().unwrap();
+        let mut checked = None;
+        let signed = app
+            .sign_in_provider(
+                provider,
+                &mut |_| {
+                    let mut program = app.provider_program(provider)?;
+                    match program_change {
+                        "disable" => program.enabled = false,
+                        "replace" => {
+                            program.executable_path =
+                                Some(codex_answering(&folder, "replacement", signed_out()))
+                        }
+                        _ => {}
+                    }
+                    if program_change != "keep" {
+                        app.save_provider_program(provider, program)?;
+                    }
+                    checked = Some(app.check_provider(provider, &Cancellation::new())?);
+                    std::fs::write(&release, "")?;
+                    Ok(())
+                },
+                &Cancellation::new(),
+            )
+            .unwrap();
+        let checked = checked.unwrap();
+        if program_change == "keep" {
+            assert_eq!(checked.sign_in, SignInState::NotSignedIn);
+            assert_eq!(
+                signed.state,
+                InstallState::Ready,
+                "the completed login supersedes the check"
+            );
+            assert!(matches!(signed.sign_in, SignInState::SignedIn { .. }));
+        } else {
+            assert_eq!(
+                signed, checked,
+                "the previous program cannot replace the current status"
+            );
+        }
+        let latest = crate::execution::tests::block_on(app.latest_agent_setup()).unwrap();
+        assert_eq!(status(&latest, provider), &signed);
+    }
+}
+
 /// A failed completion is a typed error without Codex's text, and a page the interface could not
 /// open cancels the login in Codex. Neither reads the status again.
 #[test]

@@ -116,44 +116,149 @@ fn setup_changes_are_announced_and_a_provider_read_without_a_setup_discovers_all
     assert!(announced(before));
 }
 
+/// A long-running Refresh models cannot put a provider back in the picker after another
+/// window turned it off and checked it. Both the initiating and observing windows see the
+/// same result.
+#[test]
+fn an_older_manual_refresh_preserves_a_newer_provider_check() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&app);
+    app.discover_agent().unwrap();
+
+    let started = fixture.root.join("refresh-started");
+    let release = fixture.root.join("release-refresh");
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "slow-refresh",
+        &serde_json::json!({"start": [
+            {"touch": started}, {"wait_file": release}, {"exit": 1}
+        ]}),
+    );
+    configure_executable(&app, executable.to_string_lossy().into_owned());
+    let (checked, refreshed) = std::thread::scope(|scope| {
+        let refreshing = scope.spawn(|| app.discover_agent());
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        while !started.exists() {
+            assert!(Instant::now() < deadline, "the refresh never reached Codex");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut program = app.provider_program(ProviderKind::Codex).unwrap();
+        program.enabled = false;
+        app.save_provider_program(ProviderKind::Codex, program)
+            .unwrap();
+        let checked = app.check_provider(ProviderKind::Codex, &Cancellation::new());
+        std::fs::write(&release, "").unwrap();
+        (checked.unwrap(), refreshing.join().unwrap().unwrap())
+    });
+    assert_eq!(checked.state, crate::agent::InstallState::Disabled);
+    let latest = block_on(app.latest_agent_setup()).unwrap();
+    for setup in [refreshed, latest] {
+        assert!(
+            setup.providers.contains(&checked),
+            "a stale refresh replaced the checked status"
+        );
+        assert!(
+            setup
+                .models
+                .iter()
+                .all(|model| model.provider != ProviderKind::Codex)
+        );
+        assert!(
+            setup
+                .providers
+                .iter()
+                .any(|status| status.provider == ProviderKind::Fake)
+        );
+    }
+}
+
 /// SPEC-021: a provider read while the launch discovery runs is not lost: it applies to the
 /// launch's setup when that settles, which may have read the provider before the change.
 #[test]
 fn a_provider_change_during_the_launch_discovery_applies_to_its_setup() {
     let discovery = LatestDiscovery::default();
     let changes = crate::change_feed::ChangeFeed::new();
-    discovery.begin().expect("the launch starts");
-    assert!(
-        discovery
-            .update(
-                |setup| setup.diagnostic = Some("checked again".into()),
-                &changes
-            )
-            .is_none()
-    );
-    discovery.record(
-        &AgentSetup {
-            available: true,
-            diagnostic: None,
-            models: Vec::new(),
-            configuration: None,
-            providers: Vec::new(),
-        },
+    let (cancellation, launch) = discovery.begin().expect("the launch starts");
+    let checked = crate::agent::ProviderStatus::disabled(ProviderKind::Codex);
+    let (accepted, needs_setup) = discovery.update(
+        discovery.next_read(),
+        checked.clone(),
+        Some((Vec::new(), None)),
         &changes,
     );
-    match &recover_lock(&discovery.slot).state {
-        State::Settled(Some(setup)) => {
-            assert_eq!(setup.diagnostic.as_deref(), Some("checked again"));
-        }
-        _ => panic!("the launch settled with its setup"),
-    }
-    // Without a settled setup nothing is recorded; the caller discovers every provider.
-    let empty = LatestDiscovery::default();
+    assert_eq!(accepted, checked);
     assert!(
-        empty
-            .update(|setup| setup.available = true, &changes)
-            .is_some()
+        !needs_setup,
+        "the launch will supply the rest of the catalog"
     );
+    let older = crate::agent::ProviderStatus::new(
+        ProviderKind::Codex,
+        true,
+        None,
+        None,
+        crate::agent::InstallState::NotInstalled,
+        crate::agent::SignInState::NotRequired,
+    );
+    let snapshot = discovery.record(launch, vec![(older, Vec::new())], None, &changes);
+    assert!(snapshot.providers.contains(&checked));
+    assert!(snapshot.diagnostic.is_none());
+
+    // Publishing the catalog does not release ownership of the launch's actual worker.
+    discovery.cancel();
+    assert!(cancellation.is_cancelled());
+    assert!(!discovery.wait_until_settled(Instant::now()));
+    discovery.finish_launch();
+    assert!(discovery.wait_until_settled(Instant::now()));
+    assert!(recover_lock(&discovery.slot).complete);
+
+    let empty = LatestDiscovery::default();
+    let (_, needs_setup) = empty.update(empty.next_read(), checked, None, &changes);
+    assert!(
+        needs_setup,
+        "a check before launch must supply the other providers"
+    );
+}
+
+/// Signing in supplies a status, not a model list. A catalog can still fill its models without
+/// overwriting the newer account status, even if the catalog belongs to that sign-in itself.
+#[test]
+fn an_account_status_and_the_first_model_list_merge_independently() {
+    let discovery = LatestDiscovery::default();
+    let changes = crate::change_feed::ChangeFeed::new();
+    let catalog = discovery.next_read();
+    let sign_in = discovery.next_read();
+    let provider = ProviderKind::Fake;
+    let signed_in = crate::agent::ProviderStatus::new(
+        provider,
+        true,
+        None,
+        None,
+        crate::agent::InstallState::Ready,
+        crate::agent::SignInState::NotRequired,
+    );
+    let (_, needs_setup) = discovery.update(sign_in, signed_in.clone(), None, &changes);
+    assert!(needs_setup);
+    let models = crate::agent::providers::fake::models();
+    let stale = crate::agent::ProviderStatus::disabled(provider);
+    let first = discovery.record(
+        catalog,
+        vec![(stale.clone(), models.clone())],
+        None,
+        &changes,
+    );
+    assert!(first.providers.contains(&signed_in));
+    assert_eq!(first.models.len(), models.len());
+    let same_read = discovery.record(sign_in, vec![(stale, models.clone())], None, &changes);
+    assert!(same_read.providers.contains(&signed_in));
+    let (accepted, _) = discovery.update(
+        catalog,
+        crate::agent::ProviderStatus::disabled(provider),
+        Some((Vec::new(), None)),
+        &changes,
+    );
+    assert_eq!(accepted, signed_in);
+    assert_eq!(discovery.models().len(), models.len());
 }
 
 /// A host that will start the launch discovery schedules it first: a window opened in between
@@ -192,7 +297,7 @@ fn a_scheduled_launch_makes_a_window_wait_and_closing_releases_it() {
 #[test]
 fn a_waiting_window_is_woken_and_a_discarded_launch_never_leaves_it_waiting() {
     let discovery = LatestDiscovery::default();
-    let cancellation = discovery.begin().expect("the first launch starts");
+    let (cancellation, _) = discovery.begin().expect("the first launch starts");
     assert!(discovery.begin().is_none(), "a launch discovers once");
     let counter = Arc::new(CountingWaker::default());
     let waker = Waker::from(Arc::clone(&counter));
@@ -207,7 +312,7 @@ fn a_waiting_window_is_woken_and_a_discarded_launch_never_leaves_it_waiting() {
 
     // The launch ends without a setup (cancelled, or discarded before it ran): the window wakes
     // once and offers its manual discovery.
-    discovery.settle(None, false);
+    discovery.finish_launch();
     assert_eq!(counter.0.load(Ordering::SeqCst), 1);
     assert!(discovery.wait_until_settled(std::time::Instant::now()));
     assert!(matches!(
