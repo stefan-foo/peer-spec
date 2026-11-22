@@ -489,9 +489,10 @@ impl Workbench {
                         request.text.trim().to_owned(),
                     ),
                     AskedPlace::Document => (
-                        self.prepare_chat_draft(
+                        self.prepare_viewer_chat_draft(
                             &DiscussionOwner::specification(&request.specification_id),
                             draft_id,
+                            &context,
                         )?,
                         request.text.trim().to_owned(),
                     ),

@@ -305,15 +305,18 @@ impl Workbench {
     }
 }
 
-/// Retires every older unposted discussion draft of the specification in the caller's transaction.
+/// Retires older unposted inline and side-chat drafts. The specification's global composer
+/// and viewer requests prepared for immediate submission have independent lifetimes.
 /// Reply drafts belong to posted discussions. The caller removes replaced live drafts after commit.
 pub(crate) fn replace_specification_drafts(
     connection: &Connection,
     live: &std::collections::HashMap<String, TransientDraft>,
     specification_id: &str,
 ) -> Result<Vec<String>, WorkbenchError> {
-    let mut query = connection
-        .prepare("SELECT id FROM drafts WHERE specification_id=?1 AND conversation_id IS NULL")?;
+    let mut query = connection.prepare(
+        "SELECT d.id FROM drafts d WHERE d.specification_id=?1 AND d.conversation_id IS NULL
+           AND (d.scope='inline' OR EXISTS(SELECT 1 FROM draft_side_chats WHERE draft_id=d.id))",
+    )?;
     let mut replaced = query
         .query_map([specification_id], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
@@ -323,6 +326,8 @@ pub(crate) fn replace_specification_drafts(
     }
     for (id, draft) in live {
         if draft.draft.conversation_id.is_none()
+            && (draft.draft.scope == super::DiscussionScope::Inline
+                || draft.draft.side_chat_parent.is_some())
             && draft.draft.specification_id.as_deref() == Some(specification_id)
             && retire_replaced_draft(connection, id)?
         {

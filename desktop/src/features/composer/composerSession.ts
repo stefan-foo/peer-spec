@@ -526,9 +526,44 @@ export class ComposerSession {
     const typed = this.current.projection.text !== body;
     this.patch({
       loaded: true,
-      failure,
+      failure: failure ?? this.current.failure,
       // Text typed before the mentions were located stays as it is.
       ...(typed ? {} : { projection: projectBody(body, located, peers, references, commands) }),
+    });
+    this.requestState();
+  }
+
+  /** Reopens a newer saved global draft without overwriting edits made in this window. */
+  async reopen(head: Draft): Promise<void> {
+    const canAdopt = () =>
+      head.id === this.draftId &&
+      head.revision > this.current.draft.revision &&
+      !this.replaced &&
+      !this.hasUnsaved() &&
+      !this.submitting &&
+      !this.current.submissionPending &&
+      this.current.pendingAttachments.length === 0 &&
+      this.refinementOperation === null;
+    if (!canAdopt()) return;
+    const edits = this.edits;
+    const projection = await this.projectSource(head.body);
+    if (this.edits !== edits || !canAdopt()) return;
+    this.edits += 1;
+    const preferences = head.composer_preferences;
+    this.savedPreferences = preferences;
+    this.patch({
+      draft: head,
+      projection,
+      loaded: true,
+      unsaved: false,
+      saveFailure: null,
+      screenCanvas: null,
+      to: preferences.to,
+      model: preferences.model,
+      mode: preferences.mode ?? null,
+      commandsAllowed: preferences.commands_allowed ?? false,
+      appScreenshotsAllowed: preferences.app_screenshots_allowed ?? false,
+      answerOnly: preferences.to.kind !== "chat" && answersOnly(projection),
     });
     this.requestState();
   }
@@ -614,8 +649,28 @@ export class ComposerSession {
    * Prefills the built-in `/design` command, with the canvas and selected node when Add asks for
    * a new screen. The command and target remain in the saved draft and posted message.
    */
-  requestScreen(canvas: ScreenOnCanvas | null = null): void {
-    this.patch({ screenCanvas: canvas });
+  requestScreen(canvas: ScreenOnCanvas | null = null, latest: Draft = this.current.draft): void {
+    const { draft, projection, pendingAttachments, posting, submissionPending } = this.current;
+    const holdsContent = (saved: Draft) =>
+      saved.body.trim() !== "" ||
+      saved.title.trim() !== "" ||
+      saved.attachments.length > 0 ||
+      saved.excerpt_replies.length > 0 ||
+      saved.viewer_contexts.length > 0;
+    if (
+      posting ||
+      submissionPending ||
+      pendingAttachments.length > 0 ||
+      projection.text.trim() !== "" ||
+      holdsContent(draft) ||
+      (latest.revision > draft.revision && holdsContent(latest))
+    ) {
+      this.patch({
+        failure: "Your existing discussion draft is open. Send or clear it before starting a new screen.",
+      });
+      return;
+    }
+    this.patch({ screenCanvas: canvas, failure: null });
     const target =
       canvas === null
         ? ""
@@ -1225,7 +1280,7 @@ export class ComposerSession {
         id: this.deps.newId(),
         revision: draft.revision,
         digest: await submissionDigest(
-          this.design === null ? draft.body : `${this.design.digestContext} ${draft.body}`,
+          this.design === null ? draft.body : `${this.design.digestContext}\u0000${draft.body}`,
           frozen.to,
           frozen.answerOnly,
           draft.attachments.map((item) => item.digest),

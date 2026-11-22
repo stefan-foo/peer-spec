@@ -146,14 +146,20 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
 
   const add = useCallback(
     (draft: Draft, anchor?: DiscussionAnchor) => {
-      update((drafts, anchors) =>
-        registry.isReplaced(draft.id)
-          ? { drafts, anchors }
-          : {
-              drafts: drafts.some((known) => known.id === draft.id) ? drafts : [draft, ...drafts],
-              anchors: anchor === undefined ? anchors : new Map(anchors).set(draft.id, anchor),
-            },
-      );
+      update((drafts, anchors) => {
+        if (registry.isReplaced(draft.id)) return { drafts, anchors };
+        const known = drafts.find((each) => each.id === draft.id);
+        const updated =
+          known === undefined
+            ? [draft, ...drafts]
+            : known.revision < draft.revision
+              ? drafts.map((each) => (each.id === draft.id ? draft : each))
+              : drafts;
+        return {
+          drafts: updated,
+          anchors: anchor === undefined ? anchors : new Map(anchors).set(draft.id, anchor),
+        };
+      });
     },
     [update, registry],
   );

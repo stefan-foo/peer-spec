@@ -590,33 +590,33 @@ pub struct Submission {
 }
 
 impl Workbench {
-    /// Opens an empty global composer of `owner` without creating durable conversation data:
-    /// a specification discussion, or a project discussion (SPEC-014 REQ-079), whose project
-    /// must be registered and opened. A new specification draft replaces its previous unposted
-    /// discussion draft. Caller-generated UUIDs let an uncertain creation retry
-    /// retrieve the same live composer while this workbench remains open.
+    /// Opens the specification's newest unposted global composer, or starts an empty one.
+    /// Project discussions start an independent composer. An empty composer stays in memory.
+    /// Callers use the returned identity for edits even when they proposed a new UUID.
     pub fn start_chat_draft(
         &self,
         owner: &DiscussionOwner,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
-        self.new_chat_draft(owner, draft_id, true)
+        self.new_chat_draft(owner, draft_id, None)
     }
 
-    /// Prepares an unshown draft for immediate submission without replacing an open composer.
-    pub(crate) fn prepare_chat_draft(
+    /// Publishes the viewer's private context with its own draft, so it is never mistaken for
+    /// the person's global composer while submission is in progress.
+    pub(crate) fn prepare_viewer_chat_draft(
         &self,
         owner: &DiscussionOwner,
         draft_id: &str,
+        context: &crate::plugins::ask_context::ViewerRequestContext,
     ) -> Result<Draft, WorkbenchError> {
-        self.new_chat_draft(owner, draft_id, false)
+        self.new_chat_draft(owner, draft_id, Some(context))
     }
 
     fn new_chat_draft(
         &self,
         owner: &DiscussionOwner,
         draft_id: &str,
-        replace_existing: bool,
+        viewer: Option<&crate::plugins::ask_context::ViewerRequestContext>,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         let mut state = self.writer()?;
@@ -643,6 +643,12 @@ impl Workbench {
             return Ok(existing.draft.clone());
         }
         let (specification_id, project_id) = owner.columns();
+        if viewer.is_none()
+            && let Some(specification_id) = specification_id
+            && let Some(existing) = drafts::latest_global_composer(&state, specification_id)?
+        {
+            return Ok(existing);
+        }
         let mut draft = Draft {
             composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
@@ -660,15 +666,15 @@ impl Workbench {
             side_chat_parent: None,
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
-        start_transient_discussion(
-            &mut state,
-            TransientDraft {
-                draft,
-                inline: None,
-                durable_revision: None,
-            },
-            replace_existing,
-        )
+        let transient = TransientDraft {
+            draft,
+            inline: None,
+            durable_revision: None,
+        };
+        if let Some(context) = viewer {
+            return publish_viewer_draft(&mut state, &transient, None, context);
+        }
+        start_transient_discussion(&mut state, transient, false)
     }
 
     /// Starts a reply composer bound to its conversation. Empty replies remain

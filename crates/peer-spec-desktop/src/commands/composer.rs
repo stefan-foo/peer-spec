@@ -26,8 +26,8 @@ use tauri::State;
 use super::{run_operation, submit, workbench};
 use crate::state::LaunchedWorkbench;
 
-/// Opens an empty composer of a new specification-wide or project discussion of `owner` without
-/// creating durable data. Repeating a `draft_id` (a UUID) returns the same live composer.
+/// Reopens a specification's latest unsent global composer, or starts a new one. Project
+/// discussions start by the proposed UUID. Edits use the returned draft identity.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_chat_draft(
     launched: State<'_, LaunchedWorkbench>,

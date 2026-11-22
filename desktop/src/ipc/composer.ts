@@ -45,7 +45,7 @@ export function ownerKey(owner: DiscussionOwner): string {
     : `project:${owner.Project.project_id}`;
 }
 
-/** `start_chat_draft`: an empty specification-wide or project composer; repeating the `draftId` returns the same one. */
+/** Reopens the specification's unposted global composer, or starts one. Edits use the returned draft ID. */
 export function startChatDraft(owner: DiscussionOwner, draftId: string): Promise<Draft> {
   return call("start_chat_draft", { owner, draft_id: draftId });
 }

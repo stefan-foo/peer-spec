@@ -2,7 +2,11 @@
 // Continue listing a recently read specification and opening its last document, and a reopened
 // window going back to the specification and the document it last showed.
 
+import { randomUUID } from "node:crypto";
+
 import { StepFailure } from "../window.mjs";
+import { fixtureSpecification } from "./conversation-steps.mjs";
+import { invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
   assertHomeTitleBar,
@@ -14,7 +18,7 @@ import {
 
 export const name = "home";
 export const description =
-  "show Home without a To chip, read a specification's second document, find it under Continue, open it from there and keep it across a restart";
+  "recover a saved project draft on Home, read a specification's second document, find it under Continue, open it from there and keep it across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const homeSelected = (window) =>
@@ -28,6 +32,35 @@ const continueRows = (window) =>
       .find((candidate) => candidate.querySelector("h2")?.firstChild?.textContent === "Continue");
     return section === undefined ? [] : [...section.querySelectorAll(".home-row-line")].map((row) => row.innerText.replace(/\\s+/g, " ").trim());
   })()`);
+
+/** The first read fails at the IPC boundary; Retry must retrieve the actual saved draft from the host. */
+async function recoverStartDraft(window) {
+  const { project_id } = await fixtureSpecification(window);
+  const draft = await invoke(window, "start_chat_draft", { owner: { Project: { project_id } }, draft_id: randomUUID() });
+  const text = "Still here after retry";
+  await invoke(window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: "", body: text });
+
+  await window.click("main.home .home-project-button");
+  await window.waitForName(FIXTURE_PROJECT_NAME, { role: "menuitemradio" });
+  await window.evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = function (input, init) {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url !== "http://ipc.localhost/list_drafts") return original.call(this, input, init);
+      window.fetch = original;
+      return Promise.resolve(new Response(JSON.stringify({ code: "not_admitted", message: "Draft read temporarily busy" }), {
+        headers: { "Content-Type": "application/json", "Tauri-Response": "error" },
+      }));
+    };
+  })()`);
+  await window.clickByName(FIXTURE_PROJECT_NAME, { role: "menuitemradio" });
+  await window.waitForText("Draft read temporarily busy");
+  await window.screenshot("01b-home-draft-open-failed");
+  await window.clickByName("Retry", { role: "button" });
+  await window.waitUntil("Retry to restore the saved project draft", () =>
+    window.evaluate(`document.querySelector("main.home .home-start-composer textarea")?.value === ${JSON.stringify(text)}`),
+  );
+}
 
 export async function run(app) {
   await addFixtureProject(app);
@@ -52,6 +85,8 @@ export async function run(app) {
   }
   const cut = await window.truncatedTexts(".home-title, .sidebar-home-row");
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
+
+  await recoverStartDraft(window);
 
   // Show a specification: Home leaves, and the Home row is no longer selected. Projects are
   // expanded unless collapsed (REQ-087.5).
