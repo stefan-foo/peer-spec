@@ -68,6 +68,8 @@ fn old_file_upgrade_intersects_each_model_and_retains_its_first_supported_level(
         r#"{"shown_models":[],"shown_reasoning_efforts":null}"#,
         r#"{"shown_models":null}"#,
         r#"{"model_reasoning":[]}"#,
+        r#"{"hidden_models":"invalid","shown_models":null,"model_reasoning":[]}"#,
+        r#"{"hidden_models":[],"hidden_models":[],"model_reasoning":[]}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
         assert!(matches!(
@@ -124,18 +126,18 @@ fn per_model_visibility_enforces_supported_nonempty_choices_and_provider_identit
     );
     for invalid in [
         ModelVisibility {
-            shown_models: Some(vec![]),
+            hidden_models: vec![ModelRef::codex("a"), ModelRef::codex("b")],
             model_reasoning: vec![],
         },
         ModelVisibility {
-            shown_models: None,
+            hidden_models: Vec::new(),
             model_reasoning: vec![ModelReasoningVisibility {
                 model: ModelRef::codex("a"),
                 shown_reasoning_efforts: vec!["medium".into()],
             }],
         },
         ModelVisibility {
-            shown_models: None,
+            hidden_models: Vec::new(),
             model_reasoning: vec![ModelReasoningVisibility {
                 model: ModelRef::codex("a"),
                 shown_reasoning_efforts: vec!["low".into(), "low".into()],
@@ -148,12 +150,8 @@ fn per_model_visibility_enforces_supported_nonempty_choices_and_provider_identit
     let mut same_id = model("a", &["medium"]);
     same_id.provider = crate::agent::ProviderKind::ClaudeCode;
     let state = visibility.picker_state(&[models()[0].clone(), same_id.clone()]);
-    assert_eq!(state.models.len(), 1);
-    let all = ModelVisibility {
-        shown_models: None,
-        ..visibility
-    };
-    let state = all.picker_state(&[models()[0].clone(), same_id]);
+    assert_eq!(state.models.len(), 2);
+    assert_eq!(state.models[1].provider, same_id.provider);
     assert_eq!(state.models[0].reasoning_efforts, ["low"]);
     assert_eq!(state.models[1].reasoning_efforts, ["medium"]);
 }
@@ -497,10 +495,7 @@ fn toggles_preserve_unavailable_shown_models_and_their_legacy_reasoning_restrict
         .toggle_model_visibility(ModelRef::codex("b"), None, false)
         .unwrap();
     let visibility = fixture.app.model_visibility().unwrap();
-    assert_eq!(
-        visibility.shown_models,
-        Some(vec![ModelRef::codex("a"), ModelRef::codex("missing")])
-    );
+    assert_eq!(visibility.hidden_models, [ModelRef::codex("b")]);
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("missing", "high"))
@@ -514,9 +509,8 @@ fn toggles_preserve_unavailable_shown_models_and_their_legacy_reasoning_restrict
             .app
             .model_visibility()
             .unwrap()
-            .shown_models
-            .unwrap()
-            .contains(&ModelRef::codex("missing"))
+            .hidden_models
+            .is_empty()
     );
     fixture.app.record_test_models(vec![
         models()[0].clone(),
@@ -578,15 +572,15 @@ fn unknown_defaults_stay_explicit_until_their_choice_is_hidden() {
         .unwrap();
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
-        Some(pair("a", "low"))
+        Some(pair("unknown", "high"))
     );
     assert_eq!(
         fixture.app.effective_prompt_refinement_model().unwrap(),
-        pair("a", "low")
+        pair("unknown", "high")
     );
     assert_eq!(
         fixture.app.effective_diagram_repair_defaults().unwrap(),
-        Some(pair("a", "low"))
+        Some(pair("unknown", "high"))
     );
 }
 
@@ -709,7 +703,15 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
         .app
         .save_inline_chat_defaults(pair("b", "medium"))
         .unwrap();
-    fixture.app.model_visibility().unwrap();
+    assert!(matches!(
+        fixture.app.model_visibility(),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("shown_models")
+    );
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("b", "medium"))
@@ -736,6 +738,89 @@ fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade(
     assert_eq!(
         fixture.app.discussion_model_defaults().unwrap(),
         Some(pair("a", "low"))
+    );
+}
+
+#[test]
+fn hidden_models_survive_restart_and_absence_while_new_and_removed_models_follow_discovery() {
+    let root = std::env::temp_dir().join(format!("peer-picker-restart-{}", uuid::Uuid::new_v4()));
+    let other = AgentModel {
+        provider: ProviderKind::ClaudeCode,
+        ..model("keep", &["high"])
+    };
+    {
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let mut catalog: Vec<_> = (0..100)
+            .map(|id| model(&format!("m{id}"), &["high"]))
+            .collect();
+        catalog.push(other.clone());
+        app.record_test_models(catalog);
+        app.set_provider_models_shown(ProviderKind::Codex, false)
+            .unwrap();
+        assert_eq!(app.model_visibility().unwrap().hidden_models.len(), 100);
+        app.close().unwrap();
+    }
+    {
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        app.record_test_models(vec![other.clone()]);
+        let absent = app.model_picker_state().unwrap();
+        assert_eq!(absent.rows.len(), 1);
+        assert_eq!(absent.models[0].id, "keep");
+        assert_eq!(app.model_visibility().unwrap().hidden_models.len(), 100);
+        app.record_test_models(vec![model("m0", &["high"]), model("new", &["high"]), other]);
+        let state = app.model_picker_state().unwrap();
+        assert_eq!(state.rows.len(), 3);
+        assert!(!state.rows[0].shown);
+        assert_eq!(
+            state
+                .models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["new", "keep"]
+        );
+        // A group edit covers only this catalog. Other hidden members may still return.
+        app.set_provider_models_shown(ProviderKind::Codex, true)
+            .unwrap();
+        app.record_test_models(vec![model("m0", &["high"]), model("m1", &["high"])]);
+        let returned = app.model_picker_state().unwrap();
+        assert!(returned.rows[0].shown);
+        assert!(!returned.rows[1].shown);
+        app.close().unwrap();
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn first_nonempty_catalog_migrates_the_previously_shown_models_once() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("model-visibility.json");
+    let previous = r#"{"shown_models":[{"provider":"codex","model_id":"a"}],"model_reasoning":[]}"#;
+    std::fs::write(&path, previous).unwrap();
+    fixture.app.record_test_models(Vec::new());
+    assert!(matches!(
+        fixture.app.model_visibility(),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), previous);
+    fixture.app.record_test_models(models());
+    assert_eq!(
+        fixture.app.model_visibility().unwrap().hidden_models,
+        [ModelRef::codex("b")]
+    );
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(stored.get("shown_models").is_none());
+    let mut later = models();
+    later.push(model("c", &["medium"]));
+    fixture.app.record_test_models(later);
+    let picker = fixture.app.model_picker_state().unwrap();
+    assert_eq!(
+        picker
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "c"]
     );
 }
 
@@ -789,11 +874,8 @@ fn provider_groups_report_counts_and_toggle_all_of_one_provider() {
     fixture.app.set_provider_models_shown(codex, false).unwrap();
     assert_eq!(group(codex).shown, 0);
     assert_eq!(
-        fixture.app.model_visibility().unwrap().shown_models,
-        Some(vec![ModelRef {
-            provider: claude_code,
-            model_id: "c".into(),
-        }])
+        fixture.app.model_visibility().unwrap().hidden_models,
+        [ModelRef::codex("a"), ModelRef::codex("b")]
     );
     assert!(
         !group(claude_code).can_hide_all,
@@ -806,10 +888,13 @@ fn provider_groups_report_counts_and_toggle_all_of_one_provider() {
 
     fixture.app.set_provider_models_shown(codex, true).unwrap();
     assert_eq!(group(codex).shown, 2);
-    assert_eq!(
-        fixture.app.model_visibility().unwrap().shown_models,
-        None,
-        "every listed model shown is saved as the absent list"
+    assert!(
+        fixture
+            .app
+            .model_visibility()
+            .unwrap()
+            .hidden_models
+            .is_empty()
     );
     assert!(matches!(
         fixture
