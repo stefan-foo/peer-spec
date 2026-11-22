@@ -149,16 +149,17 @@ fn a_second_provider_streams_asks_and_proposes_through_the_neutral_types() {
             model: MODEL.into()
         }
     );
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
     let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
     assert_eq!(
         proposal.rationale, "Fake answer for README",
         "derived from the answer"
     );
+    assert!(proposal.applied_in_place);
     assert_eq!(proposal.affected_paths.len(), 1);
-    assert!(
-        app.wait_for_agents_to_stop(Duration::from_secs(10))
-            .unwrap()
-    );
 }
 
 /// SCN-252: a Single worker whose provider cannot compact context shows Compact as unavailable

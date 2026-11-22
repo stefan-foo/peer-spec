@@ -404,10 +404,10 @@ fn allow_for_this_discussion_allows_the_rest_of_the_discussions_commands() {
     );
 }
 
-/// The specification's canonical file in the repository stays refused at every access level
-/// (SPEC-035 D1), so an edit of it is rejected without a card.
+/// Correlate a permission request with its tool's reported locations. In-place edits to the
+/// specification are authorized. A protected path or a write without a target is refused.
 #[test]
-fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
+fn permissions_use_correlated_tool_paths_and_refuse_protected_or_unknown_writes() {
     let provider = FakeAgent::new(script(json!([])));
     let canonical = provider.fixture.root.join("spec/README.md");
     let before = std::fs::read(&canonical).unwrap();
@@ -416,12 +416,18 @@ fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
         .unwrap()
         .clone();
     let mut checks = Vec::new();
-    for (id, kind, path) in [
-        ("read", "read", "${cwd}/README.md".to_owned()),
-        ("write", "edit", canonical.to_string_lossy().into_owned()),
+    for (id, kind, locations) in [
+        ("read", "read", json!([{"path":"${cwd}/README.md"}])),
+        ("write", "edit", json!([{"path":canonical}])),
+        (
+            "protected",
+            "edit",
+            json!([{"path":provider.app.core.directory().join("protected.md")}]),
+        ),
+        ("unknown", "edit", json!([])),
     ] {
         checks.extend([
-            json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":id,"kind":kind,"status":"in_progress","title":"file tool","locations":[{"path":path}],"rawInput":{}}}}}),
+            json!({"emit":{"method":"session/update","params":{"sessionId":"oc-session","update":{"sessionUpdate":"tool_call","toolCallId":id,"kind":kind,"status":"in_progress","title":"file tool","locations":locations,"rawInput":{}}}}}),
             json!({"emit":{"id":id,"method":"session/request_permission","params":{"sessionId":"oc-session","toolCall":{"toolCallId":id,"kind":kind,"locations":[],"rawInput":{}},"options":[{"optionId":"once","kind":"allow_once"}]}}}),
             json!({"read":true}),
         ]);
@@ -439,24 +445,26 @@ fn permissions_use_correlated_tool_paths_and_reject_canonical_edits() {
         finished.error
     );
     let frames = provider.frames();
-    let read = frames
-        .iter()
-        .find(|frame| frame["id"] == "read" && frame.get("result").is_some())
-        .unwrap();
-    assert_eq!(read["result"]["outcome"]["optionId"], "once");
-    let write = frames
-        .iter()
-        .find(|frame| frame["id"] == "write" && frame.get("result").is_some())
-        .unwrap();
-    assert_eq!(write["result"]["outcome"]["outcome"], "cancelled");
+    let outcome = |id: &str| {
+        &frames
+            .iter()
+            .find(|frame| frame["id"] == id && frame.get("result").is_some())
+            .unwrap()["result"]["outcome"]
+    };
+    for id in ["read", "write"] {
+        assert_eq!(outcome(id)["optionId"], "once", "{id}");
+    }
+    for id in ["protected", "unknown"] {
+        assert_eq!(outcome(id)["outcome"], "cancelled", "{id}");
+    }
     assert_eq!(std::fs::read(&canonical).unwrap(), before);
 }
 
 #[test]
 fn stop_cancels_and_incomplete_prompt_cannot_resume() {
-    // Each new session gets an id of its own (its working directory), as OpenCode gives one.
+    // Every turn launches a fresh fake process, even when it reuses the same working directory.
     let mut stalling = script(json!([{"stall":true}]));
-    stalling["rules"][1]["steps"][0]["respond"]["sessionId"] = json!("oc-session ${/params/cwd}");
+    stalling["rules"][1]["steps"][0]["respond"]["sessionId"] = json!("oc-session ${pid}");
     let provider = FakeAgent::new(stalling);
     let run = provider.ask(AgentActionIntent::Answer);
     provider.wait(&run.run_id, |run| {
@@ -506,32 +514,44 @@ fn stop_cancels_and_incomplete_prompt_cannot_resume() {
 }
 
 #[test]
-fn edits_become_proposals_and_leave_canonical_source_unchanged() {
-    let mut prompt = completed("Changed the workspace for review.");
+fn edits_to_the_specification_are_recorded_as_undoable_in_place_changes() {
+    let mut prompt = completed("Updated the specification.");
+    let after = "# Updated\nRecorded in place.\n";
     prompt.as_array_mut().unwrap().insert(
         0,
-        json!({"write":{"path":"${cwd}/README.md","contents":"# Proposed\nReview me.\n"}}),
+        json!({"write":{"path":"${cwd}/README.md","contents":after}}),
     );
     let provider = FakeAgent::new(script(prompt));
-    let before = std::fs::read(provider.fixture.root.join("spec/README.md")).unwrap();
+    let path = provider.fixture.root.join("spec/README.md");
+    let before = std::fs::read(&path).unwrap();
     let run = provider.ask(AgentActionIntent::RequestEdit);
-    let finished = provider.wait(&run.run_id, |run| !run.status.is_active());
+    let finished = settled(&provider, &run.run_id);
     assert_eq!(
         finished.status,
         AgentRunStatus::Completed,
         "{:?}",
         finished.error
     );
+    assert_eq!(std::fs::read(&path).unwrap(), after.as_bytes());
+    let proposal = provider
+        .app
+        .agent_run_proposal(&run.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(proposal.applied_in_place);
+    assert_eq!(proposal.affected_paths, ["README.md"]);
+    let (_, entries) = provider
+        .app
+        .proposal_entries(&proposal.proposal_id)
+        .unwrap();
+    let entry = &entries[0];
     assert_eq!(
-        std::fs::read(provider.fixture.root.join("spec/README.md")).unwrap(),
-        before
+        entry.before_digest.as_deref(),
+        Some(crate::files::digest(&before).as_str())
     );
-    assert!(
-        provider
-            .app
-            .agent_run_proposal(&run.run_id)
-            .unwrap()
-            .is_some()
+    assert_eq!(
+        entry.after_digest.as_deref(),
+        Some(crate::files::digest(after.as_bytes()).as_str())
     );
 }
 
@@ -1351,7 +1371,11 @@ fn follow_up(provider: &FakeAgent, text: &str) {
 /// Runs one Ask and waits for its worker to finish recording any in-place change.
 fn answered(provider: &FakeAgent) -> crate::agent::AgentRun {
     let run = provider.ask(AgentActionIntent::Answer);
-    provider.wait(&run.run_id, |run| {
+    settled(provider, &run.run_id)
+}
+
+fn settled(provider: &FakeAgent, run_id: &str) -> crate::agent::AgentRun {
+    provider.wait(run_id, |run| {
         !run.status.is_active()
             && crate::execution::recover_lock(&provider.app.agents.active)
                 .get(&run.run_id)
@@ -1369,16 +1393,13 @@ fn params_of(provider: &FakeAgent, method: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The `session/new` params of the context's turns (in its workspace), after checking that every
+/// The `session/new` params of this fixture's in-place specification turns, after checking every
 /// other one (a model discovery, in a scratch folder) carries no MCP server.
 fn turn_sessions(provider: &FakeAgent) -> Vec<Value> {
+    let specification = crate::platform::canonicalize(&provider.fixture.root.join("spec")).unwrap();
     let (turns, discovery): (Vec<Value>, Vec<Value>) = params_of(provider, "session/new")
         .into_iter()
-        .partition(|params| {
-            params["cwd"]
-                .as_str()
-                .is_some_and(|cwd| cwd.contains("agent-workspaces"))
-        });
+        .partition(|params| Path::new(params["cwd"].as_str().unwrap()) == specification);
     for params in discovery {
         assert_eq!(params["mcpServers"], json!([]), "{params}");
     }
@@ -1418,13 +1439,7 @@ fn assert_peer_spec_server(server: &Value) {
         "{url}"
     );
     assert_eq!(server["headers"][0]["name"], "Authorization", "{server}");
-    assert!(
-        server["headers"][0]["value"]
-            .as_str()
-            .unwrap()
-            .starts_with("Bearer "),
-        "{server}"
-    );
+    assert_eq!(server["headers"][0]["value"], "Bearer [redacted]");
 }
 
 /// SPEC-031 no-extension invariant (ACP), with SPEC-035 D7: without an extension, `session/new`

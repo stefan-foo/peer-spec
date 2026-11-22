@@ -191,12 +191,34 @@ impl Fixture {
         (receipt.conversation_id, receipt.message_id)
     }
 
-    /// A design request whose turn ran to its end with the edit `script`.
-    fn requested_turn(&self, script: Value) -> (String, String, AgentRun) {
-        self.requested_turn_as(DesignAction::Describe, script)
+    /// An ordinary pending result retained from a private-copy design turn. A current no-op
+    /// request provides the actual recorded origin; publish its before/after evidence through
+    /// the same review path used for stored proposals. The saved files remain unchanged.
+    fn retained_result(&self, changed: &[(&str, &str)]) -> (String, String, AgentRun) {
+        use crate::review::test_support::{ProposedEdit, publish_edits};
+        let result = self.requested_turn_as(DesignAction::Describe, json!({"write": []}));
+        let specification = self.root.join("project/specs/checkout");
+        let edits = changed
+            .iter()
+            .map(|&(path, text)| ProposedEdit {
+                relative_path: path.into(),
+                expected_revision: files::digest(&std::fs::read(specification.join(path)).unwrap()),
+                after_source: text.into(),
+            })
+            .collect();
+        publish_edits(
+            &self.app,
+            &result.2.run_id,
+            &id(),
+            None,
+            "Updated the design.",
+            edits,
+        )
+        .unwrap();
+        result
     }
 
-    /// [`Self::requested_turn`] as `action`.
+    /// A real design request and provider turn under today's access rules.
     fn requested_turn_as(&self, action: DesignAction, script: Value) -> (String, String, AgentRun) {
         self.requested_turn_with(action, None, script)
     }
@@ -457,7 +479,7 @@ fn cooking_places_use_current_source_even_when_it_has_no_retained_object() {
 fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
     let fixture = Fixture::new();
     let (conversation_id, message_id, _) =
-        fixture.requested_turn(edit(&[("README.md", "# Checkout\nRevised\n")]));
+        fixture.retained_result(&[(DESIGN, &blue()), ("README.md", "# Checkout\nRevised\n")]);
 
     let shown = fixture.results(DESIGN);
     assert_eq!(shown.results.len(), 1);
@@ -491,7 +513,7 @@ fn a_pending_result_is_listed_on_the_screen_it_changes_with_its_other_files() {
 #[test]
 fn an_own_change_is_refused_while_the_result_is_on_screen() {
     let fixture = Fixture::new();
-    fixture.requested_turn(edit(&[]));
+    fixture.retained_result(&[(DESIGN, &blue())]);
     let result = fixture.results(DESIGN).results.remove(0);
 
     let view = fixture.show_after(&result.summary.proposal_id);
@@ -512,7 +534,7 @@ fn an_own_change_is_refused_while_the_result_is_on_screen() {
 #[test]
 fn a_place_can_be_kept_on_a_shown_result() {
     let fixture = Fixture::new();
-    fixture.requested_turn(edit(&[]));
+    fixture.retained_result(&[(DESIGN, &blue())]);
     let after = files::digest(blue().as_bytes());
     let snapshot = fixture
         .app
@@ -542,7 +564,7 @@ fn a_place_can_be_kept_on_a_shown_result() {
 #[test]
 fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, first) = fixture.requested_turn(edit(&[]));
+    let (conversation_id, message_id, first) = fixture.retained_result(&[(DESIGN, &blue())]);
     let result = fixture.results(DESIGN).results.remove(0);
     let messages = fixture.message_count(&conversation_id);
 
@@ -592,14 +614,15 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
         json!({"write": [{"path": DESIGN, "text": SOURCE.replace("Pay now", "Pay")}]}),
     );
     let next = fixture.results(DESIGN);
-    assert_eq!(next.results.len(), 1);
-    assert_ne!(
-        next.results[0].summary.proposal_id,
-        result.summary.proposal_id
-    );
+    assert!(next.results.is_empty());
+    let applied = next
+        .applied
+        .expect("the fresh turn's edit is applied in place");
+    assert!(applied.summary.applied_in_place);
+    assert_ne!(applied.summary.proposal_id, result.summary.proposal_id);
     assert_eq!(
         fixture.state(&conversation_id),
-        Some(DesignRequestState::Ready)
+        Some(DesignRequestState::Kept)
     );
 }
 
@@ -608,7 +631,7 @@ fn try_again_rejects_the_result_and_starts_one_turn_on_the_same_request() {
 #[test]
 fn a_refused_try_again_keeps_the_result() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, _) = fixture.requested_turn(edit(&[]));
+    let (conversation_id, message_id, _) = fixture.retained_result(&[(DESIGN, &blue())]);
     let result = fixture.results(DESIGN).results.remove(0);
     let project_id = crate::specification(&fixture.app.core.catalog(), &fixture.specification_id)
         .unwrap()
@@ -641,7 +664,7 @@ fn a_refused_try_again_keeps_the_result() {
 #[test]
 fn try_again_is_refused_while_a_turn_runs() {
     let fixture = Fixture::new();
-    let (conversation_id, message_id, _) = fixture.requested_turn(edit(&[]));
+    let (conversation_id, message_id, _) = fixture.retained_result(&[(DESIGN, &blue())]);
 
     // A follow-up turn of the discussion running.
     let follow_up = fixture
@@ -677,7 +700,7 @@ fn try_again_is_refused_while_a_turn_runs() {
 #[test]
 fn a_decided_result_leaves_the_screen_with_its_state() {
     let fixture = Fixture::new();
-    let (conversation_id, _, _) = fixture.requested_turn(edit(&[]));
+    let (conversation_id, _, _) = fixture.retained_result(&[(DESIGN, &blue())]);
     let result = fixture.results(DESIGN).results.remove(0);
     fixture
         .app
@@ -924,6 +947,39 @@ Revised
     );
 }
 
+/// The mounted design's Applied chip shows the current saved change and can undo its exact bytes.
+#[test]
+fn an_in_place_design_result_shows_its_changed_elements_until_undone() {
+    let fixture = Fixture::new();
+    let (conversation, _, _) = fixture.requested_turn_as(DesignAction::Describe, edit(&[]));
+    let shown = fixture.results(DESIGN);
+    assert!(shown.results.is_empty() && shown.cooking.is_empty());
+    let applied = shown
+        .applied
+        .expect("the current saved design has an Applied chip");
+    assert!(applied.summary.applied_in_place);
+    assert_eq!(applied.summary.conversation_id, conversation);
+    assert_eq!(
+        applied.changed_elements,
+        [blue().find("<button").unwrap() as u32]
+    );
+    assert!(fixture.results(OTHER).applied.is_none());
+    let ended = fixture
+        .app
+        .undo_turn_change(
+            &applied.summary.proposal_id,
+            &[],
+            &crate::review::UndoChoices::default(),
+        )
+        .unwrap();
+    assert!(matches!(ended, crate::review::TurnUndo::Undone { .. }));
+    assert_eq!(
+        std::fs::read_to_string(fixture.design_file()).unwrap(),
+        SOURCE
+    );
+    assert!(fixture.results(DESIGN).applied.is_none());
+}
+
 /// Auto-accept applies an ordinary result, but never a Variations one: applied as written, all
 /// three alternatives would land in the design. It waits for Keep this.
 #[test]
@@ -1012,11 +1068,14 @@ fn a_canvas_lists_results_that_change_its_screens_or_the_canvas_with_its_after_s
     .unwrap();
     let after = canvas_of(&[("checkout", DESIGN, 0), ("paused", PAUSED, 473)]);
     let paused = SOURCE.replace("Checkout", "Paused");
-    let (_, message_id, _) = fixture.requested_turn(edit(&[
-        (PAUSED, &paused),
-        (CANVAS, &after),
-        ("README.md", "# Checkout\nRevised\n"),
-    ]));
+    let (_, message_id, _) = fixture.requested_turn_as(
+        DesignAction::Variations,
+        edit(&[
+            (PAUSED, &paused),
+            (CANVAS, &after),
+            ("README.md", "# Checkout\nRevised\n"),
+        ]),
+    );
 
     let shown = fixture.results(CANVAS);
     assert_eq!(shown.results.len(), 1);
@@ -1071,7 +1130,7 @@ fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
     )
     .unwrap();
     // A result that changes only checkout.html, which this canvas does not show.
-    let (conversation_id, _, _) = fixture.requested_turn(edit(&[]));
+    let (conversation_id, _, _) = fixture.retained_result(&[(DESIGN, &blue())]);
     assert!(fixture.results(CANVAS).results.is_empty());
     let summary = fixture.results(DESIGN).results[0].summary.clone();
     fixture
@@ -1087,7 +1146,7 @@ fn a_canvas_result_of_its_screens_alone_has_no_after_canvas() {
         Some(DesignRequestState::Discarded)
     );
 
-    fixture.requested_turn(json!({ "write": [{"path": OTHER, "text": blue()}] }));
+    fixture.retained_result(&[(OTHER, &blue())]);
     let shown = fixture.results(CANVAS);
     assert_eq!(shown.results.len(), 1);
     let on_canvas = shown.results[0].canvas.as_ref().unwrap();
@@ -1122,10 +1181,7 @@ fn a_canvas_result_of_a_shared_stylesheet_marks_the_screens_loading_it() {
         canvas_of(&[("receipt", OTHER, 0)]),
     )
     .unwrap();
-    fixture.requested_turn(
-        json!({ "write": [{"path": "designs/tokens.css", "text": ":root { --accent: blue; }
-"}] }),
-    );
+    fixture.retained_result(&[("designs/tokens.css", ":root { --accent: blue; }\n")]);
     let shown = fixture.results(CANVAS);
     assert_eq!(shown.results.len(), 1);
     let result = &shown.results[0];
@@ -1152,11 +1208,7 @@ fn an_agent_canvas_that_does_not_parse_is_reviewed_first() {
         canvas_of(&[("checkout", DESIGN, 0)]),
     )
     .unwrap();
-    fixture.requested_turn(edit(&[(
-        CANVAS,
-        "{ \"nodes\": [
-",
-    )]));
+    fixture.retained_result(&[(DESIGN, &blue()), (CANVAS, "{ \"nodes\": [\n")]);
 
     let result = fixture.results(CANVAS).results.remove(0);
     let on_canvas = result.canvas.as_ref().unwrap();
