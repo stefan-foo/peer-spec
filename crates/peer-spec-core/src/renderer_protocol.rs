@@ -106,8 +106,10 @@ pub(crate) const MAXIMUM_COPY_TEXT_BYTES: u64 = MAXIMUM_TEXT_OFFSET;
 pub(crate) const MAXIMUM_INLINE_SLOTS: u64 = 128;
 /// Most diagram viewports in one `diagramViewports` report.
 pub(crate) const MAXIMUM_DIAGRAM_VIEWPORTS: u64 = 128;
-/// Largest absolute value of a reported coordinate or measurement, in CSS pixels.
+/// Largest absolute value of local geometry, in CSS pixels.
 pub(crate) const MAXIMUM_GEOMETRY_MAGNITUDE: u64 = 1_000_000;
+/// CSSOM exposes scrollHeight as a signed long. A document-sized frame spans this range.
+pub(crate) const MAXIMUM_DOCUMENT_HEIGHT: u64 = i32::MAX as u64;
 /// Tallest native-owned inline slot, in CSS pixels.
 pub(crate) const MAXIMUM_INLINE_SLOT_HEIGHT: u64 = 10_000;
 /// Longest display-only inline-slot markup, in UTF-16 code units.
@@ -183,6 +185,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumExternalUrlBytes", MAXIMUM_EXTERNAL_URL_BYTES),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
+    ("maximumDocumentHeight", MAXIMUM_DOCUMENT_HEIGHT),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
     ("maximumInlineSlotHeight", MAXIMUM_INLINE_SLOT_HEIGHT),
     (
@@ -374,13 +377,13 @@ const RECORDS: &[Record] = &[
             Field::new("width", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("documentX", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("documentY", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("documentY", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("documentWidth", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("documentHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("documentHeight", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("scrollX", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("scrollY", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("scrollY", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("viewportWidth", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("viewportHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("viewportHeight", Kind::Number).limited("maximumDocumentHeight"),
         ],
     },
     Record {
@@ -395,7 +398,7 @@ const RECORDS: &[Record] = &[
         fields: &[
             Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("width", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
@@ -405,7 +408,7 @@ const RECORDS: &[Record] = &[
         fields: &[
             Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("width", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("scale", Kind::Number).limited("maximumDiagramScale"),
@@ -415,7 +418,7 @@ const RECORDS: &[Record] = &[
         name: "scrollPoint",
         fields: &[
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumDocumentHeight"),
         ],
     },
     Record {
@@ -437,7 +440,7 @@ const RECORDS: &[Record] = &[
         name: "openDiscussionPin",
         fields: &[
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("width", Kind::Number)
                 .limited("maximumGeometryMagnitude")
                 .non_negative(),
@@ -476,7 +479,9 @@ const MESSAGES: &[Message] = &[
         purpose: "The measured height of a message transcript, so the host can size its view.",
         fields: &[
             GENERATION,
-            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("height", Kind::Number)
+                .limited("maximumDocumentHeight")
+                .non_negative(),
         ],
     },
     Message {
@@ -508,7 +513,7 @@ const MESSAGES: &[Message] = &[
         fields: &[
             GENERATION,
             Field::new("viewportWidth", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("viewportHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("viewportHeight", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("diagrams", Kind::Records("diagramViewport"))
                 .limited("maximumDiagramViewports"),
         ],
@@ -530,11 +535,11 @@ const MESSAGES: &[Message] = &[
             GENERATION,
             Field::new("sequence", Kind::Integer).limited("maximumPlacementSequence"),
             Field::new("height", Kind::Number)
-                .limited("maximumGeometryMagnitude")
+                .limited("maximumDocumentHeight")
                 .non_negative(),
             Field::new("scrollTo", Kind::Number)
                 .nullable()
-                .limited("maximumGeometryMagnitude")
+                .limited("maximumDocumentHeight")
                 .non_negative(),
             Field::new("smooth", Kind::Boolean),
         ],
@@ -563,7 +568,7 @@ const MESSAGES: &[Message] = &[
         fields: &[
             GENERATION,
             Field::new("viewportWidth", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("viewportHeight", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("viewportHeight", Kind::Number).limited("maximumDocumentHeight"),
             Field::new("slots", Kind::Records("inlineSlotRectangle")).limited("maximumInlineSlots"),
         ],
     },
@@ -711,9 +716,15 @@ const MESSAGES: &[Message] = &[
         purpose: "Scroll position, viewport and document height, with the discussion marker extents as fractions.",
         fields: &[
             GENERATION,
-            Field::new("offset", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("viewport", Kind::Number).limited("maximumGeometryMagnitude"),
-            Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("offset", Kind::Number)
+                .limited("maximumDocumentHeight")
+                .non_negative(),
+            Field::new("viewport", Kind::Number)
+                .limited("maximumDocumentHeight")
+                .non_negative(),
+            Field::new("height", Kind::Number)
+                .limited("maximumDocumentHeight")
+                .non_negative(),
             Field::new("markers", Kind::RecordsByIdentifier("markerBounds")),
             Field::new("requestID", Kind::String).nullable(),
         ],
@@ -951,7 +962,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
         purpose: "Tells a frame whose host owns scrolling which part of the document is visible: the offset of its top and its height, in document CSS pixels, with the sequence of the last documentHeight scroll request the host applied (the frame keeps its own offset until the host applied its latest request). Sent when that changes. Defined by the Tauri host's shim only.",
         arguments: &[
             Field::new("y", Kind::Number)
-                .limited("maximumGeometryMagnitude")
+                .limited("maximumDocumentHeight")
                 .non_negative(),
             Field::new("height", Kind::Number)
                 .limited("maximumGeometryMagnitude")
@@ -1796,7 +1807,9 @@ mod tests {
             other => panic!("{envelope} was not rejected: {other:?}"),
         };
         // Out of the protocol's limits.
-        let (name, reason) = rejection(message(json!({ "generation": "3", "height": 2e6 })));
+        let (name, reason) = rejection(message(
+            json!({ "generation": "3", "height": MAXIMUM_DOCUMENT_HEIGHT + 1 }),
+        ));
         assert_eq!(name.as_deref(), Some("contentHeight"));
         assert!(reason.contains("height"), "{reason}");
         // A field the schema does not name.
@@ -2071,6 +2084,32 @@ mod tests {
         incomplete.as_object_mut().unwrap().remove("columnRight");
         assert!(matches!(
             placement(incomplete),
+            FrameMessage::Rejected { .. }
+        ));
+    }
+
+    #[test]
+    fn a_tall_document_keeps_its_full_scroll_range() {
+        let overview = |offset: u64, viewport: u64, height: u64| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "scrollOverview",
+                    "payload": { "generation": "3", "offset": offset, "viewport": viewport,
+                        "height": height, "markers": { "note": { "start": 0.95, "end": 1.0 } },
+                        "requestID": null } }),
+                "3",
+            )
+        };
+        let height = 1_226_327;
+        assert!(matches!(
+            overview(height - 800, 800, height),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            overview(0, height, height),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            overview(0, 800, MAXIMUM_DOCUMENT_HEIGHT + 1),
             FrameMessage::Rejected { .. }
         ));
     }

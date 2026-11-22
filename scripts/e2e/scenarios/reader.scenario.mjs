@@ -21,6 +21,7 @@ export async function run(app) {
   await window.waitUntil("the file strip to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
   await window.screenshot("03-requirements");
   await checkOverviewTrack(window);
+  await checkTallDocument(window);
   await openFixtureDocument(window, "design.md", "E2E-001 Design");
   await window.waitUntil("the file strip to select Design", async () => (await selectedFileTab(window)) === "Design");
   await window.waitUntil("the Mermaid diagram to render", () => window.evaluateInFrame(READER_FRAME, "document.querySelector('svg') !== null"), {
@@ -28,6 +29,32 @@ export async function run(app) {
   });
   await window.screenshot("04-design");
   await checkDiagramWheel(window);
+}
+
+// Give the real document a fixed height without manufacturing a million pixels of fixture content.
+async function checkTallDocument(window) {
+  const height = 1_226_327;
+  const scroller = `document.querySelector(${JSON.stringify(SCROLLER)})`;
+  const frame = `document.querySelector(${JSON.stringify(READER_FRAME)})`;
+  const previous = await window.evaluateInFrame(READER_FRAME, 'document.querySelector("#document").style.height');
+  try {
+    await window.evaluateInFrame(READER_FRAME, `document.querySelector("#document").style.height = "${height}px"`);
+    await window.waitUntil("the rendered reader and its host to agree on the full document height", async () =>
+      (await window.evaluateInFrame(READER_FRAME, `document.documentElement.classList.contains("reader-overview-scrolling")
+        && document.scrollingElement.scrollHeight === ${height}`)) &&
+      (await window.evaluate(`${frame}.offsetHeight === ${height} && ${scroller}.scrollHeight >= ${height}`)));
+    await window.evaluate(`${frame}.focus()`);
+    await window.press("End");
+    await window.waitUntil("End to reach the last pixel of the tall document", () => window.evaluate(
+      `${scroller}.scrollTop > 1000000 && Math.abs(${scroller}.scrollHeight - ${scroller}.clientHeight - ${scroller}.scrollTop) < 2`));
+    await window.press("PageUp");
+    await window.waitUntil("PageUp to move away from the end while keeping the final pages reachable", () => window.evaluate(
+      `${scroller}.scrollTop > 1000000 && ${scroller}.scrollTop < ${scroller}.scrollHeight - 1.5 * ${scroller}.clientHeight`));
+    const diagnostics = await window.evaluate('document.querySelector("main.reader .content-surface-diagnostics")?.textContent ?? ""');
+    if (diagnostics) throw new StepFailure(`Reading the tall document raised a diagnostic: ${diagnostics}`);
+  } finally {
+    await window.evaluateInFrame(READER_FRAME, `document.querySelector("#document").style.height = ${JSON.stringify(previous)}`);
+  }
 }
 
 /**

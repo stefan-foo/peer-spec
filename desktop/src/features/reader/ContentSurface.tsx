@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import rendererProtocol from "../../../../renderer/protocol.json";
 import { InlineNotice, LoadingStatus } from "../../components";
 import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
@@ -221,7 +222,7 @@ export interface ContentReading {
 }
 
 /** Further than any view scrolls; the surface clamps a saved position to the content. */
-const endOfContent = 1_000_000;
+const endOfContent = rendererProtocol.limits.maximumDocumentHeight;
 
 /**
  * How far from the end of its scroll content a view still counts as at the end: a fractional
@@ -437,7 +438,11 @@ export function ContentSurface({
   // The markers the shown render holds, so an unchanged set is not sent again.
   const appliedMarkers = useRef("{}");
   const report = useCallback((diagnostic: FrameDiagnostic) => {
-    setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
+    setDiagnostics((shown) =>
+      shown.some((item) => item.kind === diagnostic.kind && item.message === diagnostic.message)
+        ? shown
+        : [...shown, diagnostic].slice(-shownDiagnostics),
+    );
   }, []);
   const reportReadingFailure = useCallback(
     (message: string) => {
