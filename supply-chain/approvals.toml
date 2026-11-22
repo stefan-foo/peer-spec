@@ -365,16 +365,6 @@ id = "advisory RUSTSEC-2026-0372"
 reason = "zvariant_derive is unmaintained (no vulnerability; merged into zbus 6). Same path and condition as RUSTSEC-2026-0370."
 approval = "user, dependency security review, 2026-11-03"
 
-[[deny-exception]]
-id = "advisory RUSTSEC-2026-0414"
-reason = "pulldown-cmark 0.13.4: exponential event growth with ENABLE_WIKILINKS. Not reachable: reader.rs and anchors/edited.rs never enable wikilinks. 0.13.6 (2026-10-30) fixes it; upgrade once it is two weeks old, on 2026-11-13, and remove this exception."
-approval = "user, dependency security review, 2026-11-03"
-
-[[deny-exception]]
-id = "advisory RUSTSEC-2026-0433"
-reason = "pulldown-cmark 0.13.4: quadratic parsing of nested image wikilinks. Not reachable for the same reason as RUSTSEC-2026-0414; same upgrade and expiry."
-approval = "user, dependency security review, 2026-11-03"
-
 [[dependency]]
 name = "happy-dom"
 ecosystem = "npm"

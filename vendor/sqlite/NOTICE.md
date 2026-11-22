@@ -1,13 +1,10 @@
-# SQLite 3.53.4 source notice
+# SQLite 3.54.1 source notice
 
-This disposable M0 prefix uses the official SQLite 3.53.4 amalgamation from:
-https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip
+The reviewed library uses the SQLite project's 3.54.1 amalgamation and headers.
+The archive and source digests, source ID and exact download URL are in SOURCE-MANIFEST.txt.
 
-Official sqlite3.c SHA3-256:
-67f423e9ebbbdc473cbc4772c872ee6b89f31fde4ed0279a5c25d5f65c043a16
+- [Archive SHA3-256](https://sqlite.org/download.html)
+- [Release, source ID and sqlite3.c SHA3-256](https://sqlite.org/releaselog/3_54_1.html)
+- [Public domain dedication](https://sqlite.org/copyright.html)
 
-Official SQLite source code is public domain:
-https://www.sqlite.org/copyright.html
-
-The adjacent `libsqlite3-sys-wrapper-LICENSE` is retained for provenance only;
-the Rust wrapper is not part of this standalone C prefix.
+The adjacent libsqlite3-sys-wrapper-LICENSE records the license of the Rust wrapper.
