@@ -17,13 +17,18 @@ const SCENARIO_DIRECTORY = join(REPOSITORY, "scripts", "e2e", "scenarios");
 const OUTPUT_DIRECTORY = join(REPOSITORY, ".build", "e2e");
 const DEFAULT_JOBS = 1;
 
-async function loadScenarios() {
-  const scenarios = new Map();
-  for (const file of readdirSync(SCENARIO_DIRECTORY).filter((name) => name.endsWith(".scenario.mjs")).sort()) {
-    const scenario = await import(pathToFileURL(join(SCENARIO_DIRECTORY, file)).href);
-    scenarios.set(scenario.name, scenario);
-  }
-  return scenarios;
+// Discovery needs only filenames. An explicit run (including a worker) imports its own scenarios.
+const scenarioSuffix = ".scenario.mjs";
+const scenarioNames = readdirSync(SCENARIO_DIRECTORY)
+  .filter((file) => file.endsWith(scenarioSuffix))
+  .map((file) => file.slice(0, -scenarioSuffix.length))
+  .sort();
+
+async function loadScenario(name) {
+  const file = join(SCENARIO_DIRECTORY, name + scenarioSuffix);
+  const scenario = await import(pathToFileURL(file).href);
+  if (scenario.name !== name) throw new Error(`Scenario '${file}' must export the name '${name}'.`);
+  return scenario;
 }
 
 /**
@@ -134,16 +139,15 @@ async function runAll(names, scenarios, jobs) {
   return results;
 }
 
-const scenarios = await loadScenarios();
 const argumentsGiven = process.argv.slice(2);
 
 if (argumentsGiven[0] === "--single") {
-  const scenario = scenarios.get(argumentsGiven[1]);
-  if (scenario === undefined) {
+  const name = argumentsGiven[1];
+  if (!scenarioNames.includes(name)) {
     console.error(`Unknown scenario: ${argumentsGiven[1]}.`);
     process.exit(2);
   }
-  await runSingle(scenario);
+  await runSingle(await loadScenario(name));
 }
 
 let jobs = DEFAULT_JOBS;
@@ -160,10 +164,15 @@ for (let index = 0; index < argumentsGiven.length; index += 1) {
     requested.push(argumentsGiven[index]);
   }
 }
-const unknown = requested.filter((name) => !scenarios.has(name));
+const unknown = requested.filter((name) => !scenarioNames.includes(name));
 if (unknown.length > 0) {
-  console.error(`Unknown scenario: ${unknown.join(", ")}. Known: ${[...scenarios.keys()].join(", ")}.`);
+  console.error(`Unknown scenario: ${unknown.join(", ")}. Known: ${scenarioNames.join(", ")}.`);
   process.exit(2);
+}
+
+const scenarios = new Map();
+for (const name of new Set(requested.length > 0 ? requested : scenarioNames)) {
+  scenarios.set(name, await loadScenario(name));
 }
 
 const started = Date.now();
