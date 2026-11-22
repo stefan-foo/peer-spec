@@ -205,47 +205,66 @@ fn run_probe(
             })
         })
         .collect::<Result<Vec<String>, WorkbenchError>>()?;
-    let response = match transport.request_or_rejection(
-        "command/exec",
-        json!({
-            "command":command, "cwd":command_cwd,
-            "permissionProfile":"peer-ask", "timeoutMs":30000
-        }),
-    )? {
-        SetupResponse::Accepted(response) => response,
-        SetupResponse::Rejected(error) if transport::probe_internal_failure(&error) => {
-            let directory_refused = cfg!(windows)
-                && error["message"].as_str().is_some_and(|message| {
-                    message
-                        .trim()
-                        .ends_with("CreateProcessWithLogonW failed: 267")
-                });
-            return Ok(ProbeOutcome::Rejected(if directory_refused {
-                ProbeRejection::WindowsWorkingDirectory
-            } else {
-                ProbeRejection::Internal
-            }));
+    // Codex provisions read access in a background helper. Keep this session and these
+    // exact roots alive while it catches up. Only an otherwise valid report is retryable.
+    let mut read_delays = [2, 4, 8, 16].into_iter();
+    loop {
+        stop.check()?;
+        let response = match transport.request_or_rejection(
+            "command/exec",
+            json!({
+                "command":command, "cwd":command_cwd,
+                "permissionProfile":"peer-ask", "timeoutMs":30000
+            }),
+        )? {
+            SetupResponse::Accepted(response) => response,
+            SetupResponse::Rejected(error) if transport::probe_internal_failure(&error) => {
+                let directory_refused = cfg!(windows)
+                    && error["message"].as_str().is_some_and(|message| {
+                        message
+                            .trim()
+                            .ends_with("CreateProcessWithLogonW failed: 267")
+                    });
+                return Ok(ProbeOutcome::Rejected(if directory_refused {
+                    ProbeRejection::WindowsWorkingDirectory
+                } else {
+                    ProbeRejection::Internal
+                }));
+            }
+            SetupResponse::Rejected(error) => {
+                return Err(transport::rpc_rejection("command/exec", &error));
+            }
+        };
+        if response["exitCode"] != 0 {
+            return Err(ProbeFailure::Inconclusive(format!(
+                "the probe exited with {}",
+                response["exitCode"]
+            ))
+            .into());
         }
-        SetupResponse::Rejected(error) => {
-            return Err(transport::rpc_rejection("command/exec", &error));
+        match plan.evaluate(response["stdout"].as_str().unwrap_or_default()) {
+            Ok(()) => {
+                fixture.verify_writes()?;
+                return Ok(ProbeOutcome::Verified);
+            }
+            Err(ProbeFailure::ReadRefused(folder)) if cfg!(windows) => {
+                fixture.verify_writes()?;
+                let Some(ticks) = read_delays.next() else {
+                    return Err(WorkbenchError::ProviderSetupRequired(format!(
+                        "Codex's Windows sandbox could not read the test {folder} in Peer Spec's private run folder. Check the elevated sandbox setup for the Codex executable selected in Settings, then retry. No agent turn was started."
+                    )));
+                };
+                // Both marker files must be written anew on the next attempt.
+                // verify_writes already removed the workspace marker.
+                std::fs::remove_file(fixture.scratch().join("result"))?;
+                for _ in 0..ticks {
+                    stop.check()?;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            Err(failure) => return Err(failure.into()),
         }
-    };
-    if response["exitCode"] != 0 {
-        return Err(ProbeFailure::Inconclusive(format!(
-            "the probe exited with {}",
-            response["exitCode"]
-        ))
-        .into());
     }
-    plan.evaluate(response["stdout"].as_str().unwrap_or_default())
-        .map_err(|failure| match failure {
-            ProbeFailure::ReadRefused(folder) if cfg!(windows) => WorkbenchError::ProviderSetupRequired(
-                format!("Codex's Windows sandbox could not read the test {folder} in Peer Spec's private run folder. Check the elevated sandbox setup for the Codex executable selected in Settings, then retry. No agent turn was started."),
-            ),
-            failure => WorkbenchError::from(failure),
-        })?;
-    fixture.verify_writes()?;
-    Ok(ProbeOutcome::Verified)
 }
 
 /// The integrations `configuration` disables must be reported disabled by the session
@@ -1716,6 +1735,55 @@ mod tests {
             1,
             "every probe root is removed"
         );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_probe_waits_for_the_same_read_roots_and_refuses_any_policy_failure() {
+        let base = std::env::temp_dir().join(format!("peer-probe-{}", uuid::Uuid::new_v4()));
+        let scratch = base.join("run/scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let passing = probe_report(None);
+        let refused = passing.replacen("\n2\tsucceeded", "\n2\trefused", 1);
+        let marker = "provisioned";
+        let mut first = probe_response(&refused);
+        first["steps"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"touch":marker}));
+        let mut ready = probe_response(&passing);
+        ready["when"] = json!([{"exists":marker}]);
+        let settings = json!({"windows": {"sandbox": "elevated"}});
+        let provider = scripted_probe(&base, "recover", settings.clone(), vec![ready, first]);
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        let verify = |provider: &Path| {
+            verify_runtime(
+                provider,
+                &crate::test_support::fake_provider::executable(),
+                &scratch,
+                &configuration(provider, false),
+                &catalog(Vec::new()),
+                &stop,
+            )
+        };
+        verify(&provider).unwrap();
+
+        let unsafe_report = refused.replacen("\n4\trefused", "\n4\tsucceeded", 1);
+        let provider = probe_provider(&base, "refuse", settings, &unsafe_report);
+        assert!(
+            matches!(verify(&provider), Err(WorkbenchError::Unavailable(message))
+            if message.contains("key folder"))
+        );
+        let calls = std::fs::read_to_string(base.join("calls")).unwrap();
+        assert_eq!(
+            calls
+                .lines()
+                .filter(|line| *line == "request command/exec")
+                .count(),
+            3
+        );
+        assert!(!calls.contains("request turn/start"));
         std::fs::remove_dir_all(base).unwrap();
     }
 
