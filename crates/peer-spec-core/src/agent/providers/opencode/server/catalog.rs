@@ -29,31 +29,55 @@ pub(in crate::agent) fn models(
     selected: Option<&str>,
     cancellation: &Cancellation,
 ) -> Result<Vec<CatalogModel>, WorkbenchError> {
-    let started = server.catalog_started.get_or_init(Instant::now);
-    let deadline = *started + Duration::from_secs(5);
-    let mut waiting_for_plugins = selected.is_none() && Instant::now() < deadline;
+    const WINDOW: Duration = Duration::from_secs(5);
+    const POLL: Duration = Duration::from_millis(100);
+    const HINT_TIMEOUT: Duration = Duration::from_millis(500);
+    let now = Instant::now();
+    let cold_until = *server.catalog_started.get_or_init(|| now) + WINDOW;
+    let deadline = now + WINDOW;
+    // Leave time for the authoritative catalog even if the optional plugin inventory stays empty.
+    let hint_until = cold_until - Duration::from_secs(1);
+    if selected.is_none() {
+        loop {
+            cancellation.check()?;
+            let remaining = hint_until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let hint = server.http().get_with_timeout(
+                "/api/plugin",
+                "its plugin inventory",
+                remaining.min(HINT_TIMEOUT),
+            );
+            if !hint.is_ok_and(|inventory| inventory["data"].as_array().is_some_and(Vec::is_empty))
+            {
+                break;
+            }
+            std::thread::sleep(POLL.min(hint_until.saturating_duration_since(Instant::now())));
+        }
+    }
     loop {
         cancellation.check()?;
-        if waiting_for_plugins {
-            // The plugin inventory is an optional startup hint. If the server cannot provide
-            // it, the model endpoint still supplies the actual catalog or its typed failure.
-            waiting_for_plugins = match server.http().get("/api/plugin", "its plugin inventory") {
-                Ok(inventory) => inventory["data"].as_array().is_some_and(Vec::is_empty),
-                Err(_) => false,
-            };
-            cancellation.check()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(unavailable(
+                "OpenCode did not return its model list in time.",
+            ));
         }
-        let models = parse(&server.http().get("/api/model", "its model list")?)?;
+        let listing = server
+            .http()
+            .get_with_timeout("/api/model", "its model list", remaining);
         cancellation.check()?;
+        let models = parse(&listing?)?;
         let ready = match selected {
             Some(id) => models.iter().any(|entry| entry.model.id == id),
-            None => !waiting_for_plugins && !models.is_empty(),
+            None => !models.is_empty(),
         };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if ready || remaining.is_zero() {
+        let remaining = cold_until.saturating_duration_since(Instant::now());
+        if ready || remaining <= POLL {
             return Ok(models);
         }
-        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+        std::thread::sleep(POLL);
     }
 }
 

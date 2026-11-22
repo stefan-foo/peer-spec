@@ -261,6 +261,31 @@ fn check_again_lists_the_connected_backend_after_partial_plugin_activation() {
     assert!(ids.contains(&"opencode/free"));
     assert!(ids.contains(&"deepseek/direct"));
     assert!(server.requests("POST", "/api/session").is_empty());
+    assert_eq!(server.requests("GET", "/api/model").len(), 1);
+}
+
+#[test]
+fn a_slow_optional_plugin_inventory_does_not_hold_up_ready_models() {
+    let available = json!({"id":"available","providerID":"backend","enabled":true,"variants":[]});
+    let server = FakeServer::new(json!({
+        "plugin_delay_ms":10_000,
+        "models_before_plugins":[available],
+        "models":[]
+    }));
+    let status = server
+        .app
+        .check_provider(ProviderKind::OpenCode, &Cancellation::new())
+        .unwrap();
+    assert_eq!(status.state, InstallState::Ready);
+    let setup = crate::execution::tests::block_on(server.app.latest_agent_setup()).unwrap();
+    assert!(
+        setup
+            .models
+            .iter()
+            .any(|model| model.id == "backend/available")
+    );
+    assert_eq!(server.requests("GET", "/api/plugin").len(), 1);
+    assert_eq!(server.requests("GET", "/api/model").len(), 1);
 }
 
 #[test]
