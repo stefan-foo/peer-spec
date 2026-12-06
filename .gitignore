@@ -4,6 +4,7 @@ build/
 node_modules/
 target/
 .local/
+/AGENTS.override.md
 
 # Agent worktrees
 .claude/worktrees/

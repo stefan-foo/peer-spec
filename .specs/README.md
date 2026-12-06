@@ -5,8 +5,8 @@ were checked against `main`, the code and the end-to-end scenarios on 2026-10-16
 Each specification keeps `requirements.md`, `design.md`, `tasks.md`, and where needed `adrs/`, `gwt.yaml`,
 `design/` (visual proposals) and `evidence/`. Removed history lives in git.
 
-The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The Swift macOS app and
-`crates/peer-spec-ffi` are frozen and not updated for core changes. IDs are never reused or renumbered (SPEC-003 to
+The primary application is the Tauri desktop app (`desktop/`, SPEC-008). The retired Swift macOS app and
+its FFI crate are available in Git history. IDs are never reused or renumbered (SPEC-003 to
 SPEC-006 were merged or renumbered into SPEC-002 and SPEC-007 to SPEC-010 on 2026-10-05). Next free IDs: REQ-265,
 SCN-598.
 
