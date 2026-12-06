@@ -61,6 +61,10 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../desktop/src/components/icons/PHOSPHOR-LICENSE.txt": "THIRD_PARTY_NOTICES/PHOSPHOR-LICENSE.txt"
+    },
     "targets": [
       "nsis",
       "deb",

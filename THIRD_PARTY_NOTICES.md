@@ -10,6 +10,9 @@ The September M1 inventory, notices and OSV results are retained as historical e
 `vendor/build-metadata/`, `vendor/rust-license-inventory.tsv`, `vendor/RUST_NOTICES.txt`,
 and the accompanying audit files.
 
+The desktop interface uses Phosphor Icons, copyright 2020 Phosphor Icons,
+under the [MIT license](desktop/src/components/icons/PHOSPHOR-LICENSE.txt).
+
 The build is offline after dependencies are present in Cargo's cache. Runtime
 builds do not download crates or JavaScript, start Node, or fetch a renderer
 resource.

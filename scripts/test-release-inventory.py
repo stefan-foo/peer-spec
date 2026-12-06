@@ -19,6 +19,7 @@ sys.modules[spec.name] = inventory  # dataclasses resolve annotations through th
 spec.loader.exec_module(inventory)
 
 MIT_TEXT = 'MIT License\n\nCopyright (c) 2026 Fixture\n\nPermission is hereby granted.\n'
+PRODUCT_LICENSE = (inventory.REPO_ROOT / 'LICENSE').read_bytes()
 INDEX = 'index.crates.io-0000000000000000'
 
 
@@ -168,7 +169,8 @@ class RustInventoryTests(Fixture):
         tree = tree_for(APP_LINE, '1dep v1.0.0', '1twin v2.0.0')  # gen is a build dependency
         workspace, registry, _, errors = self.rust((metadata_for(packages, {'app 0.1.0'}), tree), crates)
         self.assertEqual(errors, [])
-        model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', workspace=workspace, rust=registry)
+        model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', PRODUCT_LICENSE,
+                                workspace=workspace, rust=registry)
         text = inventory.render_rust_notices(model)
         self.assertIn('BEGIN PACKAGE dep 1.0.0', text)
         self.assertIn('BEGIN PACKAGE twin 2.0.0', text)
@@ -220,8 +222,9 @@ class SbomTests(unittest.TestCase):
 
     def model(self, target, skip_cef=True):
         release = self.policy.release_target(target)
-        model = inventory.Model(target, release['product'], '0.1.0', 'lock')
-        model.workspace = [inventory.Component('cargo', 'peer-spec-core', '0.1.0', 'LicenseRef-Peer-Spec', purl='pkg:cargo/peer-spec-core@0.1.0')]
+        model = inventory.Model(target, release['product'], '0.1.0', 'lock', PRODUCT_LICENSE)
+        model.workspace = [inventory.Component('cargo', 'peer-spec-core', '0.1.0', inventory.PRODUCT_LICENSE_ID,
+                                               purl='pkg:cargo/peer-spec-core@0.1.0')]
         model.root_dependencies = ['pkg:cargo/peer-spec-core@0.1.0']
         model.renderer = inventory.renderer_components(self.policy)
         model.binary_distributions = inventory.binary_distributions(self.policy, target, None, skip_cef, model)
@@ -269,9 +272,26 @@ class SbomTests(unittest.TestCase):
         properties = {entry['name']: entry['value'] for entry in bom['metadata']['component']['properties']}
         self.assertEqual(properties['peerspec:notices-complete'], 'false')  # --skip-cef-texts
 
+    def test_release_outputs_reproduce_the_first_party_license(self):
+        model = self.model('aarch64-apple-darwin')
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            inventory.write_outputs(model, out, {'notices', 'inventory', 'sbom'})
+            self.assertEqual((out / 'LICENSE').read_bytes(), PRODUCT_LICENSE)
+            release_inventory = json.loads((out / 'inventory.json').read_bytes())
+            bom = json.loads((out / 'sbom.cdx.json').read_bytes())
+        self.assertEqual(release_inventory['productLicense'], {
+            'id': 'LicenseRef-Peer-Spec', 'file': 'LICENSE', 'sha256': hashlib.sha256(PRODUCT_LICENSE).hexdigest(),
+        })
+        (application_license,) = bom['metadata']['component']['licenses']
+        self.assertEqual(application_license['license']['name'], 'LicenseRef-Peer-Spec')
+        self.assertEqual(application_license['license']['text']['content'], PRODUCT_LICENSE.decode('utf-8'))
+        crate = next(item for item in bom['components'] if item['name'] == 'peer-spec-core')
+        self.assertEqual(crate['licenses'], [{'license': {'name': 'LicenseRef-Peer-Spec'}}])
+
     def test_cef_notice_files_are_required_unless_skipped(self):
         with tempfile.TemporaryDirectory() as directory:
-            model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock')
+            model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', PRODUCT_LICENSE)
             with self.assertRaises(inventory.InventoryError) as raised:
                 inventory.binary_distributions(self.policy, 'x86_64-pc-windows-msvc', Path(directory), False, model)
             self.assertIn('--skip-cef-texts', str(raised.exception))
