@@ -2,6 +2,8 @@
 
 A desktop application for writing and reviewing implementation specifications together with local coding agents (Codex, Claude Code, OpenCode). It adds project navigation, discussions anchored in the text, agent-authored proposals you accept or reject, and checked source history on top of the specification files in your own folders. Several people can share one specification over the LAN.
 
+Peer Spec is source-available under the Apache License 2.0 with the Commons Clause. Individuals and companies can use and modify it internally. The clause restricts charging others for a product or service whose value comes entirely or substantially from Peer Spec. See the [project license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ## Status
 
 The primary application is the Tauri desktop app in [`desktop/`](desktop/README.md) on the shared Rust core in `crates/peer-spec-core`; it runs daily on Windows. Linux and macOS builds, signing and packaging are still open.

@@ -4,7 +4,7 @@
 Subcommands:
   verify-renderer  vendor/renderer matches its manifest and the audited pins.
   inventory        write inventory.json and rust-license-inventory.tsv for one target.
-  notices          write THIRD_PARTY_NOTICES.txt and RUST_NOTICES.txt for one target.
+  notices          write LICENSE, THIRD_PARTY_NOTICES.txt and RUST_NOTICES.txt for one target.
   sbom             write a CycloneDX 1.5 SBOM (sbom.cdx.json) for one target.
   all              verify-renderer, then the three outputs above.
 
@@ -56,6 +56,8 @@ RENDERER_DIR = REPO_ROOT / "vendor" / "renderer"
 NPM_PROJECT = REPO_ROOT / "desktop"
 OUTPUT_ROOT = REPO_ROOT / ".build" / "release"
 PRODUCT = "Peer Spec"
+PRODUCT_LICENSE_ID = "LicenseRef-Peer-Spec"
+PRODUCT_LICENSE_FILE = "LICENSE"
 MAX_NOTICE_FILE_BYTES = 2 * 1024 * 1024
 LICENSE_FILE = re.compile(
     r"^(?:licen[sc]e(?:[-._].*)?|copying(?:[-.].*)?|notice(?:[-.].*)?|"
@@ -118,6 +120,7 @@ class Model:
     product: str
     version: str
     lock_sha256: str
+    product_license: bytes
     workspace: list[Component] = field(default_factory=list)
     rust: list[Component] = field(default_factory=list)
     npm: list[Component] = field(default_factory=list)
@@ -389,7 +392,7 @@ def rust_components(metadata: dict, tree: str, lock_path: Path, shipped_crates: 
         source = package.get("source")
         if source is None:
             if package_id in metadata["workspace_members"]:
-                workspace.append(Component("cargo", name, version, "LicenseRef-Peer-Spec", purl=purl, dependencies=dependencies,
+                workspace.append(Component("cargo", name, version, PRODUCT_LICENSE_ID, purl=purl, dependencies=dependencies,
                                            description=package.get("description") or ""))
                 continue
             errors.append(f"{name} {version}: a path dependency outside the workspace ships; only registry packages may")
@@ -690,6 +693,13 @@ def build_model(policy: ReleasePolicy, target: str, cargo: str, cargo_home: Path
                 cef_dir: Path | None, skip_cef_texts: bool, metadata: dict | None = None,
                 tree: str | None = None, repo_root: Path = REPO_ROOT) -> Model:
     release = policy.release_target(target)
+    try:
+        product_license = (repo_root / PRODUCT_LICENSE_FILE).read_bytes()
+        product_license.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise InventoryError(f"cannot read product {PRODUCT_LICENSE_FILE}: {error}") from error
+    if not product_license.strip():
+        raise InventoryError(f"product {PRODUCT_LICENSE_FILE} is empty")
     errors = verify_renderer(policy, repo_root / "vendor" / "renderer")
     if errors:
         raise InventoryError("renderer verification failed:\n  " + "\n  ".join(errors))
@@ -705,7 +715,8 @@ def build_model(policy: ReleasePolicy, target: str, cargo: str, cargo_home: Path
     packages = {package["name"]: package for package in metadata["packages"] if package["id"] in metadata["workspace_members"]}
     model = Model(
         target=target, product=release["product"], version=packages[release["shipped-crates"][0]]["version"],
-        lock_sha256=sha256_hex(lock_path.read_bytes()), workspace=workspace, rust=registry, not_shipped_crates=build_only,
+        lock_sha256=sha256_hex(lock_path.read_bytes()), product_license=product_license,
+        workspace=workspace, rust=registry, not_shipped_crates=build_only,
     )
     if release["npm"]:
         cpu = target.split("-", 1)[0]
@@ -814,6 +825,8 @@ def render_notices(model: Model) -> str:
 
 def cyclonedx_license(value: str) -> dict:
     """An SPDX expression when the text parses as one, otherwise a free-text licence name."""
+    if value == PRODUCT_LICENSE_ID:
+        return {"license": {"name": value}}
     try:
         gate.spdx_satisfied(value, frozenset())
     except ValueError:
@@ -828,10 +841,7 @@ def cyclonedx_component(component: Component) -> dict:
         entry["version"] = component.version
     if component.purl:
         entry["purl"] = component.purl
-    if component.license == "LicenseRef-Peer-Spec":
-        entry["licenses"] = [{"license": {"name": "LicenseRef-Peer-Spec"}}]
-    else:
-        entry["licenses"] = [cyclonedx_license(component.license)]
+    entry["licenses"] = [cyclonedx_license(component.license)]
     if component.description:
         entry["description"] = component.description
     if component.checksum:
@@ -885,6 +895,9 @@ def render_sbom(model: Model, timestamp: str) -> dict:
             "timestamp": timestamp,
             "tools": {"components": [{"type": "application", "name": "release-inventory.py", "group": "peer-spec"}]},
             "component": {"type": "application", "bom-ref": root_ref, "name": PRODUCT, "version": model.version,
+                          "licenses": [{"license": {"name": PRODUCT_LICENSE_ID, "text": {
+                              "contentType": "text/plain", "content": model.product_license.decode("utf-8"),
+                          }}}],
                           "properties": properties},
         },
         "components": components,
@@ -903,6 +916,8 @@ def inventory_document(model: Model) -> dict:
         }
     return {
         "target": model.target, "product": model.product, "version": model.version, "lockSha256": model.lock_sha256,
+        "productLicense": {"id": PRODUCT_LICENSE_ID, "file": PRODUCT_LICENSE_FILE,
+                           "sha256": sha256_hex(model.product_license)},
         "noticesComplete": model.complete, "incompleteReasons": model.incomplete_reasons,
         "counts": {"firstPartyCrates": len(model.workspace), "rustPackages": len(model.rust), "npmPackages": len(model.npm),
                    "rendererComponents": len(model.renderer), "binaryDistributions": len(model.binary_distributions),
@@ -944,6 +959,7 @@ def write_outputs(model: Model, out: Path, what: set[str]) -> list[Path]:
         emit("inventory.json", json.dumps(inventory_document(model), indent=2) + "\n")
         emit("rust-license-inventory.tsv", inventory_tsv(model))
     if "notices" in what:
+        emit(PRODUCT_LICENSE_FILE, model.product_license)
         emit("THIRD_PARTY_NOTICES.txt", render_notices(model))
         emit("RUST_NOTICES.txt", render_rust_notices(model))
         for name, content in model.cef_notice_files.items():
