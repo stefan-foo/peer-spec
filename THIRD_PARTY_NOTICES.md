@@ -30,7 +30,6 @@ The application directly pins these crates in `Cargo.toml`:
 | `unicode-normalization` | 0.1.25 | MIT OR Apache-2.0 | NFD/diacritic normalization. |
 | `unicode-casefold` | 0.2.0 | MIT/Apache-2.0 | Unicode case folding. Its API is verified, but its generated tables target Unicode 9.0; review that staleness before relying on it for current Unicode behavior. |
 | `libc` | 0.2.189 | MIT OR Apache-2.0 | Narrow platform FFI where a concrete boundary requires it. |
-| `uniffi` | 0.32.1 | MPL-2.0 | Generated Swift bridge runtime. |
 | `rustls` | 0.23.45 | Apache-2.0 OR ISC OR MIT | LAN collaboration TLS 1.3 (SPEC-009); features `ring` and `std` only. Brings `rustls-webpki` 0.103.15 (ISC), `rustls-pki-types` 1.15.1, `subtle` 2.6.1 (BSD-3-Clause) and `untrusted` 0.9.0 (ISC). |
 | `ureq` | 3.4.2 | MIT OR Apache-2.0 | Blocking HTTP/1.1 client of the OpenCode 2.x driver, to its server on 127.0.0.1 only; default features off, `json` only (no TLS, no compression). Brings `ureq-proto` 0.6.4, `http` 1.5.0, `utf8-zero` 0.8.1, `base64` 0.23.1, `percent-encoding` 2.3.2 and `log` 0.4.34 (all MIT OR Apache-2.0, already locked). |
 | `ring` | 0.17.14 | Apache-2.0 AND ISC | Crypto provider for rustls; SHA-256, HMAC-SHA-256 and system randomness for LAN pairing. |
@@ -44,8 +43,8 @@ The SPEC-009 rows above were added on 2026-10-08; `vendor/rust-license-inventory
 `vendor/RUST_NOTICES.txt` and the OSV audit are regenerated from `Cargo.lock` at the next
 release inventory and do not list them yet.
 
-The standalone generator in `tools/uniffi-cli` pins UniFFI 0.32.1 with the
-CLI feature and has its own lock and audit. Its eight UniFFI crates are MPL-2.0.
+The retired Swift app used UniFFI 0.32.1 for its generated bridge. The historical
+inventory includes its standalone generator and eight MPL-2.0 UniFFI crates.
 
 ## Renderer resources
 
