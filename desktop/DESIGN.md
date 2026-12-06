@@ -9,8 +9,8 @@ clone. The Swift app supplies the foundation: its density, hierarchy, quiet chro
 top of that each OS keeps its own conventions (window controls, menus, shortcuts, system font), and
 improvements to layout, hierarchy and flows are welcome wherever they make the app better. Each
 deliberate improvement is listed under "Improvements over the Swift app" with its reason. The
-current look of the Swift app is recorded in `design/swift-reference/main-window.md` and its
-screenshot; the code-derived inventories beside it hold sizes, icon mappings and UX suggestions.
+appearance of the retired Swift app is described in `design/swift-reference/main-window.md`.
+The inventories beside it record sizes, icon mappings and UX suggestions.
 
 Sources of the values below:
 
