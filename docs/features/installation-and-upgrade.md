@@ -24,8 +24,8 @@ Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-cor
 
 - **Per user, no administrator rights.** It installs to `%LOCALAPPDATA%\Peer Spec` (or the folder you choose), writes only to your own registry hive and creates a Start menu shortcut. There is no machine-wide mode.
 - **No WebView2.** Peer Spec runs on the Chromium engine it ships (CEF), so the installer neither bundles nor downloads WebView2. The CEF runtime files, the containment probe `peer-spec-probe.exe` (the app runs it from beside `peer-spec-desktop.exe` before agent turns) and the reviewed SQLite (linked into the executable) come with it. The installer is about 177 MB.
-- **Notices.** The third-party notices (`THIRD_PARTY_NOTICES.txt`, `RUST_NOTICES.txt`, Chromium's `cef\CREDITS.html`) and the software bill of materials (`sbom.cdx.json`, CycloneDX) are installed in the `THIRD_PARTY_NOTICES` folder of the installation folder. Settings → About names that folder.
-- **Project license.** See the [repository license](../../LICENSE).
+- **Notices.** The third-party notices, including the Phosphor license and Chromium's `cef\CREDITS.html`, and the CycloneDX software bill of materials (`sbom.cdx.json`) are installed in `THIRD_PARTY_NOTICES`. Settings → About names that folder.
+- **Product license.** The installer puts the [Peer Spec license](../../LICENSE) in the installation folder as `LICENSE`.
 
 ## Updates
 

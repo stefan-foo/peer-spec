@@ -9,8 +9,8 @@
     x86_64-pc-windows-msvc, builds the release probe helper and runs `tauri build --bundles nsis`
     with the Windows packaging configuration (crates\peer-spec-desktop\tauri.package-windows.conf.json).
     The installer installs per user without administrator rights, does not bundle or download
-    WebView2 (the app runs on CEF, D29), carries the CEF runtime, the probe helper and the notices
-    and SBOM, and is named as an unsigned internal build (signing is T5.3).
+    WebView2 (the app runs on CEF, D29), and carries the CEF runtime, the probe helper, the product
+    license, third-party notices and SBOM. It is named as an unsigned internal build (signing is T5.3).
 
     Tauri downloads its pinned NSIS build and plugins into %LOCALAPPDATA%\tauri on the first build
     (recorded in supply-chain/approvals.toml). Everything else runs offline from the locks.
@@ -72,7 +72,7 @@ try {
 }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 Copy-Item -Force (Join-Path $env:CARGO_TARGET_DIR 'release\peer-spec-probe.exe') $StageDir
-foreach ($notice in 'THIRD_PARTY_NOTICES.txt', 'RUST_NOTICES.txt', 'sbom.cdx.json', 'cef\CREDITS.html') {
+foreach ($notice in 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'RUST_NOTICES.txt', 'sbom.cdx.json', 'cef\CREDITS.html') {
     if (-not (Test-Path (Join-Path $OutputDir $notice))) { Fail "release-inventory did not write $notice." }
 }
 
