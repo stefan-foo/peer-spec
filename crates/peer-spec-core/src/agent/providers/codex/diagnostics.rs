@@ -9,8 +9,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const LIMIT: usize = 512 * 1024;
 
-/// One process's opt-in private diagnostic stream, owned and written by its transport worker.
-/// Disabled streams never open a file. The selection is fixed for the process lifetime.
+/// One setup or turn's private diagnostic stream, owned by its transport worker.
+/// Disabled streams never open a file. A reused process starts a new stream per run.
 /// Reaching the byte budget writes a truncation marker and stops recording.
 pub(in crate::agent) struct StartupTrace {
     file: Option<File>,
@@ -19,13 +19,17 @@ pub(in crate::agent) struct StartupTrace {
 }
 
 impl StartupTrace {
+    pub(super) fn disabled() -> Self {
+        Self {
+            file: None,
+            started: Instant::now(),
+            bytes: 0,
+        }
+    }
+
     pub fn new(scratch: &Path, enabled: bool) -> Result<Self, WorkbenchError> {
         if !enabled {
-            return Ok(Self {
-                file: None,
-                started: Instant::now(),
-                bytes: 0,
-            });
+            return Ok(Self::disabled());
         }
         let path = scratch.join(format!("provider-startup-{}.jsonl", uuid::Uuid::new_v4()));
         let file = platform::create_file(&path, FileCreation::New, AccessMode::OWNER_READ_WRITE)?;

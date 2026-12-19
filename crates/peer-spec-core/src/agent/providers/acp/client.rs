@@ -12,7 +12,7 @@ use crate::{Cancellation, WorkbenchError};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// The `mcpServers` of `session/new` and `session/load`: each extension server as an ACP stdio
@@ -102,6 +102,15 @@ impl Client {
 
     pub(in crate::agent) fn provider(&self) -> ProviderKind {
         self.provider
+    }
+
+    /// Whether this ACP process is alive and between requests. Any queued frame means the
+    /// previous turn did not leave a clean boundary and the process must be replaced.
+    pub(in crate::agent) fn usable(&mut self) -> bool {
+        if !matches!(self.process.tree.child_mut().try_wait(), Ok(None)) {
+            return false;
+        }
+        matches!(self.process.receiver.try_recv(), Err(TryRecvError::Empty))
     }
 
     /// Opens a session in `directory` with the extensions' `mcp_servers` (none for discovery).

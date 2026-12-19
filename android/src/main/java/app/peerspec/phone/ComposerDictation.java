@@ -12,7 +12,10 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.text.TextWatcher;
+import android.view.Menu;
+import android.view.View;
 import android.widget.EditText;
+import android.widget.PopupMenu;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -40,6 +43,8 @@ final class ComposerDictation {
     };
     private SpeechRecognizer recognizer;
     private DictationDraft draft;
+    // No override asks the system recognizer to use the device language.
+    private String languageTag;
     private boolean applyingResult;
     private Phase phase = Phase.IDLE;
 
@@ -51,6 +56,21 @@ final class ComposerDictation {
         this.stateChanged = stateChanged;
         this.soundLevel = soundLevel;
         field.addTextChangedListener(draftWatcher);
+    }
+
+    void chooseLanguage(View microphone) {
+        if (active()) return;
+        PopupMenu popup = new PopupMenu(activity, microphone);
+        Menu menu = popup.getMenu();
+        menu.add(1, 1, 0, "Device language").setChecked(languageTag == null);
+        menu.add(1, 2, 1, "Serbian (srpski)").setChecked(languageTag != null);
+        menu.setGroupCheckable(1, true, true);
+        popup.setOnMenuItemClickListener(item -> {
+            languageTag = item.getItemId() == 2 ? "sr-RS" : null;
+            if (Build.VERSION.SDK_INT >= 30) microphone.setStateDescription(item.getTitle());
+            return true;
+        });
+        popup.show();
     }
 
     void begin(Runnable requestPermission) {
@@ -91,8 +111,12 @@ final class ComposerDictation {
                 }
                 @Override public void onError(int code) {
                     if (recognizer == session) fail(switch (code) {
-                        case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                                "Install an on-device speech pack for this language in Android settings.";
+                        case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
+                                "This phone’s speech service doesn’t support " + languageName()
+                                        + " offline. Hold the microphone to change language.";
+                        case SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                                "On-device dictation for " + languageName()
+                                        + " isn’t ready. Check the speech pack in Android settings.";
                         case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to dictate.";
                         case SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech recognized. Try again.";
                         case SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "The microphone is busy. Try again.";
@@ -127,10 +151,15 @@ final class ComposerDictation {
         }
     }
 
-    static Intent recognitionRequest() {
+    private String languageName() {
+        return languageTag == null ? "the device language" : "Serbian";
+    }
+
+    private Intent recognitionRequest() {
         Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        if (languageTag != null) request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag);
         if (Build.VERSION.SDK_INT >= 33) {
             request.putExtra(RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, false)
                     .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);

@@ -469,9 +469,8 @@ fn remove_workspace(
         if !eligible {
             return Ok(false);
         }
-        // An idle Claude Code process of the context works in this folder (SPEC-026 D10); it
-        // must not be reused in a folder moved away, and on Windows it would block the move.
-        core.claude_processes().stop(context_id);
+        // An idle provider must not keep using the old folder or block its move on Windows.
+        core.stop_context_processes(context_id);
         require_directory(path)?;
         match std::fs::rename(path, &removed) {
             Ok(()) => {}

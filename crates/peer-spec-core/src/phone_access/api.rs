@@ -24,12 +24,47 @@ const MAX_QUESTION_REQUEST_ID_BYTES: usize = 4096;
 const MAX_PHONE_ANSWER_BYTES: usize = 16 * 1024;
 const MAX_PHONE_ANSWERS_BYTES: usize = 32 * 1024;
 
+// A retained specification may still have readable history after it leaves the phone catalog.
+// Use the same visibility predicate for direct requests and the overview's set-based queries.
+pub(super) const VISIBLE_SPEC: &str = "s.available=1 AND (s.project_id IS NULL OR EXISTS(
+    SELECT 1 FROM projects p WHERE p.id=s.project_id AND p.opened=1))";
+
+fn require_visible_spec(db: &Connection, spec: &str) -> Result<(), WorkbenchError> {
+    let visible: bool = db.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM specifications s WHERE s.id=?1 AND {VISIBLE_SPEC})"),
+        [spec],
+        |row| row.get(0),
+    )?;
+    if !visible {
+        return Err(WorkbenchError::Unavailable(
+            "The specification is unavailable.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The request family exposed to an admitted phone. Unknown fields are refused so adding a
 /// field cannot silently broaden the network API.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Catalog,
+    Work,
+    Stop {
+        spec: String,
+        id: String,
+        run_id: String,
+    },
+    Changes {
+        spec: String,
+        id: String,
+    },
+    Diff {
+        spec: String,
+        id: String,
+        change_id: String,
+        path: String,
+    },
     Files {
         spec: String,
     },
@@ -42,6 +77,13 @@ enum Request {
         path: String,
         offset: usize,
         revision: Option<String>,
+    },
+    MessageImage {
+        spec: String,
+        id: String,
+        message_id: String,
+        revision: String,
+        offset: usize,
     },
     Discussions {
         spec: String,
@@ -69,6 +111,8 @@ enum Request {
         /// The validated document shown when a new conversation was started.
         #[serde(default)]
         document_path: Option<String>,
+        #[serde(default)]
+        attachments: Vec<super::images::Upload>,
     },
     AnswerQuestion {
         spec: String,
@@ -151,33 +195,69 @@ pub(super) fn dispatch_with_admission(
     let request: Request = serde_json::from_value(request).map_err(|_| {
         WorkbenchError::InvalidInput("The phone request is not a supported operation.".into())
     })?;
+    cancellation.check()?;
+    match &request {
+        Request::Catalog | Request::Work => {}
+        Request::Stop { spec, .. }
+        | Request::Changes { spec, .. }
+        | Request::Diff { spec, .. }
+        | Request::Files { spec }
+        | Request::Document { spec, .. }
+        | Request::Image { spec, .. }
+        | Request::MessageImage { spec, .. }
+        | Request::Discussions { spec, .. }
+        | Request::Thread { spec, .. }
+        | Request::ComposerOptions { spec, .. }
+        | Request::Send { spec, .. }
+        | Request::AnswerQuestion { spec, .. } => {
+            require_id(spec, "specification")?;
+            require_visible_spec(&*workbench.core.reads()?, spec)?;
+        }
+    }
     match request {
         Request::Catalog => catalog(workbench),
+        Request::Work => super::work::overview(workbench, cancellation),
+        Request::Stop { spec, id, run_id } => {
+            require_id(&id, "discussion")?;
+            require_id(&run_id, "agent run")?;
+            super::work::stop(workbench, &spec, &id, &run_id, admission)
+        }
+        Request::Changes { spec, id } => {
+            require_id(&id, "discussion")?;
+            super::work::changes(workbench, &spec, &id, cancellation)
+        }
+        Request::Diff { spec, id, change_id, path } => {
+            require_id(&id, "discussion")?;
+            require_id(&change_id, "change")?;
+            require_path(&path)?;
+            super::work::diff(workbench, &spec, &id, &change_id, &path, cancellation)
+        }
         Request::Files { spec } => {
-            require_id(&spec, "specification")?;
             files(workbench, &spec, cancellation)
         }
         Request::Document { spec, path } => {
-            require_id(&spec, "specification")?;
             require_path(&path)?;
             document(workbench, &spec, &path, cancellation)
         }
         Request::Image { spec, path, offset, revision } => {
-            require_id(&spec, "specification")?;
             require_path(&path)?;
             super::images::read(workbench, &spec, &path, offset, revision.as_deref(), cancellation)
         }
+        Request::MessageImage { spec, id, message_id, revision, offset } => {
+            require_id(&id, "discussion")?;
+            require_id(&message_id, "message")?;
+            super::images::read_message(
+                workbench, &spec, &id, &message_id, &revision, offset, cancellation,
+            )
+        }
         Request::Discussions { spec, after } => {
-            require_id(&spec, "specification")?;
             discussions(workbench, &spec, require_cursor(after)?.unwrap_or(0))
         }
         Request::Thread { spec, id, after } => {
-            require_id(&spec, "specification")?;
             require_id(&id, "discussion")?;
             thread(workbench, &spec, &id, require_cursor(after)?)
         }
         Request::ComposerOptions { spec, id } => {
-            require_id(&spec, "specification")?;
             if let Some(id) = &id {
                 require_id(id, "discussion")?;
             }
@@ -191,8 +271,8 @@ pub(super) fn dispatch_with_admission(
             mode,
             choice,
             document_path,
+            attachments,
         } => {
-            require_id(&spec, "specification")?;
             if let Some(id) = &id {
                 require_id(id, "discussion")?;
             }
@@ -219,6 +299,7 @@ pub(super) fn dispatch_with_admission(
                 mode,
                 choice,
                 document_path.as_deref(),
+                attachments,
                 admission,
             )
         }
@@ -230,7 +311,6 @@ pub(super) fn dispatch_with_admission(
             revision,
             answers,
         } => {
-            require_id(&spec, "specification")?;
             require_id(&id, "discussion")?;
             require_id(&run_id, "agent run")?;
             require_question_request_id(&request_id)?;
@@ -386,7 +466,6 @@ fn thread(
         Some(after) => workbench.message_page(conversation_id, after)?,
         None => workbench.latest_message_page(conversation_id)?,
     };
-    let next_after = page.messages.last().map(|message| message.ordinal);
     let run = match snapshot.active_run_id.as_deref().or(snapshot.latest_run_id.as_deref()) {
         Some(id) => workbench.find_agent_run(id)?,
         None => None,
@@ -399,70 +478,108 @@ fn thread(
     };
     // Only portable presentation data crosses the phone boundary. Approval details stay on the
     // computer; ordinary question metadata is included only after the originating run is checked.
-    let agent_activity = run.as_ref().and_then(|run| {
-        let phase = match run.status {
-            AgentRunStatus::Queued => "queued",
-            AgentRunStatus::Preparing => "preparing",
-            AgentRunStatus::Running if run.capacity_retry.is_some() => "retrying",
-            AgentRunStatus::Running => "running",
-            AgentRunStatus::Applying => "applying",
-            AgentRunStatus::WaitingForAnswers => {
-                if run.question_request.as_ref().is_some_and(|request| request.approval.is_some()) {
-                    "waiting_for_approval"
-                } else {
-                    "waiting_for_answer"
-                }
-            }
-            AgentRunStatus::Failed if !snapshot.latest_run_failure_dismissed => "failed",
-            AgentRunStatus::Interrupted if !snapshot.latest_run_failure_dismissed => "interrupted",
-            AgentRunStatus::Stopped => "stopped",
-            AgentRunStatus::Completed | AgentRunStatus::Failed | AgentRunStatus::Interrupted => {
-                return None;
-            }
-        };
-        let model = run.effective_model.as_ref().unwrap_or(&run.requested_model);
-        Some(json!({ "phase": phase, "provider": model.provider.display_name() }))
-    });
+    let agent_activity = run.as_ref()
+        .and_then(|run| super::work::activity(run, snapshot.latest_run_failure_dismissed))
+        .map(|(phase, provider)| json!({ "phase": phase, "provider": provider }));
+    let control = super::work::control(
+        workbench, specification_id, conversation_id, snapshot.active_run_id.as_deref(),
+    )?;
     let question = pending_question(workbench, specification_id, conversation_id, run.as_ref())?;
-    Ok(json!({
+    let preferences = crate::conversations::preferences::for_conversation(
+        &*workbench.core.reads()?,
+        conversation_id,
+    )?;
+    let data = json!({
         "title": snapshot.conversation.title,
-        "messages": page.messages.into_iter().map(|message| json!({
+        "commands_allowed": preferences.commands_allowed,
+        "messages": [],
+        "status": status,
+        "agent_activity": agent_activity,
+        "run_id": control.map(|(id, _)| id),
+        "stop_requested": control.is_some_and(|(_, requested)| requested),
+        "question": question.as_ref().map(phone_question),
+    });
+    fit_thread(data, page, after.is_none())
+}
+
+/// Keep a contiguous suffix for a latest read, or a prefix for a forward read. An oversized
+/// message is never skipped or returned partially. Cursors use actual ordinals, which can have gaps.
+fn fit_thread(
+    mut data: Value,
+    page: crate::conversations::MessagePage,
+    latest: bool,
+) -> Result<Value, WorkbenchError> {
+    let total = page.messages.len();
+    let set_cursors = |data: &mut Value, count: usize| {
+        let start = if latest { total - count } else { 0 };
+        let end = start + count;
+        data["after"] = json!(if start == 0 {
+            page.after
+        } else {
+            page.messages[start - 1].ordinal
+        });
+        data["next_after"] = json!(page.messages[start..end].last().map(|row| row.ordinal));
+        data["has_more"] = json!(page.has_more || end < total);
+    };
+    let mut messages = Vec::new();
+    let mut bytes = 0;
+    for count in 1..=total {
+        let message = &page.messages[if latest { total - count } else { count - 1 }];
+        let row = json!({
             "id": message.id,
             "ordinal": message.ordinal,
             "version": message.version,
             "author": message.actor,
             "text": message.body,
-        })).collect::<Vec<_>>(),
-        "status": status,
-        "agent_activity": agent_activity,
-        "question": question,
-        "after": page.after,
-        "next_after": next_after,
-        "has_more": page.has_more,
-    }))
+            "attachments": message.attachments.iter()
+                .map(super::images::message_attachment).collect::<Vec<_>>(),
+        });
+        // Only project rows up to the first that does not fit. The empty array already
+        // accounts for its two brackets, so each additional row needs just a comma.
+        bytes += super::encoded_size(&row)? + usize::from(count > 1);
+        set_cursors(&mut data, count);
+        let overhead = super::encoded_size(&super::Success {
+            ok: true,
+            data: &data,
+        })?;
+        if bytes + overhead > super::transport::MAX_RESPONSE_BYTES {
+            if messages.is_empty() {
+                return Err(WorkbenchError::Limit(
+                    "This message is too large for the phone.".into(),
+                ));
+            }
+            break;
+        }
+        messages.push(row);
+    }
+    if latest {
+        messages.reverse();
+    }
+    set_cursors(&mut data, messages.len());
+    data["messages"] = Value::Array(messages);
+    Ok(data)
 }
 
 /// Returns one ordinary unanswered question without forwarding approval or secret metadata to a
 /// paired phone. The current personal turn wins; asynchronous questions from older personal runs
 /// remain answerable after their originating run has settled.
-fn pending_question(
+pub(super) fn pending_question(
     workbench: &Workbench,
     specification_id: &str,
     conversation_id: &str,
     run: Option<&crate::agent::AgentRun>,
-) -> Result<Option<Value>, WorkbenchError> {
+) -> Result<Option<AgentQuestionDraft>, WorkbenchError> {
     let current_run_id = run.and_then(|run| {
         (run.conversation_id == conversation_id
             && run.specification_id.as_deref() == Some(specification_id))
         .then_some(run.run_id.as_str())
     });
-    let draft = workbench.first_agent_question_draft_for_conversation(
+    workbench.first_agent_question_draft_for_conversation(
         conversation_id,
         specification_id,
         current_run_id,
         ordinary_pending_question,
-    )?;
-    Ok(draft.as_ref().map(phone_question))
+    )
 }
 
 fn ordinary_pending_question(draft: &AgentQuestionDraft) -> bool {
@@ -617,7 +734,7 @@ fn composer_options(
     specification_id: &str,
     conversation_id: Option<&str>,
 ) -> Result<Value, WorkbenchError> {
-    let (selection, editing_allowed) = match conversation_id {
+    let (selection, editing_allowed, commands_allowed) = match conversation_id {
         Some(id) => {
             let conversation = workbench.read_conversation(id)?;
             if conversation.specification_id.as_deref() != Some(specification_id) {
@@ -626,9 +743,18 @@ fn composer_options(
                 ));
             }
             let state = workbench.composer_state(id)?;
-            (state.selection, Some(state.agent_mode_unavailable.is_none()))
+            (
+                state.selection,
+                Some(state.agent_mode_unavailable.is_none()),
+                state.commands_allowed,
+            )
         }
-        None => (workbench.new_specification_composer_selection(specification_id)?, None),
+        // New phone drafts use new_draft_preferences, which never carries a discussion grant.
+        None => (
+            workbench.new_specification_composer_selection(specification_id)?,
+            None,
+            crate::conversations::ComposerPreferences::default().commands_allowed,
+        ),
     };
     let models = selectable_models(workbench, None)?;
     let configured_selection = selection.as_ref().map(|selection| json!({
@@ -664,6 +790,7 @@ fn composer_options(
         "selection": selection,
         "configured_selection": configured_selection,
         "editing_allowed": editing_allowed,
+        "commands_allowed": commands_allowed,
         "chat_available": true,
     }))
 }
@@ -677,6 +804,7 @@ fn send(
     mode: SendMode,
     choice: Option<PhoneChoice>,
     document_path: Option<&str>,
+    uploads: Vec<super::images::Upload>,
     admission: Option<&dyn SubmissionAdmission>,
 ) -> Result<Value, WorkbenchError> {
     if matches!(mode, SendMode::Chat) && choice.is_some() {
@@ -697,6 +825,7 @@ fn send(
             ));
         }
     }
+    let uploads = super::images::inspect_uploads(uploads)?;
     let content_digest = phone_content_digest(
         specification_id,
         conversation_id,
@@ -704,6 +833,7 @@ fn send(
         text,
         choice.as_ref(),
         document_path,
+        &uploads,
     );
     let selected = choice.as_ref().map(PhoneChoice::defaults).transpose()?;
     // A replay must not touch the source again: the original message already owns its frozen
@@ -724,6 +854,35 @@ fn send(
         SendMode::Chat => ComposerRecipient::Chat,
     };
     let owner = DiscussionOwner::specification(specification_id);
+    let mut attachments = Vec::with_capacity(uploads.len());
+    if !uploads.is_empty() {
+        // Keep object I/O outside the writer. As for desktop drafts, a later refusal leaves
+        // only an unreferenced object for the existing sweep, never a readable attachment.
+        {
+            let reads = workbench.core.reads()?;
+            owner.require_available(&reads)?;
+            let visibility = match conversation_id {
+                Some(id) => {
+                    let conversation = crate::conversations::required_conversation(&reads, id)?;
+                    if conversation.specification_id.as_deref() != Some(specification_id) {
+                        return Err(WorkbenchError::Unavailable(
+                            "The discussion is not in this specification.".into(),
+                        ));
+                    }
+                    conversation.visibility
+                }
+                None => crate::conversations::DiscussionVisibility::Everyone,
+            };
+            if let Some(reason) = crate::attachments::unavailable(&reads, Some(specification_id), visibility)? {
+                return Err(crate::attachments::attachments_refusal(reason));
+            }
+        }
+        for upload in uploads {
+            drop(admission.map(SubmissionAdmission::acquire).transpose()?);
+            workbench.core.objects().install(&upload.candidate.digest, &upload.bytes)?;
+            attachments.push(upload.candidate);
+        }
+    }
     let mut draft = PhoneBuiltDraft {
         workbench,
         specification_id,
@@ -732,6 +891,7 @@ fn send(
         text,
         selected,
         document_context,
+        attachments,
     };
     let receipt = workbench.submit_built_from_phone(
         SubmissionAction {
@@ -786,6 +946,7 @@ struct PhoneBuiltDraft<'a> {
     text: &'a str,
     selected: Option<InlineChatDefaults>,
     document_context: Option<crate::plugins::ask_context::ViewerRequestContext>,
+    attachments: Vec<crate::attachments::Candidate>,
 }
 
 impl BuiltDraft for PhoneBuiltDraft<'_> {
@@ -794,6 +955,8 @@ impl BuiltDraft for PhoneBuiltDraft<'_> {
         state: &WriterSection<'_>,
         transaction: &Connection,
     ) -> Result<(String, i64), WorkbenchError> {
+        // The project may have closed while preparing attachments or document context.
+        require_visible_spec(transaction, self.specification_id)?;
         if let Some(selected) = &self.selected {
             let selectable = selectable_models(self.workbench, Some(state))?;
             if !selectable.iter().any(|model| {
@@ -816,11 +979,23 @@ impl BuiltDraft for PhoneBuiltDraft<'_> {
             self.text,
             self.selected.as_ref(),
         )?;
+        let holder = crate::attachments::Holder::Draft {
+            draft_id: &draft_id,
+            revision,
+        };
+        if !self.attachments.is_empty() {
+            let draft = crate::conversations::required_draft(transaction, &draft_id)?;
+            if let Some(reason) = crate::attachments::unavailable(
+                transaction, draft.specification_id.as_deref(), draft.visibility,
+            )? {
+                return Err(crate::attachments::attachments_refusal(reason));
+            }
+            let files = self.attachments.iter()
+                .map(|candidate| crate::attachments::record(transaction, candidate))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::attachments::append(transaction, holder, &files)?;
+        }
         if let Some(context) = &self.document_context {
-            let holder = crate::attachments::Holder::Draft {
-                draft_id: &draft_id,
-                revision,
-            };
             let existing = crate::plugins::ask_context::list(transaction, holder)?;
             match existing.as_slice() {
                 [] => crate::plugins::ask_context::append(transaction, holder, &[context.clone()])?,
@@ -845,13 +1020,14 @@ impl BuiltDraft for PhoneBuiltDraft<'_> {
 }
 
 /// Binds a retry identity to every semantic input that can change the resulting submission.
-fn phone_content_digest(
+fn phone_content_digest<'a>(
     specification_id: &str,
     conversation_id: Option<&str>,
     mode: &SendMode,
     text: &str,
     choice: Option<&PhoneChoice>,
     document_path: Option<&str>,
+    uploads: impl IntoIterator<Item = &'a super::images::CheckedUpload>,
 ) -> String {
     let mode = match mode {
         SendMode::Explain => "explain",
@@ -878,6 +1054,17 @@ fn phone_content_digest(
     }
     if let Some(path) = document_path {
         for value in ["document-path", path] {
+            bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(value.as_bytes());
+        }
+    }
+    for upload in uploads {
+        // Unnamed photos retain the exact existing retry identity, including across upgrades.
+        let kind = if upload.name.is_some() { "file" } else { "image" };
+        for value in std::iter::once(kind)
+            .chain(upload.name.as_deref())
+            .chain(std::iter::once(upload.candidate.digest.as_str()))
+        {
             bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
             bytes.extend_from_slice(value.as_bytes());
         }
@@ -957,7 +1144,7 @@ fn require_id(value: &str, label: &str) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-fn require_path(value: &str) -> Result<(), WorkbenchError> {
+pub(super) fn require_path(value: &str) -> Result<(), WorkbenchError> {
     let invalid_component = value
         .split('/')
         .any(|component| component.is_empty() || component == "." || component == "..");
@@ -1050,6 +1237,67 @@ mod tests {
             image_input: InputSupport::Supported,
             resolved_id: None,
         }
+    }
+
+    #[test]
+    fn phone_thread_splits_escaped_messages_at_real_ordinals_in_both_directions() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut page = app.latest_message_page(&fixture.conversation_id).unwrap();
+        let mut row = page.messages.remove(0);
+        // Raw bodies fit together. Quoting and the UTF-8 encoding put the pair over budget.
+        row.body = "é\"".repeat(550_000);
+        page.after = 6;
+        page.messages = [9_i64, 31]
+            .map(|ordinal| {
+                let mut message = row.clone();
+                message.id = ordinal.to_string();
+                message.ordinal = ordinal;
+                message
+            })
+            .into();
+        let data = json!({"title": "Review", "messages": []});
+        let latest = super::fit_thread(data.clone(), page.clone(), true).unwrap();
+        let first = super::fit_thread(data.clone(), page.clone(), false).unwrap();
+        assert_eq!(first["after"], 6);
+        assert_eq!(first["next_after"], 9);
+        assert_eq!(first["has_more"], true);
+        assert_eq!(first["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(first["messages"][0]["ordinal"], 9);
+        assert_eq!(first["messages"][0]["text"], row.body);
+        assert_eq!(latest["after"], first["next_after"]);
+        assert_eq!(latest["next_after"], 31);
+        assert_eq!(latest["has_more"], false);
+        assert_eq!(latest["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(latest["messages"][0]["ordinal"], 31);
+        page.after = 9;
+        page.messages.remove(0);
+        assert_eq!(super::fit_thread(data, page, false).unwrap(), latest);
+    }
+
+    #[test]
+    fn phone_thread_counts_the_envelope_and_refuses_an_indivisible_message() {
+        use crate::phone_access::{success_response, transport::MAX_RESPONSE_BYTES};
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut page = app.latest_message_page(&fixture.conversation_id).unwrap();
+        let data = json!({"title": "Review", "messages": []});
+        page.messages[0].body.clear();
+        let empty = super::fit_thread(data.clone(), page.clone(), true).unwrap();
+        let overhead = success_response(empty).len();
+        page.messages[0].body = "x".repeat(MAX_RESPONSE_BYTES - overhead);
+        let exact = super::fit_thread(data.clone(), page.clone(), true).unwrap();
+        assert_eq!(success_response(exact).len(), MAX_RESPONSE_BYTES);
+        page.messages[0].body.push('x');
+        assert!(matches!(
+            super::fit_thread(data, page, true),
+            Err(WorkbenchError::Limit(_))
+        ));
+        let failure = success_response(json!({"source": "x".repeat(MAX_RESPONSE_BYTES)}));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&failure).unwrap(),
+            json!({"ok": false, "error": "limit reached"})
+        );
     }
 
     #[test]
@@ -1396,22 +1644,22 @@ mod tests {
 
     #[test]
     fn phone_digest_binds_target_mode_and_text() {
-        let first = phone_content_digest("spec", None, &SendMode::Explain, "same", None, None);
+        let first = phone_content_digest("spec", None, &SendMode::Explain, "same", None, None, None);
         assert_ne!(
             first,
-            phone_content_digest("other", None, &SendMode::Explain, "same", None, None)
+            phone_content_digest("other", None, &SendMode::Explain, "same", None, None, None)
         );
         assert_ne!(
             first,
-            phone_content_digest("spec", None, &SendMode::Refine, "same", None, None)
+            phone_content_digest("spec", None, &SendMode::Refine, "same", None, None, None)
         );
         assert_ne!(
             first,
-            phone_content_digest("spec", Some("thread"), &SendMode::Explain, "same", None, None)
+            phone_content_digest("spec", Some("thread"), &SendMode::Explain, "same", None, None, None)
         );
         assert_ne!(
             first,
-            phone_content_digest("spec", None, &SendMode::Explain, "changed", None, None)
+            phone_content_digest("spec", None, &SendMode::Explain, "changed", None, None, None)
         );
         let explicit = super::PhoneChoice {
             provider: "fake".into(),
@@ -1419,11 +1667,11 @@ mod tests {
             effort: "standard".into(),
         };
         let chosen =
-            phone_content_digest("spec", None, &SendMode::Explain, "same", Some(&explicit), None);
+            phone_content_digest("spec", None, &SendMode::Explain, "same", Some(&explicit), None, None);
         assert_ne!(first, chosen);
         assert_eq!(
             first,
-            phone_content_digest("spec", None, &SendMode::Explain, "same", None, None)
+            phone_content_digest("spec", None, &SendMode::Explain, "same", None, None, None)
         );
         let with_document = phone_content_digest(
             "spec",
@@ -1432,6 +1680,7 @@ mod tests {
             "same",
             None,
             Some("README.md"),
+            None,
         );
         assert_ne!(first, with_document);
         assert_eq!(
@@ -1443,6 +1692,7 @@ mod tests {
                 "same",
                 None,
                 Some("README.md"),
+                None,
             )
         );
         assert_ne!(
@@ -1454,6 +1704,7 @@ mod tests {
                 "same",
                 None,
                 Some("other.md"),
+                None,
             )
         );
         let mut different_effort = explicit.clone();
@@ -1466,6 +1717,7 @@ mod tests {
                 &SendMode::Explain,
                 "same",
                 Some(&different_effort),
+                None,
                 None,
             )
         );
@@ -1575,6 +1827,44 @@ mod tests {
     }
 
     #[test]
+    fn phone_retained_ids_do_not_grant_access_to_a_closed_project() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let db = fixture.database();
+        let spec = &fixture.specification_id;
+        let discussion = &fixture.conversation_id;
+        let thread = json!({"op":"thread", "spec":spec, "id":discussion});
+        assert!(super::dispatch(&app, thread.clone()).is_ok());
+
+        db.execute(
+            "INSERT INTO projects(id,identity,path,label,roots,ordinal,trust,opened)
+             VALUES('closed','closed',?1,'Closed','[]',0,'Untrusted',0)",
+            [fixture.root.to_str().unwrap()],
+        )
+        .unwrap();
+        db.execute("UPDATE specifications SET project_id='closed' WHERE id=?1", [spec])
+            .unwrap();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        for request in [
+            thread.clone(),
+            json!({"op":"discussions", "spec":spec}),
+            json!({"op":"files", "spec":spec}),
+            json!({"op":"document", "spec":spec, "path":"README.md"}),
+            json!({"op":"composer_options", "spec":spec, "id":discussion}),
+            json!({"op":"send", "spec":spec, "id":discussion, "request_id":request_id,
+                   "text":"Keep this local.", "mode":"chat"}),
+        ] {
+            assert!(matches!(
+                super::dispatch(&app, request),
+                Err(WorkbenchError::Unavailable(_))
+            ));
+        }
+        assert!(app.submission_receipt(&request_id).unwrap().is_none());
+        db.execute("UPDATE projects SET opened=1 WHERE id='closed'", []).unwrap();
+        assert!(super::dispatch(&app, thread).is_ok());
+    }
+
+    #[test]
     fn phone_chat_posts_once_without_an_agent_and_keeps_the_phone_fence() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
@@ -1595,6 +1885,16 @@ mod tests {
 
         let posted = super::dispatch(&app, request.clone()).unwrap();
         let thread = posted["id"].as_str().unwrap();
+        let commands_allowed = |op: &str, id: Option<&str>| {
+            let payload = super::dispatch(
+                &app,
+                json!({"op":op, "spec":fixture.specification_id, "id":id}),
+            ).unwrap();
+            payload["commands_allowed"].as_bool().unwrap()
+        };
+        assert!(!commands_allowed("composer_options", None));
+        assert!(!commands_allowed("composer_options", Some(thread)));
+        assert!(!commands_allowed("thread", Some(thread)));
         assert_eq!(super::dispatch(&app, request.clone()).unwrap(), posted);
         assert_eq!(app.list_messages(thread, 0).unwrap().len(), 1);
         assert!(app.list_agent_runs(thread).unwrap().is_empty());
@@ -1611,6 +1911,9 @@ mod tests {
             let state = app.writer().unwrap();
             crate::conversations::preferences::allow_commands(&state.store.connection, thread).unwrap();
         }
+        assert!(commands_allowed("composer_options", Some(thread)));
+        assert!(commands_allowed("thread", Some(thread)));
+        assert!(!commands_allowed("composer_options", None));
         let mut with_agent = follow_up.clone();
         with_agent["mode"] = json!("explain");
         assert!(matches!(

@@ -34,8 +34,9 @@
         <a href="extensions.html">Agents &amp; plugins</a>
       </div>
       <div class="nav-resources">
+        <a href="android.html">Android</a>
         <a href="research.html">Compare tools</a>
-        <a href="plugins.html">Docs</a>
+        <a href="docs.html">Docs</a>
         <a href="download.html" class="nav-download">Download</a>
       </div>
     </nav>
@@ -54,7 +55,8 @@
     <header class="page-lead wrap design-lead" id="web-design">
       <div>
         <h1>Refine a web design with your agent.</h1>
-        <p class="lede">Open an HTML file from your specification in PeerSpec. Use <strong>Point</strong> to select a heading, button or field, then ask your agent to change it. The request carries the element and a picture of where it sits on the page.</p>
+        <p class="lede">In PeerSpec, you can refine an HTML prototype alongside the requirements. To start from scratch, type <code>/design</code> followed by a description of the screen in a specification discussion.</p>
+        <p>In the desktop app, open the HTML file and choose <strong>Design → Point</strong>. Select an element and describe the change. Your agent gets the element and a screenshot of its surroundings.</p>
       </div>
       <div class="design-window" id="feedback-title">
         <picture class="workspace-header-capture prototype-only">
@@ -63,6 +65,7 @@
         </picture>
         <div class="design-window-bar request-only"><span>Agent request in PeerSpec</span><code>index.html</code></div>
         <figure class="prototype prototype-only" id="homepage-preview" aria-label="Homepage HTML prototype">
+          <figcaption class="prototype-hint">Demo · Select the outlined heading</figcaption>
           <div class="prototype-mast"><span class="brand"><img src="assets/passage-pin.webp" width="24" height="24" alt="">PeerSpec</span></div>
           <div class="prototype-body">
             <div class="prototype-intro">
@@ -143,7 +146,7 @@
       <div class="comparison-intro">
         <div>
           <h2 id="variations-title">Compare design variations</h2>
-          <p>Choose <strong>Variations</strong> from a selected element’s menu in PeerSpec. Use the arrows above the design to compare your agent’s three layouts, then choose <strong>Keep this</strong> to apply one.</p>
+          <p>In PeerSpec, choose <strong>Variations</strong> on a selected element to ask your agent for alternatives. In this demo, the arrows cycle through three layouts. <strong>Keep this</strong> previews your choice.</p>
         </div>
       </div>
       <div class="variation-workspace">
@@ -200,7 +203,7 @@
       <h2 id="decisions-title">Design across screens</h2>
       <dl>
         <div><dt>Connect screens into a flow</dt><dd>Link HTML screens on the design canvas and use <strong>Play</strong> to follow the path between them. The prototype lives alongside the specification in your repository.</dd></div>
-        <div><dt>Start from a requirement</dt><dd>Use <code>/design</code> in a specification discussion to ask your own agent for a first draft. PeerSpec supports ChatGPT, Claude Code and OpenCode.</dd></div>
+        <div><dt>Choose the agent</dt><dd>You can work on a design with <a href="docs.html#provider">ChatGPT, Claude Code or OpenCode</a>. The HTML stays in your project when you switch providers.</dd></div>
       </dl>
     </section>
   </main>

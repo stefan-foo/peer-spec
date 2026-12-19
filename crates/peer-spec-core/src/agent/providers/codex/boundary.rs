@@ -4,6 +4,7 @@
 use super::policy;
 use crate::WorkbenchError;
 use crate::agent::extensions::McpTransport;
+use crate::agent::tools::SERVER_NAME;
 use crate::agent::{
     AgentConfiguration,
     capture::SessionPlace,
@@ -208,7 +209,7 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
     let mut value = value.clone();
     let object = value.as_object_mut().ok_or_else(refused)?;
     object.remove("effectiveSettingsDigest");
-    object.remove("extension_mcp_servers");
+    let servers = object.remove("extension_mcp_servers");
     let config = object
         .get_mut("configuration")
         .and_then(Value::as_object_mut)
@@ -235,7 +236,98 @@ fn security_request(value: &Value) -> Result<Value, WorkbenchError> {
                 || PER_TURN_OVERRIDES.contains(&key)
         })
     });
+    compare_tool_settings(overrides, servers.as_ref())?;
     Ok(value)
+}
+
+/// Compare the generated TOML locally, including records from earlier builds. The
+/// workbench binds its own authenticated tools on a new loopback port on every
+/// launch. Only that port and matching extension bridge references may vary.
+/// Neither the persisted record nor the arguments sent to Codex are rewritten.
+fn compare_tool_settings(
+    overrides: &mut [Value],
+    servers: Option<&Value>,
+) -> Result<(), WorkbenchError> {
+    let servers = match servers {
+        None => &[][..],
+        Some(list) => list.as_array().ok_or_else(refused)?.as_slice(),
+    };
+    let own = servers.iter().any(is_workbench_server);
+    let mut endpoint = None;
+    for entry in overrides.iter_mut() {
+        let key = entry[0].as_str().ok_or_else(refused)?;
+        let grouped = key == "mcp_servers";
+        if !grouped && !(own && key.strip_prefix("mcp_servers.") == Some(SERVER_NAME)) {
+            continue;
+        }
+        entry[1] = server_table(&entry[1])?;
+        if !own {
+            continue;
+        }
+        let server = if grouped {
+            &mut entry[1][SERVER_NAME]
+        } else {
+            &mut entry[1]
+        };
+        let url = server["url"].as_str().ok_or_else(refused)?;
+        let port = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|address| address.strip_suffix("/mcp"))
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .ok_or_else(refused)?;
+        if url != format!("http://127.0.0.1:{port}/mcp")
+            || server["bearer_token_env_var"] != crate::agent::extensions::TOOLS_TOKEN_VARIABLE
+            || endpoint.is_some()
+        {
+            return Err(refused());
+        }
+        endpoint = Some(url.to_owned());
+        server["url"] = Value::Null;
+    }
+    if !own {
+        return Ok(());
+    }
+    let endpoint = endpoint.ok_or_else(refused)?;
+    for server in servers {
+        let Some(name) = server["name"]
+            .as_str()
+            .filter(|s| s.starts_with("peerspec-"))
+        else {
+            continue;
+        };
+        for entry in overrides.iter_mut() {
+            let settings = if entry[0] == "mcp_servers" {
+                entry[1].get_mut(name).ok_or_else(refused)?
+            } else if entry[0] == format!("mcp_servers.{name}") {
+                entry[1] = server_table(&entry[1])?;
+                &mut entry[1]
+            } else {
+                continue;
+            };
+            if settings["env"]["PEER_SPEC_TOOLS_URL"] == endpoint {
+                settings["env"]["PEER_SPEC_TOOLS_URL"] = Value::Null;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_workbench_server(server: &Value) -> bool {
+    server["name"] == SERVER_NAME && server["transport"] == "http"
+}
+
+fn server_table(text: &Value) -> Result<Value, WorkbenchError> {
+    let text = text.as_str().ok_or_else(refused)?;
+    let mut parsed: toml::Table =
+        toml::from_str(&format!("servers = {text}")).map_err(|_| refused())?;
+    let Some(toml::Value::Table(table)) = parsed.remove("servers") else {
+        return Err(refused());
+    };
+    if !parsed.is_empty() {
+        return Err(refused());
+    }
+    Ok(serde_json::to_value(table)?)
 }
 
 /// Omits extension overrides explicitly recorded by this app and the Full access transition.
@@ -259,6 +351,7 @@ fn replacement_boundary(
         .as_array()
         .ok_or_else(refused)?
         .iter()
+        .filter(|server| !is_workbench_server(server))
         .map(|server| {
             server["name"]
                 .as_str()
@@ -282,17 +375,10 @@ fn replacement_boundary(
         if entry[0] != "mcp_servers" {
             continue;
         }
-        let text = entry[1].as_str().ok_or_else(refused)?;
-        let mut parsed: toml::Table =
-            toml::from_str(&format!("servers = {text}")).map_err(|_| refused())?;
-        let table = parsed
-            .get_mut("servers")
-            .and_then(toml::Value::as_table_mut)
-            .ok_or_else(refused)?;
+        let table = entry[1].as_object_mut().ok_or_else(refused)?;
         for name in &names {
             table.remove(*name);
         }
-        entry[1] = serde_json::to_value(table)?;
     }
     Ok(value)
 }
@@ -302,6 +388,74 @@ mod project_write_tests {
     use super::*;
     use crate::agent::extensions::AgentExtensions;
     use crate::agent::repository::RepositoryContext;
+
+    #[test]
+    fn reopening_only_ignores_the_authenticated_workbench_port() {
+        use crate::agent::extensions::McpServer;
+
+        for enabled in [false, true] {
+            let request = |url: &str| {
+                let mut overrides = if enabled {
+                    Vec::new()
+                } else {
+                    vec![("mcp_servers".into(), "{}".into())]
+                };
+                let servers = [
+                    McpServer {
+                        name: SERVER_NAME.into(),
+                        transport: McpTransport::Http {
+                            url: url.into(),
+                            token: "fixture".into(),
+                        },
+                    },
+                    McpServer {
+                        name: "peerspec-flow".into(),
+                        transport: McpTransport::Stdio {
+                            command: "flow".into(),
+                            args: vec!["--host-session".into()],
+                            host_url: Some(url.into()),
+                        },
+                    },
+                ];
+                policy::add_mcp_servers(&mut overrides, &servers, enabled).unwrap();
+                json!({"configuration":{},"overrides":overrides,"extension_mcp_servers":[
+                    {"name":SERVER_NAME,"transport":"http"},
+                    {"name":"peerspec-flow","command":"flow","args":["--host-session"]}
+                ]})
+            };
+            let previous = Boundary {
+                requested: request("http://127.0.0.1:12345/mcp"),
+                input_version: 1,
+                effective: json!({}),
+                instruction_sources: Vec::new(),
+            };
+            let mut next = request("http://127.0.0.1:12346/mcp");
+            assert!(!previous.needs_replacement(&next).unwrap());
+            assert!(
+                previous
+                    .needs_replacement(&request("http://192.0.2.1:12346/mcp"))
+                    .is_err()
+            );
+            assert!(
+                previous
+                    .needs_replacement(&request("http://127.0.0.1:12346/other"))
+                    .is_err()
+            );
+            next["overrides"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(["mcp_servers.user", "{command=\"user\"}"]));
+            assert!(previous.needs_replacement(&next).is_err());
+            let mut changed_auth = request("http://127.0.0.1:12346/mcp");
+            changed_auth["overrides"][0][1] = json!(
+                changed_auth["overrides"][0][1]
+                    .as_str()
+                    .unwrap()
+                    .replace("PEER_SPEC_TOOLS_TOKEN", "OTHER")
+            );
+            assert!(previous.needs_replacement(&changed_auth).is_err());
+        }
+    }
 
     #[test]
     fn direct_project_permissions_are_scoped_and_refuse_an_old_context() {

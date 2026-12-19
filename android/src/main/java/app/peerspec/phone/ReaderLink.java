@@ -18,7 +18,9 @@ record ReaderLink(String document, String fragment, String external) {
         try {
             if (anchor.hasAttr("data-ps-external")) {
                 String address = anchor.attr("data-ps-external");
-                if (address.getBytes(StandardCharsets.UTF_8).length > 2048) return null;
+                // The preview must not hide or reorder characters in the address copied to the clipboard.
+                if (address.getBytes(StandardCharsets.UTF_8).length > 2048
+                        || address.codePoints().anyMatch(c -> Character.getType(c) == Character.FORMAT)) return null;
                 URI uri = new URI(address);
                 boolean web = "https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme());
                 boolean mail = "mailto".equalsIgnoreCase(uri.getScheme()) && uri.isOpaque()

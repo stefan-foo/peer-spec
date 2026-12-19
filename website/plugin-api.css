@@ -30,6 +30,28 @@
 .plugin-overview caption { text-align: left; padding-block: .8rem .4rem; font-weight: 650; }
 .plugin-overview table { margin-bottom: 1.15rem; }
 .plugin-guide .plugin-overview th:first-child { width: 43%; }
+
+.app-guide { row-gap: 0; }
+.app-guide > header, .app-guide > article { grid-column: 2; }
+.app-guide > header h1 { font-size: clamp(2.5rem, 4.6vw, 4.2rem); }
+.app-guide .lede { margin-top: 1rem; max-width: 64ch; }
+.app-guide .guide-index { grid-area: 1 / 1 / 3 / 2; }
+.app-guide .guide-sections { margin-bottom: 1rem; }
+.app-guide section { scroll-margin-block-start: 1.5rem; }
+.app-guide article h2 { margin-block: 0 .8rem; }
+.app-guide section:first-child { margin-top: 2.5rem; }
+.app-guide section + section { margin-top: 3rem; }
+.guide-step { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .6rem 2rem; align-items: center; }
+.guide-step p:first-child { margin-top: 0; }
+.guide-step p:last-child { margin-bottom: 0; }
+.app-guide .capture { margin: 1.3rem 0; }
+.app-guide .guide-step .capture { margin: 0 auto; }
+.app-guide .guide-question { width: min(100%, 28rem); }
+.app-guide .guide-project :is(a, img) { border-radius: 3.5% / 5%; }
+.app-guide :is(.wide-capture, .guide-question) img { border: 1px solid var(--rule); }
+@media (max-height: 35rem) {
+  .app-guide .guide-index { position: static; }
+}
 @media (max-width: 52rem) {
   .plugin-guide { display: block; width: min(var(--article-width), calc(100% - 2 * var(--gutter))); }
   .guide-index { position: static; margin-bottom: 1.8rem; }
@@ -40,6 +62,13 @@
   .guide-index:has(.guide-sections) > ul > li > ul { border: 0; padding: 0; }
   .guide-index .guide-sections { display: flex; flex-wrap: wrap; column-gap: 1.25rem; max-width: 48rem; }
   .guide-sections a { min-height: 2.75rem; }
+  .app-guide .guide-index { margin: 1.25rem 0 0; padding-block: .45rem; border-block: 1px solid var(--rule); }
+  .app-guide .guide-index :is(p, a[aria-current]) { display: none; }
+  .app-guide .guide-sections, .app-guide .guide-index > ul > li:last-child {
+    display: grid; grid-template-columns: 1fr 1.15fr; column-gap: .75rem; margin: 0;
+  }
+  .app-guide .guide-index a { min-height: 2.75rem; }
+  .app-guide section:first-child { margin-top: 1.8rem; }
 }
 @media (max-width: 35rem) {
   .plugin-guide article :is(td,th) { padding-inline: .4rem; }

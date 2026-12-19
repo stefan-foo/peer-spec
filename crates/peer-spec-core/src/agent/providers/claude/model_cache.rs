@@ -39,6 +39,9 @@ const ENTRY_LIMIT: usize = 32;
 pub(crate) struct ClaudeModelCache {
     digests: ProgramDigests,
     entries: Mutex<HashMap<CacheKey, ModelObservation<ClaudeModels>>>,
+    /// Version output already verified for an unchanged executable. Authentication is not part
+    /// of this cache and is still read by every turn.
+    versions: Mutex<HashMap<ProgramIdentity, String>>,
     /// The program [`Self::known`] last resolved, so a lookup checks it with one metadata read
     /// instead of resolving the executable again. A leaf lock held only to read or replace it.
     known_program: Mutex<Option<KnownProgram>>,
@@ -78,6 +81,53 @@ pub(in crate::agent) enum Freshness {
 }
 
 impl ClaudeModelCache {
+    /// Reuse the identity established at readiness, refusing a change before launch.
+    pub(super) fn program(&self, executable: &Path) -> Result<ProgramIdentity, WorkbenchError> {
+        self.digests.memoized(executable).ok_or_else(|| {
+            crate::agent::unavailable("Claude Code changed after its readiness check. Try again.")
+        })
+    }
+
+    /// Checks that Claude Code is ready while reusing only the version of the unchanged program.
+    /// The sign-in status is queried on every call because authentication can change in place.
+    pub(in crate::agent) fn require_ready(
+        &self,
+        settings: &ClaudeCodeSettings,
+        cwd: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<PathBuf, WorkbenchError> {
+        let status = executable::status(settings, cwd, cancellation, self)?;
+        match (status.state, status.executable_path) {
+            (InstallState::Ready, Some(executable)) => Ok(PathBuf::from(executable)),
+            (state, _) => Err(executable::refusal(&state)),
+        }
+    }
+
+    /// Only cache a successful read of the same program we identified before
+    /// spawning it. Never run a subprocess under the version map lock.
+    pub(super) fn version(
+        &self,
+        executable: &Path,
+        read: impl FnOnce() -> Result<String, WorkbenchError>,
+    ) -> Result<String, WorkbenchError> {
+        let identity = self.digests.identity(executable, "Claude Code")?;
+        if let Some(version) = crate::execution::recover_lock(&self.versions).get(&identity) {
+            return Ok(version.clone());
+        }
+        let version = read()?;
+        if self.digests.memoized(executable).as_ref() != Some(&identity) {
+            return Err(crate::agent::unavailable(
+                "The Claude Code executable changed during the version check. Try again.",
+            ));
+        }
+        let mut versions = crate::execution::recover_lock(&self.versions);
+        if versions.len() >= ENTRY_LIMIT {
+            versions.clear();
+        }
+        versions.insert(identity, version.clone());
+        Ok(version)
+    }
+
     /// The models of `executable`, discovering them in `cwd` (temporary files in `scratch`) unless
     /// `freshness` allows a cached outcome for the same key. Fails only on a stop or when the
     /// program cannot be identified.

@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 /// ALPN selected by the phone endpoint. It is intentionally separate from LAN collaboration.
 pub(crate) const ALPN: &[u8] = b"peerspec-phone/1";
 
-/// TLS handshake and one request must complete within this interval.
+/// Deadline for the handshake, ordinary requests, or each chunk of an admitted upload.
 const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
+const UPLOAD_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The request body is a single JSON value with a bounded size.
 pub(crate) const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -131,14 +132,32 @@ impl Connection {
         PairingExporter::of_connection(&self.connection)
     }
 
-    /// Reads exactly one bounded length-prefixed JSON payload.
-    pub(crate) fn read_request(&mut self) -> Result<Vec<u8>, TransportError> {
+    /// Pairing and ordinary requests stay small. Photos and named files share a single
+    /// transfer budget. Reserve it before allocating and recheck the lease between reads.
+    pub(crate) fn read_request(
+        &mut self,
+        mut admit_upload: impl FnMut() -> bool,
+    ) -> Result<Vec<u8>, TransportError> {
         let deadline = Instant::now() + OPERATION_DEADLINE;
         let mut prefix = [0; 4];
         self.read_exact(&mut prefix, deadline)?;
         let size = u32::from_be_bytes(prefix) as usize;
-        if size == 0 || size > MAX_REQUEST_BYTES {
+        if size == 0 || size > MAX_REQUEST_BYTES + super::images::MAX_ENCODED_BYTES {
             return Err(TransportError::LimitExceeded);
+        }
+        if size > MAX_REQUEST_BYTES {
+            if !admit_upload() {
+                return Err(TransportError::LimitExceeded);
+            }
+            let end = Instant::now() + UPLOAD_DEADLINE;
+            let mut body = vec![0; size];
+            for (index, chunk) in body.chunks_mut(1024 * 1024).enumerate() {
+                if index != 0 && !admit_upload() {
+                    return Err(TransportError::Closed);
+                }
+                self.read_exact(chunk, end.min(Instant::now() + OPERATION_DEADLINE))?;
+            }
+            return Ok(body);
         }
         let mut body = vec![0; size];
         self.read_exact(&mut body, deadline)?;
@@ -159,6 +178,9 @@ impl Connection {
     fn read_exact(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), TransportError> {
         let mut offset = 0;
         while offset < buffer.len() {
+            if Instant::now() >= deadline {
+                return Err(TransportError::TimedOut);
+            }
             match self.connection.reader().read(&mut buffer[offset..]) {
                 Ok(0) => return Err(TransportError::Closed),
                 Ok(read) => offset += read,

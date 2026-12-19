@@ -23,7 +23,7 @@ use crate::agent::{
     persistence,
     runner::Command,
     stop::StopCheckpoint,
-    unavailable,
+    unavailable, workspace,
 };
 use crate::{Cancellation, CoreState, WorkbenchError, platform};
 use std::path::{Path, PathBuf};
@@ -42,6 +42,9 @@ enum Transport {
     /// OpenCode 2.x: `opencode serve` and its event stream.
     Server,
 }
+
+/// OpenCode 1.x retains one ACP workspace session per compatible discussion.
+pub(crate) type OpenCodeProcesses = acp_turn::WorkspaceProcesses;
 
 /// The transport of `version`, or `None` for a major version this build does not drive.
 fn transport(version: [u64; 3]) -> Option<Transport> {
@@ -316,16 +319,19 @@ pub(in crate::agent) fn turn(
         };
         return server::turn::turn(state, run, configuration, capture, stop, commands, agent);
     }
+    let mcp_servers = capture.place().mcp_servers()?;
+    let stable_scratch =
+        workspace::context_directory(state.directory(), &run.context_id)?.join("opencode-turn");
+    std::fs::create_dir_all(&stable_scratch)?;
     let agent = acp_turn::Agent {
         kind: ProviderKind::OpenCode,
-        command: invocation::command(
-            &executable,
-            &capture.scratch,
-            &capture.place().mcp_servers()?,
-        )?,
+        command: invocation::command(&executable, &capture.scratch, &mcp_servers)?,
         preference: preferred_efforts,
         session: acp_turn::Session::Workspace {
             mode: invocation::AGENT,
+            program: state.opencode_servers().program(&executable)?,
+            scratch: stable_scratch,
+            processes: state.opencode_processes(),
         },
         web: settings.opencode_web,
     };

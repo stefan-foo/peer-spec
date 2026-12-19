@@ -128,8 +128,7 @@ final class ConnectionsFixture {
                 return null;
             });
             checkSwitch("Reconnect to " + NAME, false);
-            checkPausedQr(reopened, saved);
-            checkUnpairInProgress(saved);
+            checkReconnectAndUnpair(reopened, saved);
 
             method(reopened, "forget", endpointType).invoke(reopened, saved);
             Object replacement = endpoint.newInstance("192.168.56.1", 37841, "cd".repeat(32));
@@ -168,8 +167,6 @@ final class ConnectionsFixture {
                 throw new IllegalStateException("Scanning or dismissing resumed the paused computer.");
             }
             scan.invoke(app, scanned);
-            // Capture the requested destination without sending to a network fixture.
-            NearbyRunner.field(app, "resumed").setBoolean(app, false);
             return null;
         });
         click("Reconnect");
@@ -182,12 +179,11 @@ final class ConnectionsFixture {
                 throw new IllegalStateException("QR reconnect must verify the scanned address before remembering it.");
             }
             method(app, "showHome").invoke(app);
-            NearbyRunner.field(app, "resumed").setBoolean(app, true);
             return null;
         });
     }
 
-    private void checkUnpairInProgress(Object saved) throws Exception {
+    private void checkReconnectAndUnpair(Object client, Object saved) throws Exception {
         ThreadPoolExecutor network = (ThreadPoolExecutor) NearbyRunner.field(app, "network").get(app);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -198,6 +194,10 @@ final class ConnectionsFixture {
         });
         try {
             if (!started.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Could not hold fixture network queue.");
+            // Keep the activity resumed for clicks. Neither synthetic request may leave the worker queue.
+            checkPausedQr(client, saved);
+            if (network.getQueue().size() != 1) throw new IllegalStateException("Missing QR address check.");
+            network.getQueue().clear();
             runner.onMain(() -> {
                 method(app, "unpairFromComputer", endpointType).invoke(app, saved);
                 if (!NearbyRunner.field(app, "unpairing").getBoolean(app)

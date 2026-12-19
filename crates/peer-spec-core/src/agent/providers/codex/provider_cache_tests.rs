@@ -316,3 +316,85 @@ fn compatibility_checks_run_once_and_changed_policy_rules_rerun_the_probe() {
         "changed policy rules rerun the probe once"
     );
 }
+
+/// Two runs have different scratch and cancellation handles. Only the
+/// context-private scratch is part of the process launch.
+#[test]
+fn a_warm_codex_connection_rechecks_settings_and_replaces_changed_launches() {
+    use crate::agent::providers::codex::{
+        live::{Binding, LiveProcess},
+        opening::{Discussion, SessionTarget, open_session},
+        policy::{Approvals, Permissions},
+    };
+    let fixture = Fixture::new();
+    let cache = ProviderCache::default();
+    let configuration = fixture.configuration();
+    let policy = ContainmentPolicy::current(&fixture.root).unwrap();
+    let cwd = fixture.cwd();
+    let stable = fixture.scratch();
+    let capture = fixture.root.join("context");
+    std::fs::create_dir(&capture).unwrap();
+    let open = |idle, network, cancellation: &crate::Cancellation| {
+        let scratch = fixture.root.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&scratch).unwrap();
+        let target = SessionTarget {
+            configuration: &configuration,
+            working_directory: &cwd,
+            repository_root: &cwd,
+            capture: &capture,
+            workspace: None,
+            new_specification: None,
+            project_directory: Some(&cwd),
+            scratch: &scratch,
+            contract: ProtocolContract::default(),
+            policy: &policy,
+            // The fake exercises connection ownership only. Sandbox probes
+            // have separate coverage and are not installed beside lib tests.
+            network,
+            approvals: Approvals::Never,
+            permissions: Permissions::FullAccess,
+            mcp_servers: &[],
+        };
+        open_session(
+            &cache,
+            &target,
+            &StopCheckpoint::from(cancellation),
+            Some(Discussion {
+                scratch: &stable,
+                idle,
+            }),
+        )
+        .unwrap()
+    };
+    let park = |mut session: crate::agent::providers::codex::opening::OpenedSession| {
+        session.transport.park();
+        Some(LiveProcess {
+            transport: session.transport,
+            launch: session.launch.unwrap(),
+            binding: Binding {
+                thread_id: "verified".into(),
+                boundary: serde_json::json!({}),
+            },
+            integration_settings: session.integration_settings,
+        })
+    };
+    let previous = crate::Cancellation::new();
+    let first = open(None, false, &previous);
+    assert!(first.attached.is_none());
+    let spawns = || fixture.calls("spawn app-server --stdio").len();
+    let reads = || fixture.calls("request config/read").len();
+    let cold = (spawns(), reads());
+    let idle = park(first);
+    previous.cancel();
+    let current = crate::Cancellation::new();
+    let warm = open(idle, false, &current);
+    assert!(warm.attached.is_some());
+    assert_eq!((spawns(), reads()), (cold.0, cold.1 + 1));
+    let changed = open(park(warm), true, &current);
+    assert!(changed.attached.is_none());
+    assert_eq!(spawns(), cold.0 + 1);
+    std::fs::write(cwd.join("AGENTS.md"), "Changed instructions").unwrap();
+    let changed = open(park(changed), true, &current);
+    assert!(changed.attached.is_none());
+    assert_eq!(spawns(), cold.0 + 2);
+}

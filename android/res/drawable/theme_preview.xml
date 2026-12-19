@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="52dp" android:height="40dp"
+    android:viewportWidth="52" android:viewportHeight="40">
+    <path android:fillColor="@color/phone_surface" android:strokeColor="@color/phone_text_secondary"
+        android:strokeWidth="1" android:pathData="M8,1 H44 Q51,1 51,8 V32 Q51,39 44,39 H8 Q1,39 1,32 V8 Q1,1 8,1 Z" />
+    <path android:fillColor="@color/phone_accent_surface"
+        android:pathData="M22,7 H40 A5,5 0,0 1,45 12 V17 H22 A5,5 0,0 1,22 7 Z" />
+    <path android:strokeColor="@color/phone_accent" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M23,12 H39" />
+    <path android:strokeColor="@color/phone_text" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M8,24 H38 M8,30 H27" />
+</vector>

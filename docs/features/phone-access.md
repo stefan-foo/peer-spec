@@ -41,11 +41,85 @@ On Android 16 or later, connect the PC to your phone’s Wi-Fi hotspot. The phon
 
 When both devices reconnect to the hotspot, the phone uses the saved computer key while Remote control is on. If the PC gets a different address, tap the device name in **Connections** and choose **Change address**. An active VPN pauses hotspot connections. A Windows firewall rule limited to specific addresses must match the current phone and PC addresses.
 
+## Switch computers
+
+Choose **Add connection** and approve each PC separately. An existing pairing stays saved
+when you add another. The phone checks each computer’s verified key, even when names match.
+Matching names show a short fingerprint to distinguish the devices.
+
+With several computers saved, the current name appears below the toolbar. Tap the monitor
+icon (**Computers**) and choose the next PC. Only the selected PC
+receives workbench requests. Switching closes the old connection and leaves its agents running.
+Active work shows the selected computer only. The phone checks access again before restoring
+your previous screen. Navigation is kept in memory. Message drafts and attachment copies are stored
+separately for each PC.
+
+Disconnect, forget and unpair affect only the selected computer. After removing it, choose
+another saved PC explicitly. Complete any interrupted pairing or removal first. Older Android
+builds only understand the selected computer and cannot manage the other saved pairings.
+
+Scanning the QR code of a saved computer switches to it without a second pairing. A
+disconnected computer asks you to choose **Reconnect** first. A new address is saved only
+after the PC proves its identity. If the final pairing response was interrupted, you can
+continue checking or explicitly discard the attempt. Check the approved phone list on
+the PC if you discard it.
+
 ## Read and discuss
+
+Choose **Active work** above the specification list to see running agent turns and questions
+across open projects. The list refreshes every five seconds while visible. Tap a conversation
+to continue it. Back returns to the overview. An approval or secret still requires the PC.
+Closing a project or making its specification unavailable blocks new phone requests,
+including requests that reuse previously saved IDs. A request already admitted can finish.
+
+In a conversation, open **Conversation actions → Review changes** to see files grouped by change.
+Tap a file for a read-only comparison of the saved versions. Added and removed lines use
+both color and a plus or minus sign. Large comparisons and unsupported files need the PC.
+Accepting, discarding and undoing changes stay on the PC.
+
+For an active turn, **Conversation actions → Stop agent** asks for confirmation. It only
+targets the turn you saw. Changes already made remain. If the connection drops, refresh to
+check the result. Stop is never repeated automatically. When reading earlier messages,
+tap **Jump to latest message** in the toolbar to return to the bottom.
+
+Tap **+** (**Add attachment**) beside your message. Choose **Upload photo** for pictures,
+**Upload file** for local documents or **Camera** to take a picture. Camera uses the phone’s
+camera permission and keeps the picture in the private draft, outside the gallery.
+To attach a copied picture, hold the message field and choose **Paste**. The picture
+appears beside your draft. On Android 12 and later you can also insert a picture from
+a compatible keyboard. PeerSpec reads the clipboard only when you paste.
+
+Use **+** again to add more. Tap an attachment to preview a picture or check a file’s
+name and size. Hold it and choose **Remove attachment** to remove just that item.
+The preview also offers removal. Include some text with your attachments.
+
+Choose still PNG, JPEG or WebP files up to 8 MiB each, 8,000 pixels per side and
+16,777,216 pixels total per image. Android strips the original metadata and scales the long
+side to at most 2,048 pixels, reducing it further if needed to fit 3.75 MiB per copy.
+Pictures chosen through **Upload file** also go through photo preparation. Other files can
+be up to 20 MiB each and retain their original filenames. Choose a nonempty file with
+a valid filename. Each message accepts up to ten attachments and 32 MiB in total after
+photo preparation. If a selection exceeds a limit, the existing draft stays intact.
+
+Private copies stay with the draft until sent or removed. The PC keeps the attachments
+in message order. **Your agent** can send them to the configured provider. **Chat** posts
+them without starting an agent. Tap **View image** in history to open a supported picture.
+Other files show their name and size on the phone. Open them on the PC.
+Update both apps together because the phone protocol now uses one ordered attachment list.
+
+Message text can take up to 32 KiB in UTF-8. If the phone flags a pasted message, shorten
+it or remove unsupported formatting. Your draft remains editable. Large conversations
+load in smaller pages. If one reply exceeds the phone’s response limit, read it on the PC.
+This does not require reconnecting or pairing again.
+
+Reopening a draft from Discussions keeps its document context. Choose **Remove document context**
+to send without it. Quoting text into a draft with text or an attachment keeps the existing recipient.
+Ordinary question answers stay in memory while you change screens or rotate the phone. A new
+question revision replaces the old draft. Closing the Android process discards unsent answers.
 
 When you add a project on the PC, it appears on the open phone catalog at its next refresh. While the catalog is visible, Android checks again five seconds after each successful read. Returning to the catalog also refreshes it. A new project can appear before its first specification is available.
 
-Use **Specifications** and **Discussions** at the bottom of the screen to switch between reading and conversation. With a specification open, **Discussions** shows its conversations. From a fresh catalog, choose a specification first. Switching tabs keeps your place in the document or discussion list and preserves the conversation and draft you were working on. The bar hides while the keyboard is open.
+Use the book (**Specifications**) and speech bubbles (**Discussions**) at the bottom of the screen to switch between reading and conversation. Hold an icon to see its name. With a specification open, **Discussions** shows its conversations. From a fresh catalog, choose a specification first. Switching tabs keeps your place in the document or discussion list and preserves the conversation and draft you were working on. The bar hides while the keyboard is open.
 
 **Your specifications** groups specifications by project. Each project starts open with its first five specifications; choose **Show more** for the rest or tap the project name to collapse it. The project options menu can collapse or expand all groups without opening their full lists. Search includes specifications hidden by a collapsed or compact group. Clearing search restores your choices. The phone keeps these view choices in memory per computer while you browse and rotate; it does not save the catalog to phone storage. **Continue reading** stays above the groups when a recently read document is available.
 
@@ -55,11 +129,24 @@ Use the magnifying glass to find a specification. **Continue reading** reopens y
 
 Swipe inward from either edge or press Android’s Back button. Back closes the keyboard or dialog first. From a document, it returns to the specification’s file list or directly to the catalog if you used **Continue reading**. From a conversation, it returns to the document or conversation list where you opened it.
 
-The recipient control beside **Send** switches between **Chat** and **Your agent**. In agent mode, **Answer only** requests a reply without editing. Clear it to request changes in a conversation that supports edits. The message field keeps your draft if delivery cannot be confirmed. Requests for command approval still appear on the PC according to that conversation’s approval settings.
+The recipient control beside **Send** switches between **Chat** and **Your agent**. In agent mode, **Answer only** requests a reply without editing. Clear it to request changes in a conversation that supports edits. The message field keeps your draft if delivery cannot be confirmed.
+
+Tap **Your agent** to check the discussion’s command auto-approval status. The status is
+read-only. When auto-approval is on, the PC blocks phone agent requests. Turn it off in
+the discussion on the PC or switch to **Chat**. Review individual command requests on the PC.
 
 Tap the microphone to dictate into the draft. When the microphone is ready, **Listening** appears beside a level indicator. The bars respond when the on-device recognizer reports volume and system animations are enabled. Tap the highlighted stop square to finish and keep your words for review. Tap the X to discard this recording and restore any text it replaced. Touch and hold either control to read its label. Sending is available again when dictation ends.
 
-Android asks for microphone access on first use. Dictation needs a supported local language pack. On Android 13 and later, PeerSpec requests punctuation, capitalization and unmasked words. The installed speech service determines how it interprets pauses and which options it honors. Some recognizers report only a final transcript. [Android speech recognition options](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_ENABLE_FORMATTING)
+Hold the microphone to choose **Device language** or **Serbian (srpski)** for the current composer.
+Choosing a language does not start recording. Tap the microphone when ready. The Serbian option
+requests `sr-RS`. Script and recognition quality depend on the installed speech service.
+
+Android asks for microphone access on first use. PeerSpec uses Android’s [on-device recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer#createOnDeviceSpeechRecognizer(android.content.Context))
+on Android 12 or later. The phone must have a compatible recognition service and local language pack.
+PeerSpec does not bundle speech models or fall back to a cloud transcription service. Review the
+transcript before sending it. On Android 13 and later, PeerSpec requests punctuation, capitalization
+and unmasked words. The installed speech service determines which [recognition options](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_ENABLE_FORMATTING)
+it honors. Some recognizers report only a final transcript.
 
 In either agent mode, the composer loads your PC’s model list as you open the conversation. Tap the model beside **Send** to see the choices. If the list is still loading, it appears in the same picker when the PC responds. Models with multiple reasoning levels let you choose a level and tap **Apply**. Sending to your agent saves the choice for this conversation. **Use PC setting** clears a pending phone choice. Other conversations and the PC’s defaults keep their own settings. If the choices are empty, check the agent and model settings on the PC.
 
@@ -95,20 +182,32 @@ If **Remove access** reports a storage error, fix the storage problem and repeat
 
 ## Focused checks
 
-- With the debug APK installed on a disposable Pixel emulator, run `node android/test-theme.mjs emulator-5580` using its serial. The check exercises forced Light and Dark, process restart, and switching back to the system theme.
+- Build both APKs with `pwsh android/build.ps1` and `pwsh android/testing/build.ps1`.
+  After installing them on a disposable emulator, replace `DEVICE_SERIAL` with its serial and run
+  `adb -s DEVICE_SERIAL shell am instrument -w -e mode work-review app.peerspec.phone.fixture/.NearbyRunner`.
+  Repeat with `chat-images` and `thread-navigation` for mixed attachments, approval status and long conversations.
+  On a disposable emulator with an emulated rear camera, run
+  `adb -s DEVICE_SERIAL shell pm grant app.peerspec.phone android.permission.CAMERA`
+  and repeat with `photo-capture` for private camera capture.
+  On an unpaired disposable emulator, run `computer-store` and `switch-computer` to check
+  migration, paused connections, switching and draft isolation with two synthetic PCs.
+  These fixtures use synthetic replies. The Rust phone tests below cover the corresponding
+  authorization, storage, cancellation and retry behavior.
+
+- With the debug APK installed on a disposable Pixel emulator, run `node android/test-theme.mjs DEVICE_SERIAL` using its serial. The check exercises forced Light and Dark, process restart, and switching back to the system theme.
 - Core pairing, permission checks and phone requests: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib phone`.
 - Desktop pairing controls, from `desktop/`: `npx vitest run src/features/settings/PhoneSettings.test.ts`.
 - Real desktop Remote control layout, keyboard access, and pairing-link form: `node scripts/e2e/run.mjs remote-control`.
 - Native Android build and signature: `pwsh android/build.ps1`.
-- Phone disconnect, explicit reconnect and two-sided unpairing: `node android/test-device.mjs emulator-5580 --nearby --connection-controls` with the matching debug desktop, Android app and emulator fixture installed. This uses a disposable pairing.
-- Android Back button and edge gestures: `node android/test-back.mjs emulator-5580` on an unpaired disposable emulator.
-- For saved and connected device rows, name persistence, and address disclosure, run `adb -s emulator-5580 shell am instrument -w -e mode connections app.peerspec.phone.fixture/.NearbyRunner` with the emulator fixture installed.
-- For table columns, selectable links, native image decoding, source rendering, HTML sandbox rendering and cancellation on navigation, run `adb -s emulator-5580 shell am instrument -w -e mode reader-preview app.peerspec.phone.fixture/.NearbyRunner` with the emulator fixture installed.
-- For long agent questions, radio choices, keyboard navigation and the pinned submit button, run `adb -s emulator-5580 shell am instrument -w -e mode question-layout app.peerspec.phone.fixture/.NearbyRunner` with the emulator software keyboard enabled.
-- For the model picker with cached, loading and changing PC choices, run `adb -s emulator-5580 shell am instrument -w -e mode model-picker app.peerspec.phone.fixture/.NearbyRunner`.
-- For the recording footer, run `adb -s emulator-5580 shell am instrument -w -e mode dictation-controls -e screenshots true app.peerspec.phone.fixture/.NearbyRunner`. This drives the production controls with simulated recognition states and volume samples. On-device transcription quality requires a local language pack and audio input.
-- Android project grouping, search and retained choices: `adb -s emulator-5580 shell am instrument -w -e mode catalog-projects app.peerspec.phone.fixture/.NearbyRunner` after building and installing the [emulator fixture](../../android/testing/README.md).
-- Hotspot pairing form and address changes: on a disposable emulator with the [Android test fixture](../../android/testing/README.md), run `adb -s emulator-5580 shell am instrument -w -e mode navigation-queue app.peerspec.phone.fixture/.NearbyRunner`. The fixture supplies interface changes. A phone hosting a real hotspot is needed to check the network path itself.
+- Phone disconnect, explicit reconnect and two-sided unpairing: `node android/test-device.mjs DEVICE_SERIAL --nearby --connection-controls` with the matching debug desktop, Android app and emulator fixture installed. This uses a disposable pairing.
+- Android Back button and edge gestures: `node android/test-back.mjs DEVICE_SERIAL` on an unpaired disposable emulator.
+- For saved and connected device rows, name persistence, and address disclosure, run `adb -s DEVICE_SERIAL shell am instrument -w -e mode connections app.peerspec.phone.fixture/.NearbyRunner` with the emulator fixture installed.
+- For table columns, selectable links, native image decoding, source rendering, HTML sandbox rendering and cancellation on navigation, run `adb -s DEVICE_SERIAL shell am instrument -w -e mode reader-preview app.peerspec.phone.fixture/.NearbyRunner` with the emulator fixture installed.
+- For long agent questions, radio choices, keyboard navigation and the pinned submit button, run `adb -s DEVICE_SERIAL shell am instrument -w -e mode question-layout app.peerspec.phone.fixture/.NearbyRunner` with the emulator software keyboard enabled.
+- For the model picker with cached, loading and changing PC choices, run `adb -s DEVICE_SERIAL shell am instrument -w -e mode model-picker app.peerspec.phone.fixture/.NearbyRunner`.
+- For the recording footer, run `adb -s DEVICE_SERIAL shell am instrument -w -e mode dictation-controls -e screenshots true app.peerspec.phone.fixture/.NearbyRunner`. This drives the production controls with simulated recognition states and volume samples. On-device transcription quality requires a local language pack and audio input.
+- Android project grouping, search and retained choices: `adb -s DEVICE_SERIAL shell am instrument -w -e mode catalog-projects app.peerspec.phone.fixture/.NearbyRunner` after building and installing the [emulator fixture](../../android/testing/README.md).
+- Hotspot pairing form and address changes: on a disposable emulator with the [Android test fixture](../../android/testing/README.md), run `adb -s DEVICE_SERIAL shell am instrument -w -e mode navigation-queue app.peerspec.phone.fixture/.NearbyRunner`. The fixture supplies interface changes. A phone hosting a real hotspot is needed to check the network path itself.
 - Normal desktop startup, with all sharing off, from Windows: `pwsh android/test-disabled.ps1`. This checks the running desktop process tree for TCP listeners and bound UDP ports without enabling the test debugger.
-- Android and Windows together: with the debug desktop, fake Codex provider and signed APK built, install the APK on a disposable Android emulator and run `node android/test-device.mjs emulator-5580` using that emulator’s serial. The check pairs the emulator, opens a specification, requests an edit, declines a command on the PC, reads an answer and the revised document on the phone, posts to Chat, then revokes access.
-- For nearby pairing, install the [emulator fixture](../../android/testing/README.md) and run `node android/test-device.mjs emulator-5580 --nearby`. The emulator and PC occupy distinct multicast networks. The test observes the PC advertisement on its adapter, verifies Android resolves and excludes its own advertisement, then supplies the PC endpoint to the ordinary pairing screen. It checks both comparison codes, cancellation, rotation, enlarged text, recovery after a lost pairing reply, and access revocation. Testing that the PC appears by name on a particular hotspot requires both devices on that hotspot.
+- With the Windows debug desktop, fake Codex provider and signed APK built, install the APK on a disposable Android emulator and run `node android/test-device.mjs DEVICE_SERIAL` using that emulator’s serial. The check pairs the emulator, opens a specification, checks the command policy, requests an edit, declines a command on the PC and reads the saved diff, answer and revised document on the phone. It also picks a generated document from Downloads, removes its source, posts the private copy to Chat, checks the name and content digest on Windows and revokes access.
+- For nearby pairing, install the [emulator fixture](../../android/testing/README.md) and run `node android/test-device.mjs DEVICE_SERIAL --nearby`. The emulator and PC occupy distinct multicast networks. The test observes the PC advertisement on its adapter, verifies Android resolves and excludes its own advertisement, then supplies the PC endpoint to the ordinary pairing screen. It checks both comparison codes, cancellation, rotation, enlarged text, recovery after a lost pairing reply, and access revocation. Testing that the PC appears by name on a particular hotspot requires both devices on that hotspot.

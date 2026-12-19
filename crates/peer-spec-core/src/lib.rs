@@ -158,7 +158,7 @@ impl Drop for Workbench {
         self.scheduling.shut_down();
         self.agents.stop_and_join_workers();
         self.core.peer_spec_tools().close();
-        self.core.claude_processes().close();
+        self.core.close_context_processes();
         self.core.opencode_servers().close();
         self.core.plugin_sessions().close();
     }

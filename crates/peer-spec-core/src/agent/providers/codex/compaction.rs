@@ -122,6 +122,9 @@ pub(in crate::agent) fn compact_context(
         ));
     }
     let mcp_servers = place.mcp_servers()?;
+    // Manual compaction opens its own verified connection. Do not leave a stale
+    // in-memory copy of this same thread behind after its history changes.
+    state.codex_processes().stop(&target.context_id);
     let opened = opening::open(
         state.provider_cache(),
         &SessionTarget {

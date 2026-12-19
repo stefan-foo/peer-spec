@@ -90,7 +90,15 @@ test("read and annotate the site's own text in Chrome", async t => {
         const surface = element.closest(".passage-drawer-surface");
         if (surface) await Promise.all(surface.getAnimations().map(animation => animation.finished));
         element.scrollIntoView({block: "center", behavior: "instant"});
-        const box = element.getBoundingClientRect();
+        // Chrome can redirect a tap near a link to that link. Aim at a line of ordinary
+        // prose when the paragraph itself is the target. Links are tapped separately.
+        let box = element.getBoundingClientRect();
+        if (element.matches("p:has(a)")) {
+          const text = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          box = range.getClientRects()[0];
+        }
         return {x: box.left + box.width / 2, y: box.top + box.height / 2};
       })()`);
     }
@@ -117,6 +125,14 @@ test("read and annotate the site's own text in Chrome", async t => {
       const point = await pointAt(selector);
       await send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [point]});
       await send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+    }
+
+    async function startPhoneTool(recipient) {
+      await tap(history);
+      const start = '.passage-start button[value="' + recipient + '"]';
+      await until(hasBox(start), "Discussions offers " + recipient);
+      await tap(start);
+      await until(hasBox('[data-passage-mode="' + recipient + '"][aria-pressed="true"]'), "Return to the page with " + recipient);
     }
 
     async function press(key) {
@@ -179,6 +195,26 @@ test("read and annotate the site's own text in Chrome", async t => {
     });
     await send("Page.enable");
     await send("Network.enable");
+    await t.test("desktop passage tools and prompts stay outside the reading column", async () => {
+      for (const width of [740, 1280, 1440, 1920]) {
+        await send("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: false});
+        await openPage();
+        await evaluate('document.querySelector("#features").scrollIntoView()');
+        await until(hasBox(".passage-cue"), "Show the introductory passage hint");
+        const inMargin = selector => evaluate(`(() => {
+          const column = document.querySelector("#origin").getBoundingClientRect();
+          const box = ${query(selector)}.getBoundingClientRect();
+          return box.width > 0 && box.left >= column.right && box.right <= document.documentElement.clientWidth;
+        })()`);
+        assert.ok(await inMargin("[data-passage-controls]"), "Toolbar at " + width);
+        assert.ok(await inMargin(".passage-cue"), "Introductory hint at " + width);
+        await click(chatMode);
+        await evaluate('document.querySelector("#origin").scrollIntoView()');
+        assert.ok(await inMargin(".passage-instruction"), "Selection instructions at " + width);
+        await press("Escape");
+      }
+    });
+
     await t.test("passage tools stay available as a desktop window narrows", async () => {
       await send("Emulation.setDeviceMetricsOverride", {width: 820, height: 800, deviceScaleFactor: 1, mobile: false});
       await openPage();
@@ -479,6 +515,8 @@ test("read and annotate the site's own text in Chrome", async t => {
         ["design.html", "main h1", "c", "Chat"],
         ["git-review.html", "main h1", "a", "Your agent"],
         ["extensions.html", "main h1", "c", "Chat"],
+        ["android.html", "main h1", "a", "Your agent"],
+        ["docs.html", "main h1", "c", "Chat"],
         ["research.html", "main h1", "a", "Your agent"],
       ]) {
         await openPage(page);
@@ -619,7 +657,7 @@ test("read and annotate the site's own text in Chrome", async t => {
       await send("Emulation.setDeviceMetricsOverride", {width: 320, height: 760, deviceScaleFactor: 1, mobile: true});
       await send("Emulation.setTouchEmulationEnabled", {enabled: true});
       await openPage();
-      assert.ok(await evaluate(hasBox(chatMode)), "Touch readers can choose a passage tool before selecting text");
+      assert.equal(await evaluate(hasBox(chatMode)), false, "Reading uses just one bottom bar");
       const paragraph = ".hero-copy > p";
       const quote = await textOf(paragraph);
       await tap(paragraph);
@@ -678,7 +716,7 @@ test("read and annotate the site's own text in Chrome", async t => {
       await send("Emulation.setTouchEmulationEnabled", {enabled: true});
       await openPage("design.html");
       const paragraph = ".design-lead .lede";
-      await tap(agentMode);
+      await startPhoneTool("Your agent");
       await tap(paragraph);
       await assertDiscussion("Your agent", await textOf(paragraph));
       await tap("#passage-model-trigger");
@@ -708,6 +746,8 @@ test("read and annotate the site's own text in Chrome", async t => {
       await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
       await send("Emulation.setTouchEmulationEnabled", {enabled: true});
       await openPage();
+      assert.equal(await evaluate(hasBox("[data-passage-controls]")), false);
+      await startPhoneTool("Chat");
       const toolbarAboveNav = await evaluate(`(() => {
         const tools = document.querySelector("[data-passage-controls]").getBoundingClientRect();
         const nav = document.querySelector(".page-controls").getBoundingClientRect();
@@ -717,7 +757,7 @@ test("read and annotate the site's own text in Chrome", async t => {
       const paragraph = "#origin .founder-opening";
       const quote = await textOf(paragraph);
       for (const [tool, recipient] of [[chatMode, "Chat"], [agentMode, "Your agent"]]) {
-        await tap(tool);
+        if (recipient === "Your agent") await startPhoneTool(recipient);
         assert.equal(await evaluate(`${query(tool)}.getAttribute("aria-pressed")`), "true");
         assert.equal(await evaluate(hasBox(".passage-pointed")), false, "Choosing a tool waits for a passage");
         const at = await pointAt(paragraph);
@@ -729,8 +769,9 @@ test("read and annotate the site's own text in Chrome", async t => {
         assert.equal(await evaluate(hasBox(tool)), false, "The tools yield space to the composer");
         await tap("#passage-drawer-close");
         await assertPassageReleased();
+        assert.equal(await evaluate(hasBox(tool)), false, "Reading resumes without the demo row");
       }
-      await tap(chatMode);
+      await startPhoneTool("Chat");
       const at = await pointAt(paragraph);
       const beforeSwipe = await evaluate("scrollY");
       await send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]});
@@ -738,21 +779,40 @@ test("read and annotate the site's own text in Chrome", async t => {
       await send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
       await until(`scrollY !== ${beforeSwipe} && !${query(".passage-pointed")} && !${query(drawer)}.open`, "Swiping scrolls the page and clears the preview");
       await openPage();
-      await tap(agentMode);
+      await startPhoneTool("Your agent");
       await tap(".hero-copy a");
       await until('location.href.endsWith("/design.html") && document.readyState === "complete"', "Links navigate while a touch tool is selected");
+      await startPhoneTool("Your agent");
       await tap("[data-passage-controls] .passage-dismiss");
       await until(`!${hasBox(chatMode)}`, "The mobile controls can be dismissed");
-      await tap(history);
-      await tap(".passage-restore-tools");
-      await until(hasBox(chatMode), "Discussions restores the mobile tools");
+      await startPhoneTool("Chat");
+      await press("Escape");
+      await until(`!${hasBox(chatMode)} && document.activeElement === ${query(history)}`, "Escape returns focus to Discussions");
+    });
+
+    await t.test("the full navigation and discussion launcher fit at both desktop breakpoints", async () => {
+      await openPage("extensions.html");
+      for (const width of [1152, 1153, 1248, 1249]) {
+        await send("Emulation.setDeviceMetricsOverride", {width, height: 844, deviceScaleFactor: 1, mobile: false});
+        // CSS can switch the toggle before the media query listener moves the page controls.
+        const compact = width <= 1152;
+        const order = compact ? ".page-controls + #site-menu" : "#site-menu + .page-controls";
+        await until(`${hasBox(".menu-toggle")} === ${compact} && ${hasBox("#site-menu")} === ${!compact} &&
+          Boolean(${query(order)})`, "Responsive menu and controls at " + width);
+        assert.ok(await evaluate(`(() => {
+          const mast = document.querySelector(".mast").getBoundingClientRect();
+          const launcher = document.querySelector(".discussion-launcher").getBoundingClientRect();
+          const menu = document.querySelector("#site-menu").getBoundingClientRect();
+          return launcher.right <= mast.right + 1 && menu.right <= launcher.left;
+        })()`), "Discussions stays inside the header at " + width);
+      }
     });
 
     await t.test("download and Docs keep the same header layout before navigation initializes", async () => {
       await send("Network.enable");
       for (const width of [390, 850, 1360]) {
         await send("Emulation.setDeviceMetricsOverride", {width, height: 844, deviceScaleFactor: 1, mobile: width === 390});
-        for (const page of ["download.html", "plugins.html", "plugin-api.html"]) {
+        for (const page of ["download.html", "docs.html", "plugins.html", "plugin-api.html"]) {
           const href = new URL(page, home).href;
           const geometry = `(() => {
             const coordinates = selector => {
@@ -766,7 +826,7 @@ test("read and annotate the site's own text in Chrome", async t => {
             await send("Page.navigate", {url: href});
             await until(`location.href === ${JSON.stringify(href)} && document.readyState === "complete"`, "Static page loaded");
             assert.equal(await evaluate("Boolean(window.PeerSpecNavigation)"), false);
-            assert.equal(await evaluate(hasBox("#site-menu")), width > 1056, `${page} at ${width}px`);
+            assert.equal(await evaluate(hasBox("#site-menu")), width > 1152, `${page} at ${width}px`);
             if (page === "download.html") assert.equal(await textOf("#release-info"), "Checking for the latest release…");
             const initial = await evaluate(geometry);
             await send("Network.setBlockedURLs", {urls: []});
@@ -783,11 +843,13 @@ test("read and annotate the site's own text in Chrome", async t => {
       await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
       await send("Emulation.setScriptExecutionDisabled", {value: true});
       try {
-        const href = new URL("plugins.html", home).href;
+        const href = new URL("docs.html", home).href;
         await send("Page.navigate", {url: href});
         await until(`location.href === ${JSON.stringify(href)} && document.readyState === "complete"`, "Docs loaded without JavaScript");
         assert.equal(await evaluate(hasBox(".page-controls")), false);
         assert.equal(await evaluate(hasBox('#site-menu a[href="download.html"]')), true);
+        assert.equal(await evaluate(hasBox('.guide-index a[href="#project"]')), true);
+        assert.equal(await evaluate(hasBox('.guide-index a[href="plugin-api.html"]')), true);
       } finally {
         await send("Emulation.setScriptExecutionDisabled", {value: false});
       }
@@ -834,7 +896,28 @@ test("read and annotate the site's own text in Chrome", async t => {
       await checkBar();
       await tap(menu);
       await until(hasBox("#site-menu"), "Menu opens above the bar");
+      const menuHome = '#site-menu a[href$="/index.html"]';
+      assert.equal(await textOf(menuHome), "Home");
+      assert.ok(await evaluate(`document.activeElement === ${query(menuHome)}`), "The first mobile menu item takes keyboard focus");
+      await press("Enter");
+      await until('location.href.endsWith("/index.html") && document.readyState === "complete"', "Home opens the front page by keyboard");
+      await openPage("design.html");
+      await tap(menu);
       await checkBar();
+      await send("Emulation.setDeviceMetricsOverride", {width: 568, height: 320, deviceScaleFactor: 1, mobile: true});
+      assert.ok(await evaluate(`(() => {
+        const bar = ${query(bar)}.getBoundingClientRect();
+        return [...document.querySelectorAll("#site-menu a")].every(link => {
+          const rect = link.getBoundingClientRect();
+          return rect.height >= 44 && rect.top >= 0 && rect.bottom <= bar.top;
+        });
+      })()`), "Home through Download fit above the navigation in landscape");
+      const android = '#site-menu a[href="android.html"]';
+      await tap(android);
+      await until('location.href.endsWith("/android.html") && document.readyState === "complete"', "Open Android from the landscape menu");
+      assert.equal(await evaluate(query(android) + '.getAttribute("aria-current")'), "page");
+      await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+      await tap(menu);
       await tap(".discussion-demo");
       await until(hasBox(drawer + '[open][data-passage-view="list"]'), "Switch from Menu to Discussions");
       assert.equal(await evaluate(hasBox("#site-menu")), false);

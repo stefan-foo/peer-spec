@@ -16,13 +16,13 @@ import java.util.function.Consumer;
 /** One serial, in-memory image transfer at a time. The caller owns the visible reader page. */
 final class ReaderImages {
     interface Source {
-        JSONObject read(String path, String revision, int offset, CancellationSignal cancellation) throws Exception;
+        JSONObject read(String reference, String revision, int offset, CancellationSignal cancellation) throws Exception;
     }
     /** An authenticated server refusal is actionable without an automatic transport retry. */
     static final class Refused extends Exception {
         Refused(String message) { super(message); }
     }
-    record Job(String path, String revision, int width, int height, Consumer<Bitmap> display,
+    record Job(String reference, String revision, int width, int height, Consumer<Bitmap> display,
                Consumer<Exception> unavailable) {}
     private static final class Page {
         final Source source;
@@ -64,6 +64,11 @@ final class ReaderImages {
         page = null;
     }
 
+    void dismiss(Source source) {
+        // Dialog dismissal is posted. A new document may already own the transfer worker.
+        if (page != null && page.source == source) clear();
+    }
+
     private void cancelRead() {
         if (activeRead != null) activeRead.cancel();
         activeRead = null;
@@ -90,13 +95,11 @@ final class ReaderImages {
             Bitmap bitmap = null;
             Exception failure = null;
             try {
-                if (!ReaderImageData.localImagePath(job.path()) || target.remainingBytes <= 0) {
-                    throw ReaderImageData.invalid();
-                }
+                if (target.remainingBytes <= 0) throw ReaderImageData.invalid();
                 int offset = 0;
                 do {
                     String pin = data == null ? job.revision() : data.header.revision();
-                    JSONObject chunk = target.source.read(job.path(), pin, offset, read);
+                    JSONObject chunk = target.source.read(job.reference(), pin, offset, read);
                     if (read.isCanceled()) return;
                     ReaderImageData.Header header = new ReaderImageData.Header(string(chunk, "revision"),
                             string(chunk, "media_type"), integer(chunk, "width"), integer(chunk, "height"),

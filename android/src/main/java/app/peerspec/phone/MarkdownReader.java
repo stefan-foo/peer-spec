@@ -26,6 +26,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Node;
 import org.jsoup.parser.Parser;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -124,23 +125,42 @@ final class MarkdownReader extends LinearLayout {
     }
 
     private void addProse(Element section) {
+        // Mark the actual heading ranges through HTML conversion and inline image replacement.
+        // The same words often appear first in a table of contents or in ordinary prose.
+        var titles = section.select("h1,h2,h3,h4,h5,h6");
+        for (Element heading : titles) {
+            Element range = new Element("psheading");
+            range.appendChildren(new ArrayList<>(heading.childNodes()));
+            heading.appendChild(range);
+        }
         String html = section.html();
         if (html.trim().isEmpty()) return;
+        var remaining = new ArrayDeque<>(titles);
+        Html.TagHandler ranges = (opening, tag, output, parser) -> {
+            if (!"psheading".equalsIgnoreCase(tag) || remaining.isEmpty()) return;
+            Element heading = opening ? remaining.peek() : remaining.remove();
+            if (opening) {
+                output.setSpan(heading, output.length(), output.length(), Spannable.SPAN_MARK_MARK);
+            } else {
+                int start = output.getSpanStart(heading);
+                if (start >= 0 && start < output.length()) {
+                    output.setSpan(heading, start, output.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            }
+        };
         TextView text = selectable.get();
-        bind(text, html, contentWidth);
+        bind(text, html, contentWidth, ranges);
         addView(text, new LayoutParams(-1, -2));
         Spannable content = (Spannable) text.getText();
-        String plain = content.toString();
-        int from = 0;
-        for (Element h : section.select("h1,h2,h3,h4,h5,h6")) {
-            String title = h.text();
-            for (ReaderImageMarkup.Asset asset : document.assets()) title = title.replace(asset.marker(), asset.label());
-            int start = plain.indexOf(title, from);
-            if (start < 0 || title.isEmpty()) continue;
+        for (Element h : titles) {
+            int start = content.getSpanStart(h), endOffset = content.getSpanEnd(h);
+            content.removeSpan(h);
+            if (start < 0 || start == endOffset) continue;
+            String title = content.subSequence(start, endOffset).toString().trim();
+            if (title.isEmpty()) continue;
             Element slug = h.selectFirst("span[id]");
             headings.add(new Heading(title, h.id(), slug == null ? "" : slug.id(), text, start));
-            from = start + title.length();
-            content.setSpan(new TypefaceSpan("sans-serif"), start, from, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            content.setSpan(new TypefaceSpan("sans-serif"), start, endOffset, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (start > 0) {
                 android.text.style.LineHeightSpan spaceBefore = (t, line, end, spanY, y, fm) -> {
                     if (line == start) {
@@ -148,7 +168,7 @@ final class MarkdownReader extends LinearLayout {
                         fm.top = Math.min(fm.top, fm.ascent);
                     }
                 };
-                content.setSpan(spaceBefore, start, from, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                content.setSpan(spaceBefore, start, endOffset, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
     }
@@ -183,7 +203,7 @@ final class MarkdownReader extends LinearLayout {
                                 r, 1, c, 1, host.isAccessibilityHeading(), false));
                     }
                 });
-                bind(text, cell.html(), Math.max(1, max - 2 * dp(10)));
+                bind(text, cell.html(), Math.max(1, max - 2 * dp(10)), null);
                 row.addView(text);
             }
             if (row.getChildCount() == 0) continue;
@@ -207,8 +227,8 @@ final class MarkdownReader extends LinearLayout {
         addView(overflow, position);
     }
 
-    private void bind(TextView view, String html, int width) {
-        Spannable text = new SpannableString(Html.fromHtml(normalize.apply(html), Html.FROM_HTML_MODE_COMPACT));
+    private void bind(TextView view, String html, int width, Html.TagHandler ranges) {
+        Spannable text = new SpannableString(Html.fromHtml(normalize.apply(html), Html.FROM_HTML_MODE_COMPACT, null, ranges));
         URLSpan[] spans = text.getSpans(0, text.length(), URLSpan.class);
         for (URLSpan span : spans) {
             int start = text.getSpanStart(span), end = text.getSpanEnd(span);

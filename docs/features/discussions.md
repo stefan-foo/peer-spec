@@ -78,6 +78,11 @@ Row status comes from the core's summaries and queue, never from timing. A mark 
 
 **New discussion** resumes the same global draft in every window. When an older store contains several global drafts, it opens the newest saved one and preserves the others. Starting an inline discussion or side chat keeps the global draft and any reply drafts in posted discussions. **Add screen** opens a global draft that already contains text, attachments or selections for you to finish. Send or clear it before starting the screen request. Inline discussions and side chats share their existing replacement behavior with each other. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --test conversations a_new_specification_draft` and `node scripts/e2e/run.mjs discussions`.
 
+**Edit** on a waiting request or follow-up saves your draft, then brings the message back into it.
+The composer is read-only during this step. Taking a message back cancels a running prompt refinement.
+Opening a newer draft or bringing a message back clears **Undo refinement** for the previous text.
+Check this in `desktop/` with `npx vitest run src/features/composer/composerSession.test.ts`.
+
 Agent work steps, questions, run details, Stop, steering, the editing queue, review and Agent work are in [Agent runs in the desktop app](agent-and-proposals.md#agent-runs-in-the-desktop-app). Not in the desktop app yet: the list's file filter, the sharing interface of SPEC-015 REQ-093, deleting an unposted draft (clear its text instead).
 
 Validate with `npx vitest run src/features/discussions src/features/composer src/features/reader src/app` in `desktop/`, `cargo test -p peer-spec-desktop` (capabilities, the composer wire test and the bindings check) and `cargo test -p peer-spec-core renderer_protocol wire`. On screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs discussions-panel discussions comment-anywhere` covers the panel, its width priority, threads, pointer modes and pins, and a point and a box on a Mermaid diagram (`comment-anywhere`).

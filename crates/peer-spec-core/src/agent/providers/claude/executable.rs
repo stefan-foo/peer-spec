@@ -14,8 +14,8 @@
 //! REQ-068.3). Both run with the user's own environment and
 //! configuration, without a shell, bounded by the shared check command and the caller's stop.
 //!
-//! Not yet: caching the checks by binary identity (REQ-069.1); every turn checks again, which
-//! costs about half a second.
+//! The turn path may reuse a cached version for an unchanged executable, but it still reads
+//! `auth status` for every turn so a sign-in change is observed promptly.
 //!
 //! Dependency direction: uses `platform` (program checks, user folders, process trees); used by
 //! the Claude Code turn and the workbench's status read.
@@ -95,6 +95,7 @@ pub(in crate::agent) fn status(
     settings: &ClaudeCodeSettings,
     cwd: &Path,
     cancellation: &Cancellation,
+    cache: &super::model_cache::ClaudeModelCache,
 ) -> Result<ProviderStatus, WorkbenchError> {
     let provider = ProviderKind::ClaudeCode;
     if !settings.enabled {
@@ -110,7 +111,7 @@ pub(in crate::agent) fn status(
             not_read("no claude program was found"),
         ));
     };
-    let (version, state, sign_in) = match check(&executable, cwd, cancellation) {
+    let (version, state, sign_in) = match check(&executable, cwd, cancellation, cache) {
         Ok(checked) => checked,
         Err(error @ WorkbenchError::Cancelled(_)) => return Err(error),
         Err(error) => (
@@ -138,20 +139,6 @@ fn not_read(why: &str) -> SignInState {
     }
 }
 
-/// The executable a turn starts, after every check passed, or the refusal that names why it
-/// cannot (REQ-064.2, REQ-069.2).
-pub(in crate::agent) fn require_ready(
-    settings: &ClaudeCodeSettings,
-    cwd: &Path,
-    cancellation: &Cancellation,
-) -> Result<PathBuf, WorkbenchError> {
-    let status = status(settings, cwd, cancellation)?;
-    match (status.state, status.executable_path) {
-        (InstallState::Ready, Some(executable)) => Ok(PathBuf::from(executable)),
-        (state, _) => Err(refusal(&state)),
-    }
-}
-
 /// The turn refusal for a state other than [`InstallState::Ready`].
 pub(in crate::agent) fn refusal(state: &InstallState) -> WorkbenchError {
     unavailable(&match state {
@@ -174,17 +161,20 @@ pub(in crate::agent) fn refusal(state: &InstallState) -> WorkbenchError {
     })
 }
 
-/// Runs the version and sign-in checks of `executable`: its version, readiness and sign-in.
+/// Checks the version unless an unchanged executable already supplied it, then always checks auth.
 fn check(
     executable: &Path,
     cwd: &Path,
     cancellation: &Cancellation,
+    cache: &super::model_cache::ClaudeModelCache,
 ) -> Result<(Option<String>, InstallState, SignInState), WorkbenchError> {
-    let (succeeded, output) = run(executable, &["--version"], cwd, cancellation)?;
-    let version = succeeded
-        .then(|| check::parse_version(&output))
-        .flatten()
-        .ok_or_else(|| unavailable("claude --version did not report a version."))?;
+    let version = cache.version(executable, || {
+        let (succeeded, output) = run(executable, &["--version"], cwd, cancellation)?;
+        succeeded
+            .then(|| check::parse_version(&output))
+            .flatten()
+            .ok_or_else(|| unavailable("claude --version did not report a version."))
+    })?;
     if !at_least(&version, MINIMUM_VERSION) {
         return Ok((
             Some(version),

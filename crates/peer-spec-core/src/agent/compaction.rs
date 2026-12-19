@@ -387,7 +387,12 @@ fn target(
     let model: ModelRef = serde_json::from_str(&model)?;
     // A context whose latest turn used another provider is ended by its next admission.
     if ProviderKind::from_id(&provider) != Some(model.provider)
-        || continuity::unusable(connection, &context_id, None)?
+        || continuity::unusable(
+            connection,
+            continuity::Owner::Discussion(conversation_id),
+            &context_id,
+            None,
+        )?
     {
         return Ok(Err(ContextCannotContinue));
     }

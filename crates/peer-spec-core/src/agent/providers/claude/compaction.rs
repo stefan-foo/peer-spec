@@ -51,9 +51,16 @@ pub(in crate::agent) fn compact_context(
     stop: &StopCheckpoint,
 ) -> Result<CompactionOutcome, WorkbenchError> {
     let settings = persistence::settings_at(state.directory())?;
-    let folder = turn_folder::folder(state.directory(), &target.context_id)?;
-    let executable =
-        executable::require_ready(&settings.claude, &folder.scratch, stop.cancellation())?;
+    let folder = turn_folder::folder(
+        turn_folder::Provider::Claude,
+        state.directory(),
+        &target.context_id,
+    )?;
+    let executable = state.claude_models().require_ready(
+        &settings.claude,
+        &folder.scratch,
+        stop.cancellation(),
+    )?;
     let models = state.claude_models().models_offering(
         &executable,
         place.working_directory(),
@@ -89,7 +96,7 @@ pub(in crate::agent) fn compact_context(
     }
     let session = Session::Resume(target.thread_id.clone());
     let launch = SessionLaunch::new(
-        state.claude_processes(),
+        state.claude_models(),
         &executable,
         &configuration,
         &session,

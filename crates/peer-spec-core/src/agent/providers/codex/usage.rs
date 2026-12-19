@@ -170,7 +170,7 @@ mod tests {
         crate::agent::continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
         let start_id = transport.begin_request("turn/start", json!({})).unwrap();
         let (_commands, receiver) = mpsc::sync_channel(1);
-        let output = super::super::session::drive_turn(
+        let (output, _) = super::super::session::drive_turn(
             &app.core,
             &mut run,
             &capture,

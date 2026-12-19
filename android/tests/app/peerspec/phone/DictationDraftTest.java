@@ -29,6 +29,15 @@ public final class DictationDraftTest {
                         .concat(partial.substring(undo.end())).equals("Keep original text"),
                 "Cancel restores the selected text after a partial result");
         check(selected.apply(undo.document(), "late final") == null, "Late finals cannot undo cancel");
+
+        DictationDraft serbian = new DictationDraft("Poruka: ", 8, 8);
+        String spoken = serbian.apply("Poruka: ", "Да ли").document();
+        check(serbian.apply(spoken, "Да ли ради ћирилица?").document().equals("Poruka: Да ли ради ћирилица?"),
+                "Serbian Cyrillic partials are replaced by the final transcript");
+        DictationDraft latin = new DictationDraft("Izmeni tekst.", 7, 12);
+        String revisedText = latin.apply("Izmeni tekst.", "članak o đacima").document();
+        check(revisedText.equals("Izmeni članak o đacima.") && latin.discard(revisedText).document().equals("Izmeni tekst."),
+                "Serbian Latin letters survive replacement and cancel restores the selection");
     }
 
     private static void check(boolean condition, String reason) {

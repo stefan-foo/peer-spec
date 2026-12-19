@@ -19,7 +19,8 @@ try {
     $unsigned = Join-Path $stage 'fixture.apk'
     & "$tools/aapt2.exe" link -I $platform --min-sdk-version 34 --target-sdk-version 36 --manifest "$PSScriptRoot/AndroidManifest.xml" -o $unsigned
     $fixture = Join-Path $PSScriptRoot 'src/app/peerspec/phone/fixture'
-    & "$Jdk/bin/javac.exe" --release 17 -encoding UTF-8 -classpath $platform -d $classes "$fixture/NearbyRunner.java" "$fixture/ReaderPreviewFixture.java" "$fixture/ModelPickerFixture.java" "$fixture/ConnectionsFixture.java"
+    $sources = Get-ChildItem -LiteralPath $fixture -Filter '*.java' -File
+    & "$Jdk/bin/javac.exe" --release 17 -encoding UTF-8 -classpath $platform -d $classes $sources.FullName
     $jar = Join-Path $stage 'classes.jar'
     & "$Jdk/bin/jar.exe" cf $jar -C $classes .
     & "$Jdk/bin/java.exe" -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 34 --lib $platform --output $dex $jar

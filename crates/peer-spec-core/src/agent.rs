@@ -98,9 +98,10 @@ pub use policy::{
 pub(crate) use providers::claude::live::ClaudeProcesses;
 pub(crate) use providers::claude::model_cache::ClaudeModelCache;
 use providers::claude::model_cache::Freshness;
+pub(crate) use providers::codex::live::CodexProcesses;
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
-pub(crate) use providers::opencode::OpenCodeServers;
+pub(crate) use providers::opencode::{OpenCodeProcesses, OpenCodeServers};
 pub use providers::{
     Capability, ModelRef, ProviderKind, UsageActionSupport, UsageActionUnavailable,
     UsageCapabilities, UsageSupport,
@@ -793,7 +794,12 @@ impl Workbench {
             ProviderKind::Codex => self.discover_codex(read, settings, directory, cancellation),
             ProviderKind::ClaudeCode => self.core.claude_models().for_status(
                 read,
-                providers::claude::executable::status(&settings.claude, directory, cancellation)?,
+                providers::claude::executable::status(
+                    &settings.claude,
+                    directory,
+                    cancellation,
+                    self.core.claude_models(),
+                )?,
                 directory,
                 freshness,
                 cancellation,
@@ -1935,6 +1941,18 @@ impl Workbench {
     /// The request itself advances the run's version and publishes `RunChanged` too, so an
     /// interface shows the turn as stopping ([`ComposerState::stop_requested`]) until it settles.
     pub fn stop_agent(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
+        self.request_agent_stop(run_id, None, |_| Ok(()))?;
+        self.agent_run(run_id)
+    }
+
+    /// Check the caller's run scope in the same writer transaction as cancellation. Hold any
+    /// external admission permit only through commit, never during publication or worker wakeup.
+    pub(crate) fn request_agent_stop(
+        &self,
+        run_id: &str,
+        admission: Option<&dyn submission::SubmissionAdmission>,
+        check_scope: impl FnOnce(&Connection) -> Result<(), WorkbenchError>,
+    ) -> Result<(), WorkbenchError> {
         {
             let state = self.writer()?;
             persistence::recover_published(&state)?;
@@ -1942,6 +1960,7 @@ impl Workbench {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
+            check_scope(&transaction)?;
             let requested = transaction.execute(
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [run_id],
@@ -1955,7 +1974,11 @@ impl Workbench {
             } else {
                 None
             };
+            let guard = admission
+                .map(submission::SubmissionAdmission::acquire)
+                .transpose()?;
             transaction.commit()?;
+            drop(guard);
             if let Some(version) = version {
                 state.publish(crate::ChangeKind::committed(version, |version| {
                     crate::ChangeKind::RunChanged {
@@ -1968,7 +1991,7 @@ impl Workbench {
         if let Some(active) = recover_lock(&self.agents.active).get(run_id) {
             active.cancellation.cancel();
         }
-        self.agent_run(run_id)
+        Ok(())
     }
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
     /// dispatchers to stop, commits the durable stop flag on every reservation, pauses every queue
@@ -2086,8 +2109,8 @@ impl Workbench {
         self.core
             .provider_limits()
             .wait_until_refreshes_end(deadline);
-        // Every turn has ended, so each Claude Code process is idle; they end in parallel.
-        self.core.claude_processes().close();
+        // Every turn has ended, so each provider process is idle.
+        self.core.close_context_processes();
         self.core.opencode_servers().close();
         self.core.close();
         Ok(())
@@ -2204,7 +2227,14 @@ fn end_unusable_context(
     };
     let other_provider = continuity::last_used_model(transaction, conversation_id)?
         .is_some_and(|last| last.provider != model.provider);
-    if !other_provider && !continuity::unusable(transaction, &open, Some(run_id))? {
+    if !other_provider
+        && !continuity::unusable(
+            transaction,
+            continuity::Owner::Discussion(conversation_id),
+            &open,
+            Some(run_id),
+        )?
+    {
         return Ok(None);
     }
     end_discussion_context(transaction, conversation_id)
