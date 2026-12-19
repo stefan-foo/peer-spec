@@ -47,7 +47,7 @@ You can read and comment on PeerSpec’s own specifications without setting up a
 2. Open **SPEC-035** and select `requirements.md`. Find [the rule for Undo](.specs/SPEC-035-agent-access-and-tools/requirements.md#d5-edit-automatically-edits-in-place-with-undo).
 3. In **Read** mode, select a sentence and press **C** to start a discussion. Post a comment such as “What happens if I edit the same file before I click Undo?”
 
-For your own project, put a file such as `requirements.md` in `.specs/my-feature/` or `specs/my-feature/`. PeerSpec [discovers these locations](docs/features/projects-and-catalog.md) by default, along with `openspec/changes/` for proposals and `openspec/specs/` for current capabilities. See the [Spec Kit and OpenSpec guide](https://peerspec.buyintent.dev/research).
+For your own project, put a file such as `requirements.md` in `.specs/my-feature/` or `specs/my-feature/`. PeerSpec [discovers these locations](docs/features/projects-and-catalog.md) by default, along with `openspec/changes/` for proposals and `openspec/specs/` for current capabilities. See the [Spec Kit and OpenSpec guide](https://peerspec.byintent.dev/research).
 
 **To use an agent**, install one of the supported tools (Codex CLI for ChatGPT, Claude Code, or OpenCode) and configure it in **Settings → Providers**. In a trusted project, select a passage and press **A**. Start your message with `/ask` for an answer only. An [edit request](docs/features/agent-and-proposals.md#in-place-edits-and-undo) can change local files directly.
 
