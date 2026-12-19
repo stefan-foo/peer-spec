@@ -98,7 +98,8 @@ fn inventory_documents_resolve_for_external_opening_without_a_citation() {
         f.app
             .resolve_document_reference(&f.spec, "report.pdf", &Cancellation::new())
             .unwrap(),
-        ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join("report.pdf")
+        ReferenceTarget::OpenInEditor { path, line: 1 }
+            if Path::new(&path).canonicalize().unwrap() == folder.join("report.pdf").canonicalize().unwrap()
     ));
     std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();
     assert!(matches!(
