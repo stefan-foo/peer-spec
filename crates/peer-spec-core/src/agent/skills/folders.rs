@@ -1,5 +1,5 @@
 //! The skill folders of providers that do not list their skills themselves (Claude Code and
-//! OpenCode). Peer Spec scans the folders each provider reads natively: a personal folder in the
+//! OpenCode). PeerSpec scans the folders each provider reads natively: a personal folder in the
 //! home folder and a project folder in every directory from the working directory up to the
 //! repository root. Each `<folder>/<name>/SKILL.md` is a package; its front matter names it.
 //!

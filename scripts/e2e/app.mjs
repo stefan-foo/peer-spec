@@ -122,7 +122,7 @@ function endLeftoverGit(dataDirectory) {
 export function git(directory, ...args) {
   const result = spawnSync(
     "git",
-    ["-c", "user.name=Peer Spec E2E", "-c", "user.email=e2e@peer-spec.invalid", "-c", "commit.gpgsign=false", ...args],
+    ["-c", "user.name=PeerSpec E2E", "-c", "user.email=e2e@peer-spec.invalid", "-c", "commit.gpgsign=false", ...args],
     { cwd: directory, encoding: "utf8" },
   );
   if (result.status !== 0) throw new StepFailure(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);

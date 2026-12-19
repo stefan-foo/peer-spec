@@ -11,6 +11,8 @@
 *.icns binary
 *.pdf binary
 *.zip binary
+*.jar binary
+*.webp binary
 *.gz binary
 *.tar binary
 *.woff binary
@@ -22,3 +24,4 @@
 
 # Preserve verified third-party inputs exactly, including upstream whitespace.
 vendor/** -text -whitespace linguist-vendored
+android/assets/licenses/** -text -whitespace linguist-vendored

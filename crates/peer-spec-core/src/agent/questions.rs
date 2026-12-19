@@ -2,9 +2,10 @@
 //! Provider delivery remains in the run worker; saving or reading input never starts that worker.
 use super::AgentAnswerDelivery;
 use super::{
-    AgentAnswer, AgentChoice, AgentQuestionAnswer, AgentQuestionDraft, AgentQuestionRequest,
-    AgentRun, PostedQuestionAnswers, TurnPreparation, approvals, capture, persistence, runner,
-    submission::{Effect, started_or_queued},
+    ACTIVE_RUN, AgentAnswer, AgentChoice, AgentQuestionAnswer, AgentQuestionDraft,
+    AgentQuestionRequest, AgentRun, PostedQuestionAnswers, TurnPreparation, WORKER_RUN,
+    approvals, asks::ASK_RUN, capture, persistence, runner,
+    submission::{Effect, SubmissionAdmission, started_or_queued},
 };
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -36,9 +37,9 @@ CREATE TRIGGER agent_answer_delivery AFTER UPDATE OF delivery ON agent_answers B
 END;";
 
 /// SQL condition, for an `agent_question_drafts` row aliased `d` whose run is aliased `r`, that the
-/// request waits for the person's answer: it is live and nothing was submitted for it, which is
-/// [`AgentQuestionDraft::is_live`] `&& !submitted` as [`load`] derives them. Liveness also needs the
-/// run in progress, so callers add [`ACTIVE_RUN`](super::ACTIVE_RUN) for `r`.
+/// request has not been resolved and has no submitted answer. Callers add
+/// [`ACTIVE_RUN`](super::ACTIVE_RUN) for live blocking requests; an asynchronous request may stay
+/// eligible after its run settles.
 pub(crate) const AWAITING_ANSWER: &str = "d.resolved=0 AND NOT EXISTS(SELECT 1 FROM agent_answers a WHERE a.run_id=d.run_id AND a.request_id=d.request_id)";
 
 /// Publishes metadata with the WaitingForAnswers snapshot in the caller's transaction.
@@ -428,6 +429,61 @@ pub(super) fn finish(connection: &Connection, run_id: &str) -> Result<(), Workbe
 }
 
 impl Workbench {
+    /// Finds the first unanswered draft in a personal run of one conversation and specification.
+    ///
+    /// The current personal run is preferred for live questions. A question from an older run is
+    /// eligible only when the provider marked it asynchronous, so a settled blocking turn can
+    /// never become answerable merely because a newer run hid it. Candidate identities are read
+    /// in one ordered query and the existing draft loader supplies the durable request, answer,
+    /// and delivery state before the caller applies its presentation policy.
+    pub(crate) fn first_agent_question_draft_for_conversation<F>(
+        &self,
+        conversation_id: &str,
+        specification_id: &str,
+        current_run_id: Option<&str>,
+        mut eligible: F,
+    ) -> Result<Option<AgentQuestionDraft>, WorkbenchError>
+    where
+        F: FnMut(&AgentQuestionDraft) -> bool,
+    {
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let query = format!(
+            "SELECT d.run_id,d.request_id
+             FROM agent_question_drafts d
+             JOIN agent_runs r ON r.id=d.run_id
+             WHERE r.conversation_id=?1
+               AND json_extract(r.snapshot,'$.specification_id')=?2
+               AND NOT {worker_run}
+               AND NOT {ask_run}
+               AND ({awaiting_answer})
+               AND ((r.id=?3 AND {active_run})
+                    OR json_extract(d.request,'$.is_async_message')=1)
+             ORDER BY CASE WHEN r.id=?3 THEN 0 ELSE 1 END,
+                      r.ordinal DESC,d.ordinal ASC",
+            worker_run = WORKER_RUN,
+            ask_run = ASK_RUN,
+            awaiting_answer = AWAITING_ANSWER,
+            active_run = ACTIVE_RUN,
+        );
+        let candidates = {
+            let mut statement = transaction.prepare(&query)?;
+            statement
+                .query_map(
+                    params![conversation_id, specification_id, current_run_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (run_id, request_id) in candidates {
+            let draft = load(&transaction, &run_id, &request_id)?;
+            if eligible(&draft) {
+                return Ok(Some(draft));
+            }
+        }
+        Ok(None)
+    }
+
     /// Lists retained requests in arrival order, including concurrent and resolved requests.
     pub fn list_agent_question_drafts(
         &self,
@@ -603,6 +659,44 @@ impl Workbench {
         request_id: &str,
         expected_draft_revision: i64,
     ) -> Result<(), WorkbenchError> {
+        self.answer_agent_questions_with_admission(
+            run_id,
+            request_id,
+            expected_draft_revision,
+            None,
+            None,
+        )
+        .map(|_| ())
+    }
+
+    /// Answers a phone-surfaced ordinary question with its admission fence checked in the answer
+    /// transaction immediately before commit. The guard is released before any continuation can
+    /// start; the candidate draft and answer commit together, so revocation leaves both unchanged.
+    pub(crate) fn answer_agent_questions_from_phone(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        expected_draft_revision: i64,
+        answers: Vec<AgentAnswer>,
+        admission: Option<&dyn SubmissionAdmission>,
+    ) -> Result<i64, WorkbenchError> {
+        self.answer_agent_questions_with_admission(
+            run_id,
+            request_id,
+            expected_draft_revision,
+            admission,
+            Some(answers),
+        )
+    }
+
+    fn answer_agent_questions_with_admission(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        expected_draft_revision: i64,
+        admission: Option<&dyn SubmissionAdmission>,
+        phone_answers: Option<Vec<AgentAnswer>>,
+    ) -> Result<i64, WorkbenchError> {
         // The turn may finish before the writer is acquired. Prepare a possible continuation
         // outside the writer; live answers never consume it or surface its admission errors.
         let turn = {
@@ -633,20 +727,71 @@ impl Workbench {
             &state.store.connection,
             &saved_run.conversation_id,
         )?;
-        let draft = load(&state.store.connection, run_id, request_id)?;
-        if draft.revision != expected_draft_revision {
+        let mut draft = load(&state.store.connection, run_id, request_id)?;
+        let mut phone_answers = phone_answers;
+        if let Some(answers) = phone_answers.as_mut() {
+            if draft.request.approval.is_some()
+                || draft.request.questions.iter().any(|question| question.is_secret)
+            {
+                return Err(WorkbenchError::Unavailable(
+                    "Only ordinary agent questions can be answered from a phone.".into(),
+                ));
+            }
+            answers.sort_by(|left, right| left.question_id.cmp(&right.question_id));
+            validate_draft(&draft.request, answers)?;
+            if draft.revision != expected_draft_revision {
+                return Err(WorkbenchError::Conflict(
+                    "The displayed answers changed. Review the saved draft before submitting."
+                        .into(),
+                ));
+            }
+        }
+        let active = crate::execution::recover_lock(&self.agents.active);
+        let transaction = state.store.connection.unchecked_transaction()?;
+        if let Some(phone_answers) = phone_answers {
+            if draft.submitted {
+                let previous = submitted_answers(&transaction, run_id, request_id)?;
+                if previous.as_ref() != Some(&phone_answers) {
+                    return Err(WorkbenchError::Conflict(
+                        "Different answers were already submitted for this question.".into(),
+                    ));
+                }
+            } else if draft.answers != phone_answers {
+                let revision = draft.revision.checked_add(1).ok_or_else(|| {
+                    WorkbenchError::Limit("Question draft version overflowed.".into())
+                })?;
+                transaction.execute(
+                    "UPDATE agent_question_drafts SET revision=?3,answers=?4 WHERE run_id=?1 AND request_id=?2",
+                    params![
+                        run_id,
+                        request_id,
+                        revision,
+                        serde_json::to_string(&phone_answers)?
+                    ],
+                )?;
+                draft = load(&transaction, run_id, request_id)?;
+            }
+        } else if draft.revision != expected_draft_revision {
             return Err(WorkbenchError::Conflict(
                 "The displayed answers changed. Review the saved draft before submitting.".into(),
             ));
         }
-        let answers = draft.answers;
-        if let Some(previous) = submitted_answers(&state.store.connection, run_id, request_id)? {
+        let answers = draft.answers.clone();
+        if let Some(previous) = submitted_answers(&transaction, run_id, request_id)? {
             return if previous == answers {
                 if draft.continuation_pending {
+                    // A duplicate phone retry can resume an already admitted answer, but it must
+                    // recheck the paired admission before requesting any new provider work.
+                    let continuation_guard =
+                        admission.map(SubmissionAdmission::acquire).transpose()?;
+                    drop(continuation_guard);
+                    drop(transaction);
+                    drop(active);
                     drop(state);
                     self.resume_posted_question_answers(run_id, false)
+                        .map(|_| draft.revision)
                 } else {
-                    Ok(())
+                    Ok(draft.revision)
                 }
             } else {
                 Err(WorkbenchError::Conflict(
@@ -654,11 +799,10 @@ impl Workbench {
                 ))
             };
         }
-        let run = persistence::load(&state.store.connection, run_id)?
+        let run = persistence::load(&transaction, run_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
-        validate_answers(&state.store.connection, &run, request_id, &answers)?;
-        let active = crate::execution::recover_lock(&self.agents.active);
-        let worker = if run.status.is_active() {
+        validate_answers(&transaction, &run, request_id, &answers)?;
+        let worker_commands = if run.status.is_active() {
             Some(
                 active
                     .get(run_id)
@@ -667,13 +811,14 @@ impl Workbench {
                         WorkbenchError::Conflict(
                             "This question no longer has a live provider turn.".into(),
                         )
-                    })?,
+                    })?
+                    .commands
+                    .clone(),
             )
         } else {
             None
         };
         let admission_id = uuid::Uuid::new_v4().to_string();
-        let transaction = state.store.connection.unchecked_transaction()?;
         let message_id = if draft.request.is_async_message {
             let message_id = uuid::Uuid::new_v4().to_string();
             crate::conversations::post_question_answer(
@@ -686,20 +831,22 @@ impl Workbench {
         } else {
             None
         };
-        let delivery = if worker.is_some() { "queued" } else { "posted" };
+        let delivery = if worker_commands.is_some() {
+            "queued"
+        } else {
+            "posted"
+        };
         transaction.execute(
             "INSERT INTO agent_answers(run_id,request_id,answers,admission_id,delivery,message_id) VALUES(?1,?2,?3,?4,?5,?6)",
             params![run_id, request_id, serde_json::to_string(&answers)?, admission_id, delivery, message_id],
         )?;
-        if let Some(worker) = worker {
-            worker.commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id: admission_id.clone() })
-                .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
-        }
-        let live = worker.is_some();
+        let live = worker_commands.is_some();
         drop(active);
         // Only an answer a live turn takes changes the discussion: the request it allows is
         // still waiting, and later ones of this turn read the flag when they arrive.
-        let allows_commands = live && approvals::allows_for_discussion(&draft.request, &answers);
+        let allows_commands = live
+            && !approvals::is_phone_origin(&transaction, &run.run_id, &run.conversation_id)?
+            && approvals::allows_for_discussion(&draft.request, &answers);
         if allows_commands {
             crate::conversations::preferences::allow_commands(&transaction, &run.conversation_id)?;
         }
@@ -727,11 +874,22 @@ impl Workbench {
         } else {
             Effect::None
         };
+        // Match the submission path's lock order: acquire only after all writer work is ready,
+        // hold the registry guard through the durable answer commit, then release it before
+        // publication or a provider continuation can start. Queue the live command under the
+        // same fence so a rejected commit cannot leave a provider wake-up for rolled-back data.
+        let admission_guard = admission.map(SubmissionAdmission::acquire).transpose()?;
+        if let Some(commands) = worker_commands {
+            commands.try_send(runner::Command::Answers { request_id: request_id.into(), admission_id: admission_id.clone() })
+                .map_err(|_| WorkbenchError::Conflict("This response could not be queued. Your input is retained; recheck the live request.".into()))?;
+        }
         transaction.commit()?;
+        drop(admission_guard);
         persistence::publish_run(&state, run_id)?;
         if allows_commands {
             crate::conversations::publish_changed(&state, &run.conversation_id)?;
         }
-        self.apply_effect(state, effect)
+        self.apply_effect(state, effect)?;
+        Ok(draft.revision)
     }
 }

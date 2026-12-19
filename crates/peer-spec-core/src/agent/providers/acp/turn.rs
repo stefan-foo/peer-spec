@@ -92,7 +92,7 @@ pub(in crate::agent) fn turn(
             state.directory(),
         )?
     };
-    // Web access is not part of the boundary: each turn starts its own process and Peer Spec
+    // Web access is not part of the boundary: each turn starts its own process and PeerSpec
     // decides the web tools' permission requests by this turn's switch, so a session resumes
     // with the switch changed (as Claude Code's does). The extensions' MCP servers are, when
     // there are any: a changed set opens a replacement session and replays the local discussion.
@@ -279,6 +279,11 @@ pub(in crate::agent) fn turn(
         conversation_id: run.conversation_id.clone(),
         access: capture.access,
         another_persons_request: capture.another_persons_request,
+        phone_origin: approvals::is_phone_origin(
+            &*state.reads()?,
+            &run.run_id,
+            &run.conversation_id,
+        )?,
         web,
         last_persisted: Instant::now(),
         steps: work_steps::begin(state, &run.run_id)?,
@@ -428,6 +433,7 @@ struct Live {
     conversation_id: String,
     access: Access,
     another_persons_request: bool,
+    phone_origin: bool,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -1029,6 +1035,7 @@ impl Live {
             &self.conversation_id,
             self.access,
             self.another_persons_request,
+            self.phone_origin,
             true,
         )? == Some(approvals::ApprovalDecision::Allow)
         {
@@ -1060,6 +1067,7 @@ impl Live {
             request_id.clone(),
             approval,
             self.another_persons_request,
+            self.phone_origin,
             for_discussion,
         ));
         run.status = AgentRunStatus::WaitingForAnswers;
@@ -1262,7 +1270,7 @@ fn permission_call(
     Ok(combined)
 }
 
-/// The containment record for unconfined commands and file tools checked by Peer Spec. Full access
+/// The containment record for unconfined commands and file tools checked by PeerSpec. Full access
 /// does not confine file tools either. The Web access switch affects the web tools only.
 pub(in crate::agent) fn matrix(
     provider: ProviderKind,

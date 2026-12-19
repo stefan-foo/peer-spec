@@ -433,7 +433,7 @@ fn a_claude_turn_receives_the_captured_instructions_of_a_selected_skill() {
     assert!(text.contains("Grill me: $claude-inline-test"), "{text}");
     assert!(text.contains("Ask the hard questions in references/rules.md."));
     let selected = text
-        .split_once("Commands follow Peer Spec's approval settings.\n")
+        .split_once("Commands follow PeerSpec's approval settings.\n")
         .unwrap()
         .1;
     let selected: Value = serde_json::Deserializer::from_str(selected)
@@ -771,7 +771,7 @@ fn real_claude_commands_write_only_the_workspace() {
         scratch: &scratch,
         new_specification: None,
         project_directory: None,
-        instructions: "Peer Spec permission test.",
+        instructions: "PeerSpec permission test.",
         policy: &policy,
         grant,
         web: false,
@@ -1374,7 +1374,7 @@ fn scn_421_a_claude_question_is_answered_through_the_question_form() {
             json!({"type": "control_response", "response": {"subtype": "success",
             "request_id": "ask-1", "response": {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "allow",
-                "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
+                "permissionDecisionReason": "PeerSpec answered", "updatedInput": input}}}})
         ]
     );
     let drafts = claude.app.list_agent_question_drafts(&run.run_id).unwrap();
@@ -1489,7 +1489,7 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
             "{:?}",
             finished.error
         );
-        let reason = "Peer Spec does not allow this request in a discussion turn.";
+        let reason = "PeerSpec does not allow this request in a discussion turn.";
         assert_eq!(
             control_responses(&claude),
             [
@@ -1507,7 +1507,7 @@ fn claude_permission_requests_wait_for_the_person_and_other_requests_are_denied(
 }
 
 /// Full access launches in native bypass mode and records the lack of command and file
-/// containment. If the provider still requests permission for a file or command, Peer Spec
+/// containment. If the provider still requests permission for a file or command, PeerSpec
 /// accepts valid requests without an approval card; unsupported callbacks remain denied.
 #[test]
 fn claude_full_access_allows_permission_requests_without_holding_them() {
@@ -1534,7 +1534,7 @@ fn claude_full_access_allows_permission_requests_without_holding_them() {
             .unwrap()
             .is_empty()
     );
-    let reason = "Peer Spec does not allow this request in a discussion turn.";
+    let reason = "PeerSpec does not allow this request in a discussion turn.";
     let responses = control_responses(&claude);
     assert_eq!(
         responses[..2],
@@ -1684,7 +1684,7 @@ fn a_refused_question_hook_continues_the_turn_with_a_notice() {
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
     assert!(run.question_request.is_none());
-    let notice = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+    let notice = "Claude Code did not accept PeerSpec's question hook, so the agent could not ask questions in this turn.";
     let steps = claude.app.run_work_steps(&run.run_id).unwrap().unwrap();
     let notices: Vec<&str> = steps
         .iter()
@@ -1860,7 +1860,7 @@ fn scn_419_changed_instructions_reach_a_claude_session_once_and_compaction_resen
             .unwrap()
             .instructions_delivery
     };
-    let update = "<peerspec_instructions kind=\"application\">\nPeer Spec's instructions for this discussion are now:\n";
+    let update = "<peerspec_instructions kind=\"application\">\nPeerSpec's instructions for this discussion are now:\n";
     let first = claude.finished(AgentActionIntent::Answer);
     assert_eq!(first.status, AgentRunStatus::Completed, "{:?}", first.error);
     let text = last_user_text(&claude);
@@ -1868,7 +1868,7 @@ fn scn_419_changed_instructions_reach_a_claude_session_once_and_compaction_resen
     assert!(!text.contains(update), "{text}");
     assert_eq!(delivery(&first), AgentInstructionsDelivery::Initial);
 
-    // A Peer Spec update reworded the instructions the session received.
+    // A PeerSpec update reworded the instructions the session received.
     claude
         .app
         .writer()
@@ -2484,7 +2484,7 @@ fn a_design_picture_is_optional_while_an_attachment_is_an_image_block() {
 }
 
 /// A restricted project turn writes its selected project directly, while a callback for a
-/// protected file (Peer Spec's data folder) is denied without asking.
+/// protected file (PeerSpec's data folder) is denied without asking.
 #[test]
 fn direct_project_file_hook_enforces_the_boundary_in_ask() {
     let claude = Claude::new(json!({}));

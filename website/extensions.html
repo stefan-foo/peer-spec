@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Bring your local coding agent, skills and plugins to PeerSpec. Port a viewer for your team's requirements and check proposed changes against your own rules.">
+  <title>Providers, skills and plugins | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="screenshot-viewer.css">
+  <script src="screenshot-viewer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html" aria-current="page">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="page-lead wrap">
+      <h1>Agents, skills and plugins</h1>
+      <p class="lede">Bring your own coding agent, your skills and the tools your team uses to work out requirements.</p>
+    </header>
+
+    <section class="feature-row wrap provider-study" id="providers" aria-labelledby="providers-title skills-title">
+      <div class="feature-copy">
+        <h2 id="providers-title">Agent providers</h2>
+        <p>Each contributor can connect their own agent through ChatGPT, OpenCode or Claude Code. The agent can check the repository and edit the specification. PeerSpec currently offers no subscriptions.</p>
+        <figure class="capture provider-capture"><a href="assets/agent-connections.webp" aria-label="Enlarge provider settings"><img src="assets/agent-connections.webp" width="608" height="302" alt="ChatGPT enabled alongside Claude Code and OpenCode in provider settings."></a></figure>
+      </div>
+      <div class="feature-copy">
+        <h2 id="skills-title">Use your own skills</h2>
+        <p>Skills are optional. Type <kbd>$</kbd> in a discussion to mention one of your agent’s skills.</p>
+        <pre class="design-command"><code>$architecture-review Which handler retries a refund, and can a closed card reach it?</code></pre>
+      </div>
+    </section>
+
+    <section class="feature-row wrap" id="plugins" aria-labelledby="plugins-title">
+      <div class="feature-copy">
+        <h2 id="plugins-title">Bring your workflow into the spec</h2>
+        <p>Port a tool your team already uses, or build a plugin with your agent. You can review requirements in their original format, from a decision table to a custom diagram.</p>
+        <a class="text-link" href="plugins.html">Explore plugins</a>
+      </div>
+      <figure class="capture plugin-install">
+        <a href="assets/plugin-install.webp" aria-label="Enlarge the installed extension">
+          <img src="assets/plugin-install.webp" width="1390" height="210" loading="lazy" decoding="async" alt="Approval tables installed and enabled in PeerSpec’s extension settings.">
+        </a>
+      </figure>
+    </section>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

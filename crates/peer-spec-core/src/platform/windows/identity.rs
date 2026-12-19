@@ -21,7 +21,7 @@ use windows_sys::Win32::System::SystemServices::FILE_SUPPORTS_OPEN_BY_FILE_ID;
 pub(crate) fn object_identity(file: &File) -> Result<ObjectIdentity, IdentityUnavailable> {
     if is_remote(file).map_err(IdentityUnavailable::Query)? {
         return Err(IdentityUnavailable::Unsupported(
-            "This folder is on a network volume. Peer Spec tracks source files only on local NTFS or ReFS volumes.",
+            "This folder is on a network volume. PeerSpec tracks source files only on local NTFS or ReFS volumes.",
         ));
     }
     let (name, flags) = volume_information(file).map_err(IdentityUnavailable::Query)?;
@@ -34,7 +34,7 @@ pub(crate) fn object_identity(file: &File) -> Result<ObjectIdentity, IdentityUna
 fn admitted(name: &str, flags: u32) -> Result<(), IdentityUnavailable> {
     if !(name == "NTFS" || name == "ReFS") {
         return Err(IdentityUnavailable::Unsupported(
-            "This volume's filesystem (for example FAT or exFAT) has no durable file identities. Peer Spec tracks source files only on local NTFS or ReFS volumes.",
+            "This volume's filesystem (for example FAT or exFAT) has no durable file identities. PeerSpec tracks source files only on local NTFS or ReFS volumes.",
         ));
     }
     if flags & FILE_SUPPORTS_OPEN_BY_FILE_ID == 0 {

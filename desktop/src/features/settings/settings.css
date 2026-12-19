@@ -156,22 +156,18 @@
   min-height: 0;
 }
 
-/* Centred over the page's column; the hidden overflow keeps the scrolling page's scrollbar gutter, so both centre alike. */
+/* Reserve the same full-width scroll gutter before centering the title and the page's column. */
 .settings-header {
-  display: flex;
   flex: 0 0 auto;
-  align-items: center;
   width: 100%;
-  max-width: calc(720px + 80px);
   padding: 26px 40px var(--space-5);
-  margin-inline: auto;
   overflow-y: hidden;
   scrollbar-gutter: stable;
 }
 
 /* The Providers page is wider; its title follows the page's column. */
-.settings-content:has(.settings-page:not([hidden]) .settings-pane-body[data-wide]) .settings-header {
-  max-width: calc(1040px + 80px);
+.settings-content:has(.settings-page:not([hidden]) .settings-pane-body[data-wide]) .settings-header h2 {
+  max-width: 1040px;
 }
 
 .settings-empty {
@@ -180,7 +176,8 @@
 }
 
 .settings-header h2 {
-  margin: 0;
+  max-width: 720px;
+  margin: 0 auto;
   font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
 }

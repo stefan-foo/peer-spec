@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Checks that an idle Peer Spec desktop app and its web-engine child processes make no network
+    Checks that an idle PeerSpec desktop app and its web-engine child processes make no network
     connections (SPEC-008 REQ-058.5, SCN-233, T5.5).
 
 .DESCRIPTION
@@ -17,7 +17,7 @@
 
     Loopback connections and endpoints are listed and allowed. It also fails when the app exits
     before the idle period ends, which is also what a second launch of the single-instance app
-    does, so close a running Peer Spec first (the script refuses to start while one runs).
+    does, so close a running PeerSpec first (the script refuses to start while one runs).
 
     Limits: sampling misses a connection that opens and closes between two samples (lower the
     interval to narrow the gap), and closed connections in TIME_WAIT are owned by no process, so

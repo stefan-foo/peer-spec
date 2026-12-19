@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Builds and launches the Peer Spec desktop app (Tauri host with CEF) on Windows.
+    Builds and launches the PeerSpec desktop app (Tauri host with CEF) on Windows.
 
 .DESCRIPTION
     Loads the MSVC x64 environment, prepares the pinned CEF distribution and the reviewed SQLite

@@ -92,7 +92,7 @@ export async function run(app) {
     );
     await window.screenshot("01-before-check");
     await window.clickByName("Check now", { role: "button" });
-    await window.waitForText(`Peer Spec ${VERSION} is available.`, { timeout: 30_000 });
+    await window.waitForText(`PeerSpec ${VERSION} is available.`, { timeout: 30_000 });
     await window.waitForName("Install and restart", { role: "button" });
     await window.screenshot("02-available-in-settings");
     await closeSettings(window);
@@ -103,7 +103,7 @@ export async function run(app) {
     await window.clickByName("Update", { role: "button" });
     await window.waitForSelector(DIALOG);
     const dialog = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}).innerText`);
-    if (!dialog.includes(`Peer Spec ${VERSION} is available`) || !dialog.includes(NOTES)) {
+    if (!dialog.includes(`PeerSpec ${VERSION} is available`) || !dialog.includes(NOTES)) {
       throw new StepFailure(`The update dialog reads ${JSON.stringify(dialog)}; expected the version and the notes.`);
     }
     await window.screenshot("04-update-dialog");
@@ -115,7 +115,7 @@ export async function run(app) {
 
     // Settings still shows the postponed update.
     await openAbout(window);
-    await window.waitForText(`Peer Spec ${VERSION} is available.`);
+    await window.waitForText(`PeerSpec ${VERSION} is available.`);
     await window.waitForName("Install and restart", { role: "button" });
 
     // The automatic-check switch turns off and keeps that after Settings is reopened, then turns on.

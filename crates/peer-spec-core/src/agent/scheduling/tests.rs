@@ -1443,7 +1443,10 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         );
         let frozen: serde_json::Value = serde_json::from_str(&original).unwrap();
         let access = &frozen["manifest"]["access"];
-        assert_ne!(access, &serde_json::to_value(crate::agent::Access::FULL).unwrap());
+        assert_ne!(
+            access,
+            &serde_json::to_value(crate::agent::Access::FULL).unwrap()
+        );
         assert_eq!(&manifest["access"], access);
         // The capture record names messages by version; their text is in the admission input,
         // which dispatch refreshed with the later messages.
@@ -2256,6 +2259,64 @@ fn scheduling_stopped_request_lets_the_next_one_start() {
     assert!(stopped.can_retry);
 }
 
+/// A refused session gets one fresh attempt in place, preserving the order of later work.
+#[test]
+fn queued_context_refusal_restarts_once_without_pausing() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let spec = &fixture.specification_id;
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        let chat = new_conversation(&app, spec, "The next request");
+        let second = enqueue(&app, &chat, Some(&first.run_id));
+        unpause_without_dispatch(&app, spec);
+        let refuse = |id: &str| {
+            assert!(app.dispatch_editing_head(spec).unwrap());
+            // Settlement waits for the worker to release its run lease.
+            assert!(app.wait_for_agents_to_stop(WAKE_BOUND).unwrap());
+            let mut run = app.agent_run(id).unwrap();
+            assert_eq!(run.status, AgentRunStatus::Failed, "{mode:?}");
+            run.failure_kind = Some(crate::agent::RunFailureKind::ContextRefused);
+            run.context_refused = true;
+            ended(&app, &run, "Running", AgentRunStatus::Failed);
+            claim(&app, spec);
+            run.context_id
+        };
+        let first_context = refuse(&first.run_id);
+        let view = app.editing_activity(spec).unwrap();
+        assert!(!view.paused, "{mode:?} paused after the first refusal");
+        let old = job_of(&view, &first.run_id);
+        assert_eq!(old.state, EditingJobState::Skipped);
+        let next = job_of(&view, &second.run_id);
+        let retry = job_of(&view, next.requires_job_id.as_deref().unwrap());
+        assert_eq!(retry.instruction, old.instruction);
+        assert_eq!(retry.queue_position, Some(1));
+        assert_eq!(next.queue_position, Some(2));
+
+        assert_ne!(refuse(&retry.job_id), first_context);
+        let view = app.editing_activity(spec).unwrap();
+        assert_eq!(view.pause_reason, Some(QueuePauseReason::RequestFailed));
+        assert_eq!(view.jobs.len(), 3);
+    }
+}
+
+/// A full context reported after delivery can leave the session unusable even
+/// though the agent may already have acted. Do not replay that request.
+#[test]
+fn queued_context_refusal_after_delivery_does_not_replay_work() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let mut job = enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    job.context_refused = true;
+    job.failure_kind = Some(crate::agent::RunFailureKind::Other);
+    ended(&app, &job, "Running", AgentRunStatus::Failed);
+    claim(&app, &fixture.specification_id);
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert_eq!(view.jobs.len(), 1);
+}
+
 /// A failure pauses the queue with a typed reason; Retry queues the same input again at the same
 /// position and resumes the queue. The specification is unavailable meanwhile, so the woken
 /// dispatcher waits instead of pausing (a temporary refusal).
@@ -2300,7 +2361,10 @@ fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
     let after_retry = app.conversation_snapshot(&first.conversation_id).unwrap();
     assert!(await_notice(&app, cursor, |kind| matches!(kind,
         ChangeKind::ConversationChanged { conversation_id, .. } if conversation_id == &first.conversation_id)));
-    assert_eq!(after_retry.latest_run_id.as_deref(), Some(retry_id.as_str()));
+    assert_eq!(
+        after_retry.latest_run_id.as_deref(),
+        Some(retry_id.as_str())
+    );
     assert_eq!(
         after_retry.conversation.message_version,
         before_retry.conversation.message_version
@@ -2845,6 +2909,23 @@ fn job_state(fixture: &ProposalFixture, id: &str) -> String {
 mod revision_dispatch {
     use super::*;
 
+    #[test]
+    fn queued_context_refusal_keeps_a_revision_ahead_of_review() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, _, mut revision) = revision_queue(&fixture, &app);
+        revision.failure_kind = Some(crate::agent::RunFailureKind::ContextRefused);
+        revision.context_refused = true;
+        ended(&app, &revision, "Running", AgentRunStatus::Failed);
+        let spec = &fixture.specification_id;
+        claim(&app, spec);
+        let dispatch::HeadClaim::Dispatch(claimed) = claim(&app, spec) else {
+            panic!("the replacement revision was blocked by its own review");
+        };
+        assert_eq!(claimed.0.conversation_id, waiting.conversation_id);
+        assert_ne!(claimed.0.job_id, revision.run_id);
+    }
+
     /// SCN-325 (REQ-102.8): a follow-up in a discussion whose job waits for review runs ahead of the
     /// queue as that job's revision; its proposal replaces the pending one, the waiting job becomes
     /// Superseded and the next discussion keeps waiting behind the revision.
@@ -2904,7 +2985,10 @@ mod revision_dispatch {
         let (waiting, _, revision) = revision_queue(&fixture, &app);
         // Restore a queued revision written before its admission recorded the review boundary.
         rewrite_queued_manifest(&fixture.database(), &revision.run_id, |manifest| {
-            assert_eq!(manifest.remove("pending_review_revision"), Some(true.into()));
+            assert_eq!(
+                manifest.remove("pending_review_revision"),
+                Some(true.into())
+            );
         });
         let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
 
@@ -3247,6 +3331,86 @@ fn queued_legacy_review_authority_survives_dispatch() {
             !capture::identity(&app.writer().unwrap(), &run)
                 .unwrap()
                 .applies_edits_automatically()
+        );
+    }
+}
+
+/// A phone submission remains individually approvable even when a retained queued admission was
+/// captured with a broader desktop mode. The receipt binds the trigger after the queue is paused,
+/// so a retry and a later dispatch cannot widen the provider approval boundary.
+#[test]
+fn phone_submission_caps_retained_queued_authority_under_desktop_defaults() {
+    for (default_access, retained_access) in [
+        (crate::agent::Access::FULL, serde_json::json!("full_access")),
+        (
+            crate::agent::Access::new(crate::agent::AgentMode::AutoReview),
+            serde_json::json!({
+                "mode": "auto_review",
+                "specification_changes": "apply_directly"
+            }),
+        ),
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        app.save_default_access(default_access).unwrap();
+
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let request = serde_json::json!({
+            "op": "send",
+            "spec": fixture.specification_id.clone(),
+            "id": null,
+            "request_id": request_id.clone(),
+            "text": "Review this from my phone",
+            "mode": "refine",
+        });
+        let first = crate::phone_access::dispatch_for_test(&app, request.clone()).unwrap();
+        let (_, receipt) = app
+            .submission_receipt_and_digest(&request_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.draft_id, crate::agent::phone_draft_id(&request_id));
+        let job_id = match &receipt.action {
+            crate::agent::submission::SubmitAction::Queued { job_id, .. } => job_id.clone(),
+            action => panic!("phone request should be retained in the paused queue: {action:?}"),
+        };
+        // A client retry returns the durable receipt and never creates a second trigger.
+        assert_eq!(
+            crate::phone_access::dispatch_for_test(&app, request).unwrap(),
+            first
+        );
+
+        app.scheduling.stop_and_join().unwrap();
+        let db = fixture.database();
+        let original = set_legacy_queued_access(&db, &job_id, &retained_access);
+        let retained: serde_json::Value = serde_json::from_str(&original).unwrap();
+        assert_eq!(retained["manifest"]["access"], retained_access);
+
+        unpause_without_dispatch(&app, &fixture.specification_id);
+        assert!(
+            app.dispatch_editing_head(&fixture.specification_id)
+                .unwrap()
+        );
+        let run = action_tests::await_terminal(&app, &job_id);
+        assert!(
+            matches!(run.capture, AgentCaptureState::Ready { .. }),
+            "{run:?}"
+        );
+
+        let admitted: String = db
+            .query_row(
+                "SELECT input FROM agent_admissions WHERE run_id=?1",
+                [&job_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let admitted: serde_json::Value = serde_json::from_str(&admitted).unwrap();
+        assert_eq!(admitted["manifest"]["access"]["mode"], "ask");
+        assert_eq!(
+            admitted["manifest"]["access"]["specification_changes"],
+            retained_access
+                .get("specification_changes")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
         );
     }
 }

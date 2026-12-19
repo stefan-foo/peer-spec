@@ -727,7 +727,7 @@ pub(crate) fn remove_owned_tree(path: &Path) -> Result<(), WorkbenchError> {
         Err(error) => return Err(error.into()),
         Ok(metadata) if !metadata.is_dir() => {
             return Err(WorkbenchError::RecoveryRequired(
-                "A folder Peer Spec owns was replaced by a link or another file type. Removal was refused.".into(),
+                "A folder PeerSpec owns was replaced by a link or another file type. Removal was refused.".into(),
             ));
         }
         Ok(_) => {}

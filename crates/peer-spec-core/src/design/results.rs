@@ -23,7 +23,9 @@ use super::variations::{ResultVariation, result_variation};
 use super::views::design_text;
 use crate::agent::AgentChoice;
 use crate::anchors::{AnchorResolution, Region, SourceSnapshot};
-use crate::review::{Entry, ProposalOrigin, ProposalStatus, ProposalSummary, proposal_record, read_object};
+use crate::review::{
+    Entry, ProposalOrigin, ProposalStatus, ProposalSummary, proposal_record, read_object,
+};
 use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -203,7 +205,10 @@ struct Candidate {
 }
 
 /// The current results of `specification_id`, newest first.
-fn candidates(connection: &Connection, specification_id: &str) -> Result<Vec<Candidate>, WorkbenchError> {
+fn candidates(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<Vec<Candidate>, WorkbenchError> {
     use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
     let mut query = connection.prepare(&format!(
         "SELECT p.id,dr.message_id,dr.action,dr.canvas_path IS NOT NULL FROM proposals p
@@ -249,7 +254,9 @@ pub(crate) fn shows_result(
     specification_id: &str,
     screen: &SpecPath,
 ) -> Result<bool, WorkbenchError> {
-    let shown = core.design_views().proposals_after(specification_id, screen);
+    let shown = core
+        .design_views()
+        .proposals_after(specification_id, screen);
     if shown.is_empty() {
         return Ok(false);
     }
@@ -278,8 +285,9 @@ fn recorded_text(core: &CoreState, digest: Option<&str>) -> Result<String, Workb
 fn changed_after(core: &CoreState, entry: &Entry) -> Result<Vec<u32>, WorkbenchError> {
     let before = recorded_text(core, entry.before_digest.as_deref())?;
     let after = recorded_text(core, entry.after_digest.as_deref())?;
-    let parse =
-        |text| SourceMap::parse(text).map_err(|error| WorkbenchError::InvalidInput(error.to_string()));
+    let parse = |text| {
+        SourceMap::parse(text).map_err(|error| WorkbenchError::InvalidInput(error.to_string()))
+    };
     Ok(changed_elements(&parse(&before)?, &parse(&after)?).after)
 }
 
@@ -847,7 +855,10 @@ pub(super) fn require_settled(
 ) -> Result<(), WorkbenchError> {
     crate::conversations::deletion::require_live(connection, conversation_id)?;
     let cooking: bool = connection.query_row(
-        &format!("SELECT {cooking} FROM conversations c WHERE c.id=?1", cooking = *COOKING),
+        &format!(
+            "SELECT {cooking} FROM conversations c WHERE c.id=?1",
+            cooking = *COOKING
+        ),
         [conversation_id],
         |row| row.get(0),
     )?;

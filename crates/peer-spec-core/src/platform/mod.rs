@@ -192,7 +192,7 @@ pub(crate) enum CodexRelocation {
     Reresolve,
 }
 
-/// The OS sandbox Claude Code confines its commands with when Peer Spec lets it run them
+/// The OS sandbox Claude Code confines its commands with when PeerSpec lets it run them
 /// (SPEC-016 DD-08). Where none exists, Claude Code's commands run unconfined.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CommandSandbox {
@@ -378,7 +378,7 @@ pub(crate) struct FileIndex {
     pub file: u128,
 }
 
-/// Access granted on a file or directory that Peer Spec creates or carries over.
+/// Access granted on a file or directory that PeerSpec creates or carries over.
 ///
 /// The value is Unix permission bits (`0o777` mask); the named constants are the only modes the
 /// core assigns. Values read from an existing file are opaque and only re-applied.

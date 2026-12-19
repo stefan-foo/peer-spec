@@ -1,4 +1,4 @@
-//! The Agent Client Protocol (ACP): JSON-RPC 2.0 over an agent program's stdio. Peer Spec is the
+//! The Agent Client Protocol (ACP): JSON-RPC 2.0 over an agent program's stdio. PeerSpec is the
 //! client; the agent program serves `initialize`, `session/new|load`, `session/set_config_option`,
 //! `session/prompt` and `session/cancel`, streams `session/update` notifications and asks the
 //! client through `session/request_permission`.

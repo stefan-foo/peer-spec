@@ -1,0 +1,31 @@
+#screenshot-viewer {
+  --screenshot-gutter: clamp(.7rem, 2vw, 2rem);
+  inset: 0; width: 100%; height: 100%; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; color: white; background: transparent; touch-action: manipulation;
+}
+#screenshot-viewer[open] { display: flex; flex-direction: column; }
+#screenshot-viewer::backdrop { background: #20292f; }
+:root:has(#screenshot-viewer[open]) { overflow: hidden; }
+.screenshot-actions, .screenshot-stage {
+  margin-inline: max(var(--screenshot-gutter), env(safe-area-inset-left)) max(var(--screenshot-gutter), env(safe-area-inset-right));
+}
+.screenshot-actions { display: flex; justify-content: end; gap: .35rem; flex: none; padding-block: max(.4rem, env(safe-area-inset-top)) .25rem; }
+.screenshot-actions button {
+  position: relative; display: grid; place-items: center; height: 44px; width: 44px;
+  color: white; background: transparent; border: 0; border-radius: 4px;
+}
+.screenshot-actions button:hover { background: #37444d; }
+.screenshot-actions button:focus-visible, .screenshot-stage:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.screenshot-close::before, .screenshot-close::after {
+  position: absolute; content: ""; width: 20px; height: 2px; background: currentColor; transform: rotate(45deg);
+}
+.screenshot-close::after { transform: rotate(-45deg); }
+.screenshot-zoom::before { content: ""; width: 13px; height: 13px; border: 1.8px solid currentColor; border-radius: 50%; transform: translate(-2px,-2px); }
+.screenshot-zoom::after { content: ""; position: absolute; width: 9px; height: 2px; background: currentColor; transform: translate(6px,6px) rotate(45deg); }
+.screenshot-zoom span { position: absolute; width: 7px; height: 1.5px; background: currentColor; transform: translate(-2px,-2px); }
+.screenshot-zoom[aria-pressed=false] span::after { content: ""; position: absolute; inset: 0; background: currentColor; transform: rotate(90deg); }
+.screenshot-zoom[aria-pressed=true] { background: #37444d; }
+.screenshot-stage { display: flex; flex: 1; min-height: 0; margin-bottom: max(1rem, env(safe-area-inset-bottom)); overflow: auto; overscroll-behavior: contain; }
+.screenshot-stage img { flex: none; margin: auto; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+.screenshot-stage.can-zoom img { cursor: zoom-in; }
+.screenshot-stage.original-pixels img { max-width: none; max-height: none; cursor: zoom-out; }

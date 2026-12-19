@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Turn a requirement into a web prototype with your agent in PeerSpec. Select an element, describe what needs to change and test the revised design.">
+  <title>Web design with your coding agent | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="design.css">
+  <script src="design-preview.js" defer></script>
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="screenshot-viewer.css">
+  <script src="screenshot-viewer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html" aria-current="page">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="page-lead wrap design-lead" id="web-design">
+      <div>
+        <h1>Refine a web design with your agent.</h1>
+        <p class="lede">Open an HTML file from your specification in PeerSpec. Use <strong>Point</strong> to select a heading, button or field, then ask your agent to change it. The request carries the element and a picture of where it sits on the page.</p>
+      </div>
+      <div class="design-window" id="feedback-title">
+        <picture class="workspace-header-capture prototype-only">
+          <source media="(max-width: 35rem)" srcset="assets/layout-workspace-header-mobile.webp" width="800" height="152">
+          <img src="assets/layout-workspace-header.webp" width="1824" height="152" alt="PeerSpec’s Design view with index.html open in WEB-18 Illustrate the homepage.">
+        </picture>
+        <div class="design-window-bar request-only"><span>Agent request in PeerSpec</span><code>index.html</code></div>
+        <figure class="prototype prototype-only" id="homepage-preview" aria-label="Homepage HTML prototype">
+          <div class="prototype-mast"><span class="brand"><img src="assets/passage-pin.webp" width="24" height="24" alt="">PeerSpec</span></div>
+          <div class="prototype-body">
+            <div class="prototype-intro">
+              <h2><a class="point-heading" id="select-heading" href="#feedback-title" aria-label="Select the HTML heading Why I built PeerSpec">Why I built PeerSpec</a></h2>
+            </div>
+            <p class="prototype-story">Writing code is cheap now. Working out what to build and how to build it still takes time. I built PeerSpec to work through those decisions in the specification, before handing the plan to a coding harness.</p>
+          </div>
+        </figure>
+        <figure id="design-request" class="request-only">
+          <a href="assets/homepage-design-request.webp" aria-label="Enlarge the request on the homepage heading">
+            <picture>
+              <source media="(max-width: 35rem)" srcset="assets/homepage-design-request-mobile.webp" width="860" height="400">
+              <img src="assets/homepage-design-request.webp" width="1160" height="430" loading="lazy" decoding="async" alt="PeerSpec selects the heading in index.html. The request reads “Place the pair-programming illustration beneath this heading.”">
+            </picture>
+          </a>
+        </figure>
+        <div class="design-window-actions request-only">
+          <a href="#web-design" id="back-to-prototype">Back to prototype</a>
+          <a href="#design-comparison">See the change</a>
+        </div>
+      </div>
+    </header>
+
+    <section class="design-comparison wrap" id="design-comparison" aria-labelledby="comparison-title">
+      <div class="comparison-intro">
+        <div>
+          <h2 id="comparison-title">Review the change</h2>
+          <p>Your agent edits the prototype’s HTML. Open <strong>Changes</strong> to review the diff.</p>
+        </div>
+        <div class="comparison-controls" role="group" aria-label="Review view">
+          <button type="button" aria-pressed="true" aria-controls="visual-comparison" id="show-preview">Preview</button>
+          <button type="button" aria-pressed="false" aria-controls="source-comparison" id="show-source">Changes</button>
+        </div>
+      </div>
+      <div class="comparison-panes" id="visual-comparison">
+        <figure>
+          <figcaption>Before</figcaption>
+          <div class="prototype">
+            <div class="prototype-mast"><span class="brand"><img src="assets/passage-pin.webp" width="24" height="24" alt="">PeerSpec</span></div>
+            <div class="prototype-body">
+              <div class="prototype-intro">
+                <h2>Why I built PeerSpec</h2>
+              </div>
+              <p class="prototype-story">Writing code is cheap now. Working out what to build and how to build it still takes time. I built PeerSpec to work through those decisions in the specification, before handing the plan to a coding harness.</p>
+            </div>
+          </div>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <div class="prototype" data-revision="after">
+            <div class="prototype-mast"><span class="brand"><img src="assets/passage-pin.webp" width="24" height="24" alt="">PeerSpec</span></div>
+            <div class="prototype-body">
+              <div class="prototype-intro">
+                <h2>Why I built PeerSpec</h2>
+                <img class="prototype-art" src="assets/pair-programming-408.webp" srcset="assets/pair-programming-204.webp 204w, assets/pair-programming-408.webp 408w, assets/pair-programming.webp 816w" sizes="auto, 20rem" width="816" height="612" loading="lazy" decoding="async" alt="Two programmers sharing a keyboard at a CRT monitor.">
+              </div>
+              <p class="prototype-story">Writing code is cheap now. Working out what to build and how to build it still takes time. I built PeerSpec to work through those decisions in the specification, before handing the plan to a coding harness.</p>
+            </div>
+          </div>
+        </figure>
+      </div>
+      <figure id="source-comparison" hidden>
+        <figcaption>index.html</figcaption>
+        <a class="source-diff" href="assets/homepage-design-diff.webp" aria-label="Enlarge the HTML diff" data-screenshot-description="The HTML diff adds the pair-programming illustration immediately after the heading.">
+          <span data-gutter="24 24  "><code>&lt;h2 id="origin-title"&gt;Why I built PeerSpec&lt;/h2&gt;</code></span>
+          <ins>
+            <span data-gutter="   25 +"><code>&lt;img class="founder-illustration"</code></span>
+            <span data-gutter="   26 +"><code>    src="assets/pair-programming.webp"</code></span>
+            <span data-gutter="   27 +"><code>    alt="Two programmers sharing a computer"</code></span>
+            <span data-gutter="   28 +"><code>    width="816" height="612"&gt;</code></span>
+          </ins>
+        </a>
+      </figure>
+      <p class="design-live-link"><a href="./#origin">View the finished homepage</a></p>
+    </section>
+
+    <section class="design-chapter wrap" id="design-variations" aria-labelledby="variations-title">
+      <div class="comparison-intro">
+        <div>
+          <h2 id="variations-title">Compare design variations</h2>
+          <p>Choose <strong>Variations</strong> from a selected element’s menu in PeerSpec. Use the arrows above the design to compare your agent’s three layouts, then choose <strong>Keep this</strong> to apply one.</p>
+        </div>
+      </div>
+      <div class="variation-workspace">
+        <div id="variation-design">
+          <a class="variation-app-header" href="assets/layout-under-heading.webp" aria-label="Enlarge the PeerSpec workspace showing Under the heading">
+            <picture class="workspace-header-capture">
+              <source media="(max-width: 35rem)" srcset="assets/layout-workspace-header-mobile.webp" width="800" height="152">
+              <img src="assets/layout-workspace-header.webp" width="1824" height="152" loading="lazy" alt="PeerSpec website project, WEB-18 Illustrate the homepage. The active file is index.html in Design.">
+            </picture>
+          </a>
+          <div class="variation-toolbar">
+            <div class="variation-steps" role="group" aria-label="Browse layout proposals">
+              <button type="button" id="previous-variation" aria-label="Previous variation" aria-controls="variation-preview"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+              <span id="variation-count">1 / 3</span>
+              <button type="button" id="next-variation" aria-label="Next variation" aria-controls="variation-preview">Next<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+            </div>
+            <span id="variation-name" role="status">Under the heading</span>
+            <button type="button" id="keep-variation"><span>Keep this</span></button>
+          </div>
+          <figure class="prototype" id="variation-preview" data-layout="under-heading" aria-label="Homepage layout proposal">
+            <a class="variation-capture" href="assets/layout-under-heading.webp" aria-label="Enlarge the PeerSpec workspace showing Under the heading"><img src="assets/layout-under-heading-canvas.webp" width="1368" height="584" loading="lazy" decoding="async" alt="The illustration sits beneath the heading, with the story in a separate column."></a>
+            <div class="variation-responsive-design">
+              <div class="prototype-body">
+                <div class="prototype-intro">
+                  <h2>Why I built PeerSpec</h2>
+                  <img class="prototype-art" src="assets/pair-programming-408.webp" srcset="assets/pair-programming-204.webp 204w, assets/pair-programming-408.webp 408w, assets/pair-programming.webp 816w" sizes="auto, 20rem" width="816" height="612" loading="lazy" decoding="async" alt="Two programmers sharing a keyboard at a CRT monitor.">
+                </div>
+                <p class="prototype-story">Writing code is cheap now. Working out what to build and how to build it still takes time. I built PeerSpec to work through those decisions in the specification, before handing the plan to a coding harness.</p>
+              </div>
+            </div>
+          </figure>
+        </div>
+        <aside class="variation-chat" aria-label="Agent discussion">
+          <h3><a href="assets/homepage-variation-discussion.webp" aria-label="Enlarge the discussion in PeerSpec" data-screenshot-description="The agent proposes three placements for the illustration and attaches its change to index.html.">Discussion<svg aria-hidden="true" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.5 3H15v4.5M15 3l-5 5M7.5 15H3v-4.5M3 15l5-5"/></svg></a></h3>
+          <div class="variation-conversation">
+            <p class="variation-question">Show three variations of this: Keep the text as written. Try moving the illustration.</p>
+            <p class="variation-author">Agent</p>
+            <div class="variation-proposals" role="group" aria-label="Preview a proposed layout">
+              <button type="button" data-layout="under-heading" aria-pressed="true" aria-controls="variation-preview"><strong>Under the heading</strong><span>Give the story a column of its own.</span></button>
+              <button type="button" data-layout="image-first" aria-pressed="false" aria-controls="variation-preview"><strong>Image first</strong><span>Lead with the drawing, then introduce the story.</span></button>
+              <button type="button" data-layout="in-text" aria-pressed="false" aria-controls="variation-preview"><strong>In the text</strong><span>Wrap the opening paragraph around a smaller illustration.</span></button>
+            </div>
+            <noscript><ul>
+              <li><a href="assets/layout-under-heading.webp">Under the heading</a></li>
+              <li><a href="assets/layout-image-first.webp">Image first</a></li>
+              <li><a href="assets/layout-in-text.webp">In the text</a></li>
+            </ul></noscript>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="design-chapter design-decisions wrap" aria-labelledby="decisions-title">
+      <h2 id="decisions-title">Design across screens</h2>
+      <dl>
+        <div><dt>Connect screens into a flow</dt><dd>Link HTML screens on the design canvas and use <strong>Play</strong> to follow the path between them. The prototype lives alongside the specification in your repository.</dd></div>
+        <div><dt>Start from a requirement</dt><dd>Use <code>/design</code> in a specification discussion to ask your own agent for a first draft. PeerSpec supports ChatGPT, Claude Code and OpenCode.</dd></div>
+      </dl>
+    </section>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

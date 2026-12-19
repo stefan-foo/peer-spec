@@ -30,7 +30,7 @@ pub async fn repository_snapshot(
 }
 
 /// At most `limit` branches recently checked out in the project's worktree, newest first, from
-/// its HEAD reflog (a switch made outside Peer Spec counts). Reading starts no fetch or hook.
+/// its HEAD reflog (a switch made outside PeerSpec counts). Reading starts no fetch or hook.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn repository_recent_branches(
     launched: State<'_, LaunchedWorkbench>,

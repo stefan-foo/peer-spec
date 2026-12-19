@@ -1,4 +1,4 @@
-//! The minimal HTTP/1.1 of Peer Spec's tool server: one request per connection, read with bounded
+//! The minimal HTTP/1.1 of PeerSpec's tool server: one request per connection, read with bounded
 //! headers and body and bounded time, and one answer with `Connection: close`. Request bodies
 //! come with `Content-Length` or chunked.
 

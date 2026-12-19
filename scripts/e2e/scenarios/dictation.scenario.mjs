@@ -31,7 +31,11 @@ function installTestSpeech() {
       if (!options.processLocally) throw new Error("The composer requested cloud recognition.");
       return installed ? "available" : "downloadable";
     }
-    static async install() { installed = true; return true; }
+    static async install() {
+      await new Promise(resolve => { window.finishTestPackInstall = resolve; });
+      installed = true;
+      return true;
+    }
     start() {
       if (!this.processLocally) throw new Error("Local capture was not selected.");
       if (!this.continuous) throw new Error("The composer stopped at the first speech pause.");
@@ -121,6 +125,12 @@ export async function run(app) {
   await window.evaluate('[...document.querySelectorAll(".settings-section")].find(section => section.querySelector("h3")?.textContent === "Dictation")?.scrollIntoView({block:"center"})');
   await window.screenshot("00-missing-pack-settings");
   await window.clickByName("Install speech pack", { role: "button" });
+  await window.waitUntil("the pending pack to show activity and elapsed time", () => window.evaluate(
+    `document.querySelector('.settings-view [role="progressbar"][aria-label="Speech pack installation"]') &&
+     Array.from(document.querySelectorAll('.settings-view [role="timer"]')).some(timer =>
+       timer.textContent.includes('elapsed') && timer.textContent !== '0:00 elapsed')`));
+  await window.screenshot("00-installing-pack-settings");
+  await window.evaluate("window.finishTestPackInstall()");
   await window.waitUntil("Settings to confirm the installed test pack", () => window.evaluate(
     'document.querySelector(".settings-view")?.innerText.includes("On-device speech pack installed")'));
   await window.screenshot("00-installed-pack-settings");
@@ -134,7 +144,7 @@ export async function run(app) {
   await window.screenshot("02-dictation-listening");
   await window.evaluate('window.testDictationSessions[0].hear("new")');
   await textIs(window, "Keep old tail");
-  await window.clickByName("Finish dictation", { role: "button" });
+  await window.clickByName("Stop dictation", { role: "button" });
   await textIs(window, "Keep new words tail");
   const caretRestored = await window.evaluate(`(() => {
     const input = document.querySelector(${JSON.stringify(INPUT)});

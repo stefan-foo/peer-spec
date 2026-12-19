@@ -53,7 +53,7 @@ use super::pairing::JoinMode;
 use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
 use super::presence::{PresencePerson, PresenceStatus};
 use super::protocol::events::{Actor, KnownEventKind};
-use super::protocol::scalar::WireUuid;
+use super::protocol::scalar::{Sequence, WireUuid};
 use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody, RepositoryState};
 use super::trust::{KnownPeople, KnownPeopleStore, MemberRole};
 use crate::execution::recover_lock as lock;
@@ -422,10 +422,36 @@ impl ActiveShare {
         member: WireUuid,
         pin: &KeyPin,
         label: &str,
-        role: MemberRole,
     ) -> Result<(), WorkbenchError> {
         self.authority
             .transact(core, true, |log, _| {
+                let stored: Option<String> = log
+                    .connection()
+                    .query_row(
+                        "SELECT a.role FROM shares s JOIN share_access a
+                         ON a.specification_id=s.specification_id
+                         WHERE s.specification_id=?1 AND s.session=?2 AND s.epoch=?3
+                           AND s.state='active' AND a.pin=?4",
+                        params![
+                            self.authority.scope.specification_id,
+                            self.authority.session.to_string(),
+                            self.authority.epoch.to_string(),
+                            pin.to_string()
+                        ],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(role) = stored.as_deref().and_then(role_from_stored) else {
+                    return Ok(());
+                };
+                if !self
+                    .host
+                    .members()
+                    .iter()
+                    .any(|live| live.member == member && live.pin == *pin)
+                {
+                    return Ok(());
+                }
                 ensure_member(log, member, pin, label, role)
             })
             .map(|_| ())
@@ -517,10 +543,8 @@ impl ActiveShare {
             // A withdrawal that is not confirmed stays owned by the lifecycle for retry.
             let _stopped = advertisement.stop();
         }
-        // Dropping the last handle stops the session too; `stop` also reports a failed thread.
-        if let Ok(share) = Arc::try_unwrap(self) {
-            let _stopped = share.host.stop();
-        }
+        // Other observers may retain this share. Stop its listeners before returning to the caller.
+        let _stopped = self.host.shutdown();
     }
 }
 
@@ -553,7 +577,7 @@ impl StoredShare {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
-                        row.get::<_, bool>(3)?,
+                        row.get::<_, i64>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, u16>(5)?,
                         row.get::<_, u16>(6)?,
@@ -566,17 +590,26 @@ impl StoredShare {
         let Some(row) = row else {
             return Ok(None);
         };
+        if !matches!(row.7.as_str(), "active" | "paused" | "ended") {
+            return Err(damaged());
+        }
         Ok(Some(Self {
             session: WireUuid::parse(&row.0).map_err(|_| damaged())?,
             epoch: WireUuid::parse(&row.1).map_err(|_| damaged())?,
             general_access: match row.2.as_str() {
                 "people" => GeneralAccess::PeopleWithAccess,
-                _ => GeneralAccess::AnyoneNearby,
+                "nearby" => GeneralAccess::AnyoneNearby,
+                _ => return Err(damaged()),
             },
-            auto_apply: row.3,
+            auto_apply: match row.3 {
+                0 => false,
+                1 => true,
+                _ => return Err(damaged()),
+            },
             join_mode: match row.4.as_str() {
                 "open" => JoinMode::Open,
-                _ => JoinMode::Secured,
+                "secured" => JoinMode::Secured,
+                _ => return Err(damaged()),
             },
             enrollment_port: row.5,
             data_port: row.6,
@@ -1302,14 +1335,6 @@ impl Workbench {
         };
         drop(reads);
         let live = shares.live(specification_id);
-        let member = live.as_ref().and_then(|share| {
-            share
-                .host
-                .members()
-                .into_iter()
-                .find(|member| member.pin == pin)
-                .map(|member| member.member)
-        });
         let write = |connection: &Connection| -> Result<(), WorkbenchError> {
             match role {
                 Some(role) => connection.execute(
@@ -1326,38 +1351,123 @@ impl Workbench {
         };
         match &live {
             Some(share) => {
-                let (_, last) = share.authority.transact(&self.core, true, |log, _| {
-                    write(log.connection())?;
-                    let recorded = log.view().member_of(&pin);
-                    match (role, recorded) {
-                        (Some(role), Some(member))
-                            if current.as_ref().map(|access| access.role) != Some(role) =>
+                let publications = share.authority.block_publications();
+                // Fence a removal or downgrade before the access transaction so data paths
+                // cannot begin a new object transfer in the commit-to-cache interval. Grants
+                // wait until the commit; exposing them earlier could disclose the baseline.
+                let reduced = role.is_none()
+                    || current
+                        .as_ref()
+                        .is_some_and(|access| role.is_some_and(|next| next < access.role));
+                if reduced {
+                    share.authority.set_access(
+                        pin,
+                        role.map(|role| Access {
+                            label: label.clone(),
+                            role,
+                        }),
+                    );
+                }
+                let result = share.authority.transact_then(
+                    &self.core,
+                    true,
+                    |log, _| {
+                        write(log.connection())?;
+                        let recorded = log.view().member_of(&pin);
+                        let (fence, graceful) = match (role, recorded) {
+                            (Some(role), Some(member))
+                                if current.as_ref().map(|access| access.role) != Some(role) =>
+                            {
+                                log.push(
+                                    KnownEventKind::MemberRoleChanged,
+                                    Actor::Host,
+                                    &MemberRoleChangedBody {
+                                        member,
+                                        role: role.as_str().to_owned(),
+                                    },
+                                )?;
+                                (None, None)
+                            }
+                            (None, Some(member)) => {
+                                let through = log.push(
+                                    KnownEventKind::MemberRevoked,
+                                    Actor::Host,
+                                    &MemberRevokedBody { member },
+                                )?;
+                                let fence = share.host.fence_delivery(&pin, through);
+                                let graceful = fence
+                                    .as_ref()
+                                    .and_then(|fence| (fence.member() == member).then_some(member));
+                                (fence, graceful)
+                            }
+                            (None, None) => {
+                                // A known person can join before the runtime records its
+                                // MemberAdmitted event. There is no matching revocation record
+                                // for that live member, so close its group at commit.
+                                let through = log.view().last_sequence().ok_or_else(damaged)?;
+                                (share.host.fence_delivery(&pin, through), None)
+                            }
+                            _ => (None, None),
+                        };
+                        Ok::<_, WorkbenchError>((fence, graceful))
+                    },
+                    |(fence, graceful)| {
+                        let fenced = fence.as_ref().map(|fence| fence.member());
+                        if let Some(fence) = fence {
+                            fence.commit();
+                        }
+                        if role.is_none()
+                            && graceful.is_none()
+                            && let Some(member) = fenced
                         {
-                            log.push(
-                                KnownEventKind::MemberRoleChanged,
-                                Actor::Host,
-                                &MemberRoleChangedBody {
-                                    member,
-                                    role: role.as_str().to_owned(),
-                                },
-                            )?;
+                            share.host.revoke(member, false);
                         }
-                        (None, Some(member)) => {
-                            log.push(
-                                KnownEventKind::MemberRevoked,
-                                Actor::Host,
-                                &MemberRevokedBody { member },
-                            )?;
+                        graceful
+                    },
+                );
+                let (graceful, last) = match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        if reduced {
+                            // An error after the transaction's commit can leave the requested
+                            // role durable. Read the writer state before relaxing the fence;
+                            // if it cannot be verified, keep this member denied in memory.
+                            let durable = self
+                                .writer()
+                                .and_then(|state| {
+                                    load_access(&state.store.connection, specification_id)
+                                })
+                                .ok()
+                                .and_then(|mut access| access.remove(&pin));
+                            if shares
+                                .live(specification_id)
+                                .as_ref()
+                                .is_some_and(|active| Arc::ptr_eq(active, share))
+                            {
+                                share.authority.set_access(pin, durable.clone());
+                                if durable.is_none() {
+                                    for active in share
+                                        .host
+                                        .members()
+                                        .into_iter()
+                                        .filter(|active| active.pin == pin)
+                                    {
+                                        share.host.revoke(active.member, false);
+                                    }
+                                }
+                            }
                         }
-                        _ => {}
+                        return Err(error);
                     }
-                    Ok::<_, WorkbenchError>(())
-                })?;
-                share
-                    .authority
-                    .set_access(pin, role.map(|role| Access { label, role }));
+                };
+                if !reduced {
+                    share
+                        .authority
+                        .set_access(pin, role.map(|role| Access { label, role }));
+                }
+                drop(publications);
                 if role.is_none()
-                    && let (Some(member), Some(last)) = (member, last)
+                    && let (Some(member), Some(last)) = (graceful, last)
                 {
                     share.host.await_delivery(last, Some(member), END_GRACE);
                     share.host.revoke(member, false);
@@ -1384,11 +1494,10 @@ impl Workbench {
         role: MemberRole,
     ) -> Result<ShareStatus, WorkbenchError> {
         let shares = &self.core.shares;
-        // All or nothing under the share's transition lock: the in-memory admission is undone
-        // when its access cannot be stored.
+        // Serialize share transitions. The host also keeps the pending request locked through
+        // the durable commit, so its success reply and membership cannot race ahead of storage.
         let transition = lock(&shares.transition);
         let share = shares.require_live(specification_id)?;
-        let device = shares.device(self)?;
         let request = RequestId::from_number(request);
         let pending = share
             .host
@@ -1396,55 +1505,43 @@ impl Workbench {
             .into_iter()
             .find(|pending| pending.id == request)
             .ok_or_else(|| admit_error(AdmitError::NotPending))?;
-        let previous = share.authority.access(&pending.pin);
-        let previously_known = lock(&device.known_people).get(&pending.pin).cloned();
-        // The guest may connect as soon as it is admitted: give the access first.
-        share.authority.set_access(
-            pending.pin,
-            Some(Access {
-                label: pending.label.clone(),
-                role,
-            }),
-        );
-        let admission = match share.host.admit(request, role) {
-            Ok(admission) => admission,
-            Err(error) => {
-                share.authority.set_access(pending.pin, previous);
-                return Err(admit_error(error));
-            }
-        };
-        let stored = share.authority.transact(&self.core, true, |log, _| {
-            log.connection().execute(
-                "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(specification_id,pin) DO UPDATE SET label=excluded.label,
-                    role=excluded.role",
-                params![
-                    specification_id,
-                    pending.pin.to_string(),
-                    pending.label,
-                    stored_role(role)
-                ],
-            )?;
-            crate::people::upsert_remote(log.connection(), &pending.pin, &pending.label)?;
-            SqliteTrustStore::new(log.transaction())
-                .remember_person(pending.pin, &pending.label, role, wall_clock_ms())
-                .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
-            ensure_member(log, admission.member, &pending.pin, &pending.label, role)
-        });
-        if let Err(error) = stored {
-            // Nothing was stored: the guest leaves the session and the device is remembered as
-            // before, so memory matches the stored access.
-            share.host.revoke(admission.member, false);
-            share.authority.set_access(pending.pin, previous);
-            let mut known = lock(&device.known_people);
-            match previously_known {
-                Some(person) => known.restore(person),
-                None => {
-                    known.forget(&pending.pin);
-                }
-            }
-            return Err(error);
-        }
+        share.authority.transact_then(
+            &self.core,
+            true,
+            |log, _| {
+                let admission = share
+                    .host
+                    .prepare_admission(request, role)
+                    .map_err(admit_error)?;
+                log.connection().execute(
+                    "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)
+                     ON CONFLICT(specification_id,pin) DO UPDATE SET label=excluded.label,
+                        role=excluded.role",
+                    params![
+                        specification_id,
+                        pending.pin.to_string(),
+                        pending.label,
+                        stored_role(role)
+                    ],
+                )?;
+                crate::people::upsert_remote(log.connection(), &pending.pin, &pending.label)?;
+                SqliteTrustStore::new(log.transaction())
+                    .remember_person(pending.pin, &pending.label, role, wall_clock_ms())
+                    .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
+                ensure_member(log, admission.member(), &pending.pin, &pending.label, role)?;
+                Ok::<_, WorkbenchError>(admission)
+            },
+            |admission| {
+                share.authority.set_access(
+                    pending.pin,
+                    Some(Access {
+                        label: pending.label.clone(),
+                        role,
+                    }),
+                );
+                admission.commit();
+            },
+        )?;
         drop(transition);
         self.published_status(specification_id)
     }
@@ -1517,16 +1614,39 @@ impl Workbench {
         let shares = &self.core.shares;
         let transition = lock(&shares.transition);
         let live = shares.live(specification_id);
+        let end = self.record_share_end(specification_id, live.as_deref());
+        let changed = live.is_some() || matches!(&end, Ok(Some(_)));
+        if let Some(share) = live {
+            lock(&shares.active).remove(specification_id);
+            if let Ok(Some(last)) = &end {
+                share.host.await_delivery(*last, None, END_GRACE);
+            }
+            // Even if storage is unavailable or already ended, Stop closes the live host.
+            share.shut_down();
+        }
+        drop(transition);
+        if changed {
+            self.publish_share_changed(specification_id);
+        }
+        end.map(|_| ())
+    }
+
+    /// Records the terminal event once. A repeated Stop can still have live listeners to close.
+    fn record_share_end(
+        &self,
+        specification_id: &str,
+        live: Option<&ActiveShare>,
+    ) -> Result<Option<Sequence>, WorkbenchError> {
         let reads = self.core.reads()?;
         let stored = StoredShare::load(&reads, specification_id)?.ok_or_else(not_shared)?;
         if stored.ended() {
-            return Ok(());
+            return Ok(None);
         }
-        let authority = match &live {
+        let authority = match live {
             Some(share) => Arc::clone(&share.authority),
             None => Arc::new(ShareAuthority::new(
                 &self.core,
-                shares.device(self)?.identity.pin(),
+                self.core.shares.device(self)?.identity.pin(),
                 ShareScope {
                     specification_id: specification_id.to_owned(),
                     project_id: None,
@@ -1540,6 +1660,9 @@ impl Workbench {
             )),
         };
         drop(reads);
+        // A peer publication holds this guard through its source operation. End the session
+        // only after it finishes, then release the guard before Stop joins host workers.
+        let _publications = live.map(|share| share.authority.block_publications());
         let (_, last) = authority.transact(&self.core, true, |log, _| {
             log.push_object(
                 KnownEventKind::SessionEnded,
@@ -1552,16 +1675,7 @@ impl Workbench {
             )?;
             Ok::<_, WorkbenchError>(())
         })?;
-        if let Some(share) = live {
-            lock(&shares.active).remove(specification_id);
-            if let Some(last) = last {
-                share.host.await_delivery(last, None, END_GRACE);
-            }
-            share.shut_down();
-        }
-        drop(transition);
-        self.publish_share_changed(specification_id);
-        Ok(())
+        Ok(last)
     }
 
     fn require_collaboration(&self) -> Result<(), WorkbenchError> {
@@ -1644,7 +1758,7 @@ fn load_known_people(workbench: &Workbench) -> Result<KnownPeople, WorkbenchErro
 
 /// The address of the default route's local network: a private or link-local address of the
 /// interface the operating system would use for local multicast. Sends nothing.
-fn local_network_address() -> Result<IpAddr, WorkbenchError> {
+pub(crate) fn local_network_address() -> Result<IpAddr, WorkbenchError> {
     let unavailable =
         || WorkbenchError::Unavailable("No local network is available for sharing.".into());
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).map_err(|_| unavailable())?;

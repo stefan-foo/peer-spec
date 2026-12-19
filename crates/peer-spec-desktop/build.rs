@@ -11,6 +11,8 @@ include!("src/commands/names.rs");
 
 fn main() {
     println!("cargo::rerun-if-changed=src/commands/names.rs");
+    // Tauri embeds the window icon in the executable during this build step.
+    println!("cargo::rerun-if-changed=icons");
     // Declaring the application commands makes Tauri generate an `allow-<command>` permission for
     // each and deny every command a window's capabilities do not grant (capabilities/main.json).
     tauri_build::try_build(

@@ -122,7 +122,9 @@ struct PictureFolder {
 impl PictureFolder {
     fn of(data_directory: &Path) -> Self {
         Self {
-            path: FOLDER.iter().fold(data_directory.to_owned(), |path, part| path.join(part)),
+            path: FOLDER
+                .iter()
+                .fold(data_directory.to_owned(), |path, part| path.join(part)),
         }
     }
 
@@ -268,9 +270,7 @@ impl Workbench {
         keys: &[ScreenPictureKey],
     ) -> Result<Vec<Option<CanvasPicture>>, WorkbenchError> {
         let folder = PictureFolder::of(self.data_directory());
-        keys.iter()
-            .map(|key| folder.lookup(&key.name()?))
-            .collect()
+        keys.iter().map(|key| folder.lookup(&key.name()?)).collect()
     }
 
     /// Keeps `bytes` (a PNG or JPEG the host captured from the window) as the picture of `key`,

@@ -634,7 +634,12 @@ impl ReferenceCandidate {
 
     /// The reference to the whole file `path`, as the `#` list offers it.
     pub(crate) fn file(path: &SpecPath) -> Self {
-        Self::new(SpecReferenceTarget::File(path.clone()), path.file_name(), "", path)
+        Self::new(
+            SpecReferenceTarget::File(path.clone()),
+            path.file_name(),
+            "",
+            path,
+        )
     }
 }
 

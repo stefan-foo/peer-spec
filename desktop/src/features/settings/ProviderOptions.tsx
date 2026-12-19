@@ -12,7 +12,7 @@ const appliesToNewContexts =
 
 const mcpInfo = {
   title: "About MCP servers",
-  details: `Use servers configured directly in Codex. ${appliesToNewContexts}`,
+  details: `Use servers configured directly in the Codex CLI. ${appliesToNewContexts}`,
 };
 const pluginsInfo = {
   title: "About plugins",
@@ -73,19 +73,16 @@ interface ProviderOptionsDefinition {
 }
 
 /** The one place that maps a provider to the options only it has (SPEC-021 D2). */
-const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
+const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition | null>> = {
   codex: {
     content: CodexOptions,
-    searchTerms: ["MCP servers", "Plugins", "Skills", webAccessLabel, ...modeSearchTerms],
+    searchTerms: ["Codex CLI", "MCP servers", "Plugins", "Skills", webAccessLabel, ...modeSearchTerms],
   },
   claude: {
     content: ClaudeCodeOptions,
     searchTerms: [webAccessLabel, ...modeSearchTerms],
   },
-  antigravity: {
-    content: () => <DetailRow label="Mode" value="Ask only" />,
-    searchTerms: ["Ask only", "Google Antigravity", "Gemini", "agy"],
-  },
+  antigravity: null,
   opencode: {
     content: OpenCodeOptions,
     searchTerms: ["Commands", "Not sandboxed", webAccessLabel, ...modeSearchTerms],
@@ -94,16 +91,16 @@ const options: Readonly<Record<ProviderKind, ProviderOptionsDefinition>> = {
 
 /** The names of every provider's options, for the Settings search of the Providers section. */
 export const providerOptionsSearchTerms: readonly string[] = Object.values(options).flatMap(
-  (definition) => definition.searchTerms,
+  (definition) => definition?.searchTerms ?? [],
 );
 
 /** The names of one provider's options. */
 export function optionSearchTerms(provider: ProviderKind): readonly string[] {
-  return options[provider].searchTerms;
+  return options[provider]?.searchTerms ?? [];
 }
 
 /** The option rows of one provider's details. */
-export function ProviderOptions({ provider }: { provider: ProviderKind }): ReactElement {
-  const Content = options[provider].content;
-  return <Content />;
+export function ProviderOptions({ provider }: { provider: ProviderKind }): ReactElement | null {
+  const Content = options[provider]?.content;
+  return Content ? <Content /> : null;
 }

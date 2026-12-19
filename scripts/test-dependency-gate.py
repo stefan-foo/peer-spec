@@ -261,7 +261,7 @@ class BundleTests(unittest.TestCase):
             body = payload.getvalue()
             header = f'{"data.tar/":<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(body):<10}`\n'.encode('ascii')
             (root / 'peer-spec.deb').write_bytes(b'!<arch>\n' + header + body + (b'\n' if len(body) % 2 else b''))
-            (root / 'Peer Spec.AppImage').write_bytes(b'')
+            (root / 'PeerSpec.AppImage').write_bytes(b'')
             errors = gate.check_bundle(root, policy)
         self.assertTrue(any('setup.zip!runtime/MSEdgeWebView2.exe' in error for error in errors), errors)
         self.assertTrue(any('peer-spec.deb!data.tar/./usr/lib/libwebkit2gtk-4.1.so.0' in error for error in errors), errors)

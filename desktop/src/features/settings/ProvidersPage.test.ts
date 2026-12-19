@@ -57,7 +57,7 @@ vi.mock("./ProtectionStatus", () => ({ ProtectionStatus: () => h("div", { "data-
 
 const codex: ProviderStatus = {
   provider: "codex",
-  display_name: "Codex",
+  display_name: "ChatGPT",
   enabled: true,
   executable_path: "C:\\codex.exe",
   version: "0.143.0",
@@ -138,7 +138,7 @@ describe("Providers page rows", () => {
     const view = mount(h(ProvidersPage));
     await settle();
     const rows = [...view.container.querySelectorAll("[role=option]")].map((entry) => entry.textContent);
-    expect(rows).toEqual(["CodexReady0.143.0ChatGPT plan", "Claude CodeReady2.1.296Claude subscription"]);
+    expect(rows).toEqual(["ChatGPTReady0.143.0ChatGPT plan", "Claude CodeReady2.1.296Claude subscription"]);
     expect(view.container.querySelector(".settings-pane-body[data-wide]")).not.toBeNull();
     expect(view.container.querySelector(".provider-layout")).not.toBeNull();
     view.unmount();
@@ -151,8 +151,8 @@ describe("Providers page rows", () => {
     expect(row(view.container, "Claude Code").getAttribute("aria-selected")).toBe("true");
     expect(query(view.container, ".provider-details").textContent).toContain("Claude Code");
     // A later ask selects again, even after the person chose another row.
-    click(row(view.container, "Codex"));
-    expect(row(view.container, "Codex").getAttribute("aria-selected")).toBe("true");
+    click(row(view.container, "ChatGPT"));
+    expect(row(view.container, "ChatGPT").getAttribute("aria-selected")).toBe("true");
     view.rerender(h(ProvidersPage, { request: { provider: "claude" } }));
     expect(row(view.container, "Claude Code").getAttribute("aria-selected")).toBe("true");
     view.unmount();
@@ -187,14 +187,14 @@ describe("Providers page rows", () => {
     );
     const view = mount(h(ProvidersPage));
     await settle();
-    expect(row(view.container, "Codex").textContent).toBe("CodexNot signed in0.143.0");
+    expect(row(view.container, "ChatGPT").textContent).toBe("ChatGPTNot signed in0.143.0");
     expect(row(view.container, "Claude Code").textContent).toBe("Claude CodeToo old2.1.150");
     show(
       { ...codex, enabled: false, state: "Disabled", version: null },
       { ...claude, state: "NotInstalled", version: null },
     );
     view.rerender(h(ProvidersPage));
-    expect(row(view.container, "Codex").textContent).toBe("CodexOff");
+    expect(row(view.container, "ChatGPT").textContent).toBe("ChatGPTOff");
     expect(row(view.container, "Claude Code").textContent).toBe("Claude CodeNot installed");
     view.unmount();
   });
@@ -222,7 +222,7 @@ describe("Providers page details", () => {
     const view = mount(h(ProvidersPage));
     await settle();
     expect(query(view.container, ".provider-details .ps-info-description").textContent).toBe(
-      "Uses your own Codex sign-in. OpenAI's terms apply.",
+      "Uses your own ChatGPT sign-in. OpenAI's terms apply.",
     );
     click(row(view.container, "Claude Code"));
     expect(query(view.container, ".provider-details .ps-info-description").textContent).toBe(
@@ -255,7 +255,7 @@ describe("Providers page details", () => {
     const view = mount(h(ProvidersPage));
     await settle();
     expect(view.container.textContent).toContain("From the program");
-    expect(view.container.querySelector('button[aria-label="About the Codex model list"]')).toBeNull();
+    expect(view.container.querySelector('button[aria-label="About the ChatGPT model list"]')).toBeNull();
     click(row(view.container, "Claude Code"));
     const details = query(view.container, ".provider-details");
     expect(details.textContent).toContain("Built-in list");
@@ -382,7 +382,7 @@ describe("Providers page checks", () => {
     await settle();
     click(button(view.container, "Check again"));
     await settle();
-    expect(view.container.textContent).toContain("Codex could not be checked");
+    expect(view.container.textContent).toContain("ChatGPT could not be checked");
     expect(view.container.textContent).toContain("the program failed");
     view.unmount();
   });
@@ -502,7 +502,7 @@ describe("Providers page sign-in", () => {
     await settle();
     click(button(view.container, "Sign in"));
     await settle();
-    expect(view.container.textContent).toContain("Codex could not be signed in");
+    expect(view.container.textContent).toContain("ChatGPT could not be signed in");
     expect(view.container.textContent).toContain("the sign-in timed out");
     expect(button(view.container, "Sign in")).toBeDefined();
     view.unmount();
@@ -520,30 +520,13 @@ describe("Providers page sign-in", () => {
   });
 });
 
-it("offers Google Antigravity's own sign-in and Ask-only capabilities", async () => {
-  show({
-    ...claude,
-    provider: "antigravity",
-    display_name: "Google Antigravity",
-    executable_path: "C:/Programs/agy.exe",
-    version: "1.5.14",
-    state: "NotSignedIn",
-    sign_in: "NotSignedIn",
-    sign_in_support: { in_app: false, command: "agy acp --login", api_key: "NotOffered" },
-    protection: "NoCommands",
-  });
+it("lists only connections advertised by this build", async () => {
+  show(codex, claude);
   const view = mount(h(ProvidersPage));
   try {
     await settle();
-    const details = query(view.container, ".provider-details");
-    expect(details.querySelector('[data-options="antigravity"]')).not.toBeNull();
-    expect(details.textContent).toContain("File changes, commands and web tools are disabled.");
-    expect(query(details, ".provider-command code").textContent).toBe("agy acp --login");
-    expect(details.textContent).toContain("GEMINI_API_KEY");
-    expect(details.textContent).toContain("restart Peer Spec");
-    expect(details.querySelector('button[role="switch"]')).toBeNull();
-    expect(details.textContent).not.toContain("Full access");
-    expect(signInProvider).not.toHaveBeenCalled();
+    expect(view.container.textContent).toContain("Claude Code");
+    expect(view.container.textContent).not.toContain("Antigravity");
   } finally {
     view.unmount();
   }

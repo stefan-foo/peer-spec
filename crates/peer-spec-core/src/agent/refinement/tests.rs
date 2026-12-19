@@ -219,7 +219,7 @@ fn run_admission_refuses_unsupported_inheritance_and_disabled_explicit_provider_
         .refine_prompt(&owner, "Rewrite this.", &Cancellation::new())
         .unwrap_err();
     assert!(
-        matches!(&error, WorkbenchError::Unavailable(message) if message.contains("Codex is turned off")),
+        matches!(&error, WorkbenchError::Unavailable(message) if message.contains("ChatGPT is turned off")),
         "{error}"
     );
     assert!(!root.join("state/prompt-refinements").exists());

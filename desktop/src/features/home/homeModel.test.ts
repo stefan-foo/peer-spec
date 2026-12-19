@@ -43,7 +43,7 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
     ...overrides,
   },
   project_id: "p",
-  project_title: "Peer Spec",
+  project_title: "PeerSpec",
   specification_id: "s",
   specification_title: "Updater",
 });
@@ -88,8 +88,8 @@ describe("Home's lists", () => {
       },
       new Date("2026-10-08T12:00:00Z"),
     );
-    expect(row).toMatchObject({ specificationId: null, specificationTitle: "Peer Spec" });
-    expect(row.spoken).toContain("Peer Spec");
+    expect(row).toMatchObject({ specificationId: null, specificationTitle: "PeerSpec" });
+    expect(row.spoken).toContain("PeerSpec");
   });
 
   it("caps the sidebar count", () => {
@@ -113,7 +113,7 @@ describe("the specification a window reopens on", () => {
     projects: [
       {
         id: "p",
-        label: "Peer Spec",
+        label: "PeerSpec",
         path: "/repo",
         roots: [".specs"],
         specifications: [specification("a"), specification("gone", false)],
@@ -182,7 +182,7 @@ describe("Needs you, Working and project discussions", () => {
       waiting("retry", { group: "Working", last_activity_at: "2026-10-08T03:00:00Z" }),
       new Date("2026-10-08T19:00:00Z"),
     );
-    expect(line.caption).toBe("Updater · Peer Spec");
+    expect(line.caption).toBe("Updater · PeerSpec");
   });
 
   it("places an item by its specification, project and age", () => {
@@ -190,7 +190,7 @@ describe("Needs you, Working and project discussions", () => {
       waiting("q", { attention: "Question", last_activity_at: "2026-10-08T11:56:00.000Z" }),
       now,
     );
-    expect(line.caption).toBe("Updater · Peer Spec · 4m");
+    expect(line.caption).toBe("Updater · PeerSpec · 4m");
     expect(line.action).toBe("Answer");
   });
 
@@ -216,7 +216,7 @@ describe("Continue", () => {
     projects: [
       {
         id: "p",
-        label: "Peer Spec",
+        label: "PeerSpec",
         path: "/repo",
         roots: [".specs"],
         specifications: [specification("a", "p"), specification("gone", "p", false)],
@@ -244,7 +244,7 @@ describe("Continue", () => {
         specificationId: "a",
         title: "Spec a",
         path: "requirements.md",
-        caption: "requirements.md · Peer Spec",
+        caption: "requirements.md · PeerSpec",
       },
     ]);
   });

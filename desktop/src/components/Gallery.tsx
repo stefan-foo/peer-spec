@@ -90,7 +90,7 @@ export function Gallery(): ReactElement {
   return (
     <div className="gallery">
       <Toolbar label="Gallery toolbar">
-        <ToolbarTitle>Peer Spec</ToolbarTitle>
+        <ToolbarTitle>PeerSpec</ToolbarTitle>
         <Separator orientation="vertical" />
         <ToolbarTitle>spec › README.md</ToolbarTitle>
         <ToolbarSpacer />

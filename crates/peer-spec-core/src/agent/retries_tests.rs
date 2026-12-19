@@ -60,10 +60,7 @@ fn retry_resends_the_persons_words_and_a_newer_run_supersedes_it() {
     configure(&fixture);
     let app = fixture.app();
     let (failed, body) = failed_turn(&app, &fixture);
-    let trigger = app
-        .agent_action(&failed.run_id)
-        .unwrap()
-        .trigger_message_id;
+    let trigger = app.agent_action(&failed.run_id).unwrap().trigger_message_id;
     let version = app
         .list_messages(&fixture.conversation_id, 0)
         .unwrap()
@@ -127,7 +124,10 @@ fn a_failure_before_any_output_is_retried_automatically_once() {
     assert!(!app.start_automatic_retry(&failed.run_id, false).unwrap());
     failed.failure_kind = Some(RunFailureKind::NoOutput);
     persistence::save(&app.writer().unwrap().store.connection, &failed).unwrap();
-    assert!(!app.start_automatic_retry(&failed.run_id, true).unwrap(), "a stop ends it");
+    assert!(
+        !app.start_automatic_retry(&failed.run_id, true).unwrap(),
+        "a stop ends it"
+    );
     let question = |sql: &str| {
         app.writer()
             .unwrap()
@@ -136,7 +136,9 @@ fn a_failure_before_any_output_is_retried_automatically_once() {
             .execute(sql, [&failed.run_id])
             .unwrap();
     };
-    question("INSERT INTO agent_question_drafts(run_id,request_id,request,answers) VALUES(?1,'q','{}','{}')");
+    question(
+        "INSERT INTO agent_question_drafts(run_id,request_id,request,answers) VALUES(?1,'q','{}','{}')",
+    );
     assert!(
         !app.start_automatic_retry(&failed.run_id, false).unwrap(),
         "a turn that asked a question"

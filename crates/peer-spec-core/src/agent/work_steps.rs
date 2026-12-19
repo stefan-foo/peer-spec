@@ -39,11 +39,11 @@ pub enum RunWorkStepKind {
     /// A message the agent wrote before its last one in the turn; the detail is its text
     /// (SPEC-034 D5). Only the turn's last message is posted as the answer.
     Commentary,
-    /// An image requested through Peer Spec's own tools. The returned image, if explicitly
+    /// An image requested through PeerSpec's own tools. The returned image, if explicitly
     /// reported, is joined when the steps are read.
     ViewedImage,
     Truncated,
-    /// What Peer Spec observed about the turn itself, such as a provider refusing a feature it
+    /// What PeerSpec observed about the turn itself, such as a provider refusing a feature it
     /// asked for; the label is the notice.
     Notice,
 }

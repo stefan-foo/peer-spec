@@ -111,12 +111,12 @@ function ProtectionResult({ status }: { status: ContainmentStatusView }): ReactE
   return (
     <>
       {"Unavailable" in provider && (
-        <InlineNotice severity="warning" title="Codex could not be asked">
+        <InlineNotice severity="warning" title="ChatGPT could not be asked">
           {`${provider.Unavailable.reason} The labels below are the ones expected on this computer.`}
         </InlineNotice>
       )}
       {"Read" in provider && provider.Read.sandbox === "NotElevated" && (
-        <InlineNotice severity="warning" title="Codex’s Windows sandbox is not set up in elevated mode">
+        <InlineNotice severity="warning" title="Codex CLI’s Windows sandbox is not set up in elevated mode">
           Ask and Auto review require the elevated sandbox. Full access runs without it.
         </InlineNotice>
       )}

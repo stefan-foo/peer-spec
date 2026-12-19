@@ -7,7 +7,7 @@ in the background (`PeerSpecViewer.ask`). The discussion anchors to the selected
 an applied change back. **Full screen**, F11 (Ctrl+Cmd+F on macOS) and Escape use `PeerSpecViewer.setFullScreen`.
 
 `viewer.js` and `peer-spec.css` are committed copies of `sdk/plugins/viewer.js` and `sdk/plugins/peer-spec.css` (a package
-cannot load files from elsewhere). `peer-spec.css` gives the Peer Spec tokens (`--ps-`) and base look; `app.css` holds only
+cannot load files from elsewhere). `peer-spec.css` gives the PeerSpec tokens (`--ps-`) and base look; `app.css` holds only
 the sample's own layout. When an SDK file changes, copy it again; `package.mjs` warns when `viewer.js` differs.
 
 ```sh

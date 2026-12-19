@@ -54,7 +54,12 @@ pub async fn arrange_canvas(
 ) -> Result<OwnChangeReceipt, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
-        workbench.arrange_canvas(&specification_id, &relative_path, &expected_revision, &edits)
+        workbench.arrange_canvas(
+            &specification_id,
+            &relative_path,
+            &expected_revision,
+            &edits,
+        )
     })
     .await
 }
@@ -72,7 +77,10 @@ pub async fn canvas_pictures(
         ))));
     }
     let workbench = workbench(&launched)?;
-    let pictures = submit(Lane::Interactive, move |_| workbench.canvas_pictures(&screens)).await?;
+    let pictures = submit(Lane::Interactive, move |_| {
+        workbench.canvas_pictures(&screens)
+    })
+    .await?;
     Ok(pictures
         .into_iter()
         .map(|picture| picture.map(ShownCanvasPicture::from))

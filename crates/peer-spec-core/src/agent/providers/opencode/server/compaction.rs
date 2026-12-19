@@ -51,7 +51,7 @@ pub(in crate::agent) fn compact(
     await_connected(&events, stop)?;
     let session = segment(&target.thread_id)?;
     resume_session(&http, session)?;
-    // The session keeps Peer Spec's agent, so a compaction runs under its rules.
+    // The session keeps PeerSpec's agent, so a compaction runs under its rules.
     http.post(
         &format!("/api/session/{session}/agent"),
         &json!({"agent":launch::AGENT}),
@@ -73,7 +73,7 @@ pub(in crate::agent) fn compact(
         started: false,
     };
     // A stop, the deadline, silence or a closed stream interrupts the session, so the server does
-    // not go on compacting a context Peer Spec no longer waits for.
+    // not go on compacting a context PeerSpec no longer waits for.
     let failure = loop {
         if let Err(stopped) = stop.check() {
             break stopped;

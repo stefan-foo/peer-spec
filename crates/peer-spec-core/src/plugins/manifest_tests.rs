@@ -5,7 +5,7 @@ schema_version = 1
 id = "hello-viewer"
 name = "Hello viewer"
 version = "1.0.0"
-publisher = "Peer Spec examples"
+publisher = "PeerSpec examples"
 description = "Draws .hello.json files as cards."
 kind = "view"
 
@@ -112,7 +112,7 @@ schema_version = 1
 id = "event-demo"
 name = "Event demo viewer"
 version = "0.1.0"
-publisher = "Peer Spec"
+publisher = "PeerSpec"
 kind = "program"
 
 [program]
@@ -365,7 +365,7 @@ fn built_in_and_malformed_suffixes_cannot_be_claimed() {
     for suffix in BUILT_IN_SUFFIXES {
         let message = refusal(&VALID.replace(".hello.json\"", &format!("{suffix}\"")));
         assert!(
-            message.contains("opened by Peer Spec itself"),
+            message.contains("opened by PeerSpec itself"),
             "{suffix}: {message}"
         );
     }

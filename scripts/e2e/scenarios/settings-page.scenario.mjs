@@ -19,6 +19,9 @@ export const description =
 
 const VIEW = ".settings-view";
 const SEARCH = `${VIEW} input[type=search]`;
+const SECTIONS = [
+  "General", "Remote control", "Providers", "Models", "Agent", "Extensions", "Storage and diagnostics", "About",
+];
 
 /** The titles of the section list, in order. */
 const sectionTitles = (window) =>
@@ -83,7 +86,7 @@ async function checkSearch(window) {
   await window.screenshot("02-search");
   // Escape clears the search first and keeps Settings open.
   await window.press("Escape");
-  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === 7);
+  await window.waitUntil("the search to clear", async () => (await sectionTitles(window)).length === SECTIONS.length);
   if (!(await window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) !== null`))) {
     throw new StepFailure("Escape closed Settings instead of clearing the search.");
   }
@@ -178,7 +181,7 @@ export async function run(app) {
     throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
   }
   const titles = await sectionTitles(window);
-  if (JSON.stringify(titles) !== JSON.stringify(["General", "Providers", "Models", "Agent", "Extensions", "Storage and diagnostics", "About"])) {
+  if (JSON.stringify(titles) !== JSON.stringify(SECTIONS)) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);
   }
   await window.screenshot("01-settings");

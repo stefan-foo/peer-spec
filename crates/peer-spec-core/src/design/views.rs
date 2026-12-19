@@ -18,7 +18,7 @@
 //! - **Sources.** A view shows the file on disk, a local history version, one side of a
 //!   proposal (REQ-186.3): a proposal view serves the proposal's recorded bytes of that side for
 //!   the files it contains and the files on disk for the rest, or the agent's private copy of a
-//!   run's context while Peer Spec looks at its result (REQ-185.1): the copy's files inside the
+//!   run's context while PeerSpec looks at its result (REQ-185.1): the copy's files inside the
 //!   specification folder, the files on disk outside it. Every source follows the same reach,
 //!   trust and navigation rules.
 //! - **Trust (D24).** In a project not marked trusted the view runs no scripts: its policy has
@@ -120,14 +120,10 @@ pub fn design_content_security_policy(design_origin: &str, scripts: bool) -> Str
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DesignViewSource {
     /// The file on disk at `expected_revision`; a reload registers a new view.
-    Live {
-        expected_revision: String,
-    },
+    Live { expected_revision: String },
     /// The proposal's recorded bytes before it, for the files it contains; live files for the
     /// rest, the design itself included when the proposal does not change it (REQ-186.3).
-    ProposalBefore {
-        proposal_id: String,
-    },
+    ProposalBefore { proposal_id: String },
     /// The proposal's recorded bytes after it, for the files it contains; live files for the
     /// rest. `variant` (1–3) serves a variation result with only that alternative.
     ProposalAfter {
@@ -146,10 +142,7 @@ pub enum DesignViewSource {
         variant: Option<u8>,
     },
     /// A version kept in local history.
-    HistoryVersion {
-        entry_id: i64,
-        side: HistorySide,
-    },
+    HistoryVersion { entry_id: i64, side: HistorySide },
 }
 
 /// Which side of a local history entry a [`DesignViewSource::HistoryVersion`] shows.
@@ -1158,16 +1151,24 @@ impl Workbench {
                 }
                 (text, revision, None)
             }
-            (DesignViewSource::ProposalBefore { .. } | DesignViewSource::ProposalAfter { .. }, None) => {
+            (
+                DesignViewSource::ProposalBefore { .. } | DesignViewSource::ProposalAfter { .. },
+                None,
+            ) => {
                 unreachable!("a proposal view names its proposal")
             }
         };
         let source_map = SourceMap::parse(&text)
             .map_err(|error| WorkbenchError::InvalidInput(error.to_string()))?;
         if variant.is_some()
-            && !matches!(variations::check(&source_map), VariationShape::Variations(_))
+            && !matches!(
+                variations::check(&source_map),
+                VariationShape::Variations(_)
+            )
         {
-            return Err(WorkbenchError::InvalidInput(format!("{NO_VARIATIONS_FOUND}.")));
+            return Err(WorkbenchError::InvalidInput(format!(
+                "{NO_VARIATIONS_FOUND}."
+            )));
         }
         let declared_viewport_width = source_map.declared_viewport_width();
         let places = ViewPlaces::of(&source_map);

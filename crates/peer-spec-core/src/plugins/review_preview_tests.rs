@@ -221,7 +221,10 @@ fn a_review_request_is_refused_before_the_program_runs() {
             json!({}),
         )
         .unwrap_err();
-    assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error:?}");
+    assert!(
+        matches!(error, WorkbenchError::InvalidInput(_)),
+        "{error:?}"
+    );
     let large = json!({"text": "x".repeat(1024 * 1024)});
     let error = fixture
         .ask(

@@ -1,5 +1,7 @@
 //! Interfaces select error presentation by code (REQ-047.4); codes must never change.
-use peer_spec_core::{GitFailureKind, OwnChangeRefusal, StoreRefusal, TurnFailureKind, WorkbenchError};
+use peer_spec_core::{
+    GitFailureKind, OwnChangeRefusal, StoreRefusal, TurnFailureKind, WorkbenchError,
+};
 
 #[test]
 fn every_error_variant_has_its_stable_code() {

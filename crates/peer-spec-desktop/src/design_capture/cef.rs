@@ -64,7 +64,7 @@ impl Engine {
             .ok_or(CaptureFailure::Unreadable)?;
         let world = self.call(
             "Page.createIsolatedWorld",
-            serde_json::json!({"frameId": frame, "worldName": "Peer Spec design capture"}),
+            serde_json::json!({"frameId": frame, "worldName": "PeerSpec design capture"}),
             CAPTURE_TIMEOUT,
         )?;
         let context = world["executionContextId"]

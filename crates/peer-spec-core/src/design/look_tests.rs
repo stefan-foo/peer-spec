@@ -1,4 +1,4 @@
-//! The agent's look at a design through Peer Spec's tool server (SPEC-035 D7), with the host's
+//! The agent's look at a design through PeerSpec's tool server (SPEC-035 D7), with the host's
 //! part played by the test: the pending look, the working-copy view it authorizes, the answer, the
 //! stored picture and its join to the provider's step, and the looks that end without a picture.
 use super::*;

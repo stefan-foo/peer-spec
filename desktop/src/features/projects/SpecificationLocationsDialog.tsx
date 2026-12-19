@@ -266,7 +266,7 @@ export function SpecificationLocationsDialog({
           <span className="dialog-subtitle-text">{project.label}</span>
           <InfoButton
             title="About specification locations"
-            details="Peer Spec searches these folders, relative to the project folder, for specifications. Press Tab to complete a folder name, then Tab again to continue into it. With several matches, use the arrow keys and Return to choose, or Escape to dismiss. Existing catalog entries remain visible if a scan fails. Without any location, automatic discovery is off."
+            details="PeerSpec searches these folders, relative to the project folder, for specifications. Press Tab to complete a folder name, then Tab again to continue into it. With several matches, use the arrow keys and Return to choose, or Escape to dismiss. Existing catalog entries remain visible if a scan fails. Without any location, automatic discovery is off."
           />
         </div>
         <ul className="location-list" aria-label="Specification locations">

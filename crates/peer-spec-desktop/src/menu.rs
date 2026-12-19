@@ -222,8 +222,13 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         Some(design_full_screen_accelerator),
     )?;
     // The tray of kept places (SPEC-024 REQ-178.2).
-    let design_tray =
-        MenuItem::with_id(app, TOGGLE_DESIGN_TRAY, "Design tray", true, Some("CmdOrCtrl+J"))?;
+    let design_tray = MenuItem::with_id(
+        app,
+        TOGGLE_DESIGN_TRAY,
+        "Design tray",
+        true,
+        Some("CmdOrCtrl+J"),
+    )?;
     // The shown design's Version history panel (SPEC-024 REQ-240.1, D62).
     let version_history = MenuItem::with_id(
         app,
@@ -240,12 +245,12 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         Some("CmdOrCtrl+\\"),
     )?;
-    let quit = MenuItem::with_id(app, QUIT, "Quit Peer Spec", true, Some("CmdOrCtrl+Q"))?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit PeerSpec", true, Some("CmdOrCtrl+Q"))?;
 
     #[cfg(target_os = "macos")]
     let application = Submenu::with_items(
         app,
-        "Peer Spec",
+        "PeerSpec",
         true,
         &[
             &PredefinedMenuItem::about(app, None, None)?,
@@ -357,9 +362,7 @@ pub(crate) fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     } else {
         app.webview_windows()
             .into_iter()
-            .find(|(label, window)| {
-                shows_interface(label) && window.is_focused().unwrap_or(false)
-            })
+            .find(|(label, window)| shows_interface(label) && window.is_focused().unwrap_or(false))
             .map_or_else(|| MAIN.to_owned(), |(label, _)| label)
     };
     // The main window may be hidden (macOS keeps running after its window closed): a command

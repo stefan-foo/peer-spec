@@ -1,4 +1,4 @@
-//! Peer Spec's decision on one OpenCode 2.x permission request (`permission.asked`), the 2.x
+//! PeerSpec's decision on one OpenCode 2.x permission request (`permission.asked`), the 2.x
 //! counterpart of the ACP turn's permission routing: file tools are checked against the turn's
 //! [`FileAuthority`] (an edit outside the turn's folders asks the person unless the turn has full
 //! access), web tools follow the Web access switch, shell commands follow the turn's access, and
@@ -15,7 +15,7 @@ use crate::agent::providers::acp::file_authority::{FileAuthority, FileDecision};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 
-/// What Peer Spec answers.
+/// What PeerSpec answers.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Decision {
     Allow,
@@ -32,9 +32,9 @@ pub(super) enum Decision {
     },
 }
 
-const OUTSIDE: &str = "Peer Spec refused this: the path is outside what this turn may use.";
-const NO_WEB: &str = "Peer Spec refused this: Web access is off for this turn.";
-const UNSUPPORTED: &str = "Peer Spec does not allow this tool in its sessions.";
+const OUTSIDE: &str = "PeerSpec refused this: the path is outside what this turn may use.";
+const NO_WEB: &str = "PeerSpec refused this: Web access is off for this turn.";
+const UNSUPPORTED: &str = "PeerSpec does not allow this tool in its sessions.";
 
 /// Decides `request` of a session whose directory is `directory`. `input` is the requesting
 /// tool call's input, when its `session.tool.called` event arrived.

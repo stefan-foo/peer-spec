@@ -180,7 +180,7 @@ fn render(source: &str, extensions: Options, readers: Option<MessageReading<'_>>
                     .then(|| {
                         decode(&dest_url)
                             .ok()
-                            .and_then(|url| citation_attributes(&url))
+                            .and_then(|url| message_link_attributes(&url))
                     })
                     .flatten();
                 wrappers.push(attributes.is_some());
@@ -288,6 +288,18 @@ fn link_words(link: &str) -> &str {
     link.strip_prefix('[')
         .and_then(|rest| rest.rfind("](").map(|end| &rest[..end]))
         .unwrap_or("")
+}
+
+/// Only an explicit Markdown link can cite a whole file. Use the same first-line
+/// convention as document links, without turning plain filenames or URLs into links.
+fn message_link_attributes(destination: &str) -> Option<String> {
+    if destination.starts_with("//") || destination.contains('?') || destination.ends_with('/') {
+        return None;
+    }
+    if destination.contains([':', '#']) {
+        return citation_attributes(destination);
+    }
+    citation_attributes(&format!("{destination}#L1"))
 }
 
 /// The scheme-neutral attributes of a citation: its raw path and first line.
@@ -1099,6 +1111,28 @@ mod tests {
         );
         assert!(!html.contains("peerspec-"), "{html}");
         assert!(!html.contains("href"), "{html}");
+        assert_eq!(html.matches("data-ps-citation=").count(), 3, "{html}");
+    }
+
+    #[test]
+    fn whole_file_message_links_keep_their_labels_and_open_at_the_start() {
+        let html = render_message(
+            "[Design](design.md) [Other](notes/a%20b.md) [line](tasks.md#L9) \
+             [web](https://example.com/a.md) [bad](design.md#L0) [heading](design.md#intro) \
+             [remote](//example.com/a.md) [query](design.md?x=1) [dir](folder.md/) plain.md",
+        );
+        assert!(
+            html.contains(r#"<a data-ps-citation="design.md" data-ps-citation-line="1">Design</a>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"data-ps-citation="notes/a b.md" data-ps-citation-line="1">Other</a>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"data-ps-citation-line="9">line</a>"#),
+            "{html}"
+        );
         assert_eq!(html.matches("data-ps-citation=").count(), 3, "{html}");
     }
 

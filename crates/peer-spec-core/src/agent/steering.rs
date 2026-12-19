@@ -1076,6 +1076,7 @@ mod tests {
                 reason: None,
             },
             false,
+            false,
             true,
         );
         let mut question = approval.clone();

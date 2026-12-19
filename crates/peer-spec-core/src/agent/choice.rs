@@ -154,6 +154,7 @@ impl PreparedChoice {
         .ok_or_else(|| {
             unavailable("Choose a model for this discussion or set a default model in Settings.")
         })?;
+        selection.model.provider.require_available()?;
         match selection.model.provider {
             ProviderKind::Codex => {
                 codex::executable::require_enabled(&self.settings.codex)?;

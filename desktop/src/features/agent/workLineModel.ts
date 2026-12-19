@@ -1,6 +1,7 @@
 import type {
   AgentRunStatus,
   LookedPicture,
+  ProviderKind,
   RunCorrection,
   RunWorkStep,
   RunWorkStepKind,
@@ -18,8 +19,9 @@ export interface WorkLineModel {
   /** When the first reported step began (epoch milliseconds), from which a running clock counts; `null` before one did. */
   startedAt: number | null;
   active: boolean;
-  /** The provider is still starting the turn (`Preparing`): the line reads "Starting" instead of "Working". */
+  /** The provider is still preparing the session. Its identity is available from the run detail. */
   starting: boolean;
+  startingProvider: ProviderKind | null;
   /** The run waits for the person's answer or approval (`WaitingForAnswers`): the line reads "Waiting for you" and runs no clock. */
   waiting: boolean;
   /**
@@ -193,6 +195,7 @@ export function workLineModel(
   error: string | null = null,
   interimHtml: string | null = null,
   correction: RunCorrection | null = null,
+  requestedProvider: ProviderKind | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
@@ -254,6 +257,7 @@ export function workLineModel(
   return {
     active,
     starting,
+    startingProvider: starting ? requestedProvider : null,
     waiting,
     fixing: active ? correction : null,
     elapsed: duration,

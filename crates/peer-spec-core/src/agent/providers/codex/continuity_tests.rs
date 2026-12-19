@@ -908,7 +908,7 @@ fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
     assert_eq!(update(&capture), None);
     continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
     continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
-    // A Peer Spec update reworded the instructions this context received.
+    // A PeerSpec update reworded the instructions this context received.
     app.writer()
         .unwrap()
         .store
@@ -927,7 +927,7 @@ fn changed_instructions_resume_the_codex_context_and_are_sent_once() {
     assert_eq!(
         entry["value"],
         format!(
-            "Peer Spec's instructions for this discussion are now:
+            "PeerSpec's instructions for this discussion are now:
 {}",
             continuity::DEVELOPER_INSTRUCTIONS
         )

@@ -12,7 +12,7 @@
   const protocol = window.peerSpecProtocol;
   if (!protocol || typeof protocol !== "object" || !protocol.limits || !protocol.messages
       || !protocol.references || !protocol.diagnostics) {
-    console.error("Peer Spec renderer: window.peerSpecProtocol (protocol.json) was not provided by the host.");
+    console.error("PeerSpec renderer: window.peerSpecProtocol (protocol.json) was not provided by the host.");
     throw new Error("The renderer protocol is unavailable.");
   }
 
@@ -21,7 +21,7 @@
   function reportOnce(key, message) {
     if (reported.has(key)) return;
     reported.add(key);
-    console.error(`Peer Spec renderer: ${message}`);
+    console.error(`PeerSpec renderer: ${message}`);
   }
 
   // Fails visibly when the host shim is absent or the message is not part of the protocol: never a silent drop.
@@ -41,7 +41,7 @@
   // Called by the host when it rejects a message (S-10), so the rejection reaches the renderer console
   // as well as the host's own diagnostic path.
   window[protocol.diagnostics.rejectedMessageFunction] = function (name, reason) {
-    console.error(`Peer Spec renderer: the host rejected message "${String(name)}": ${String(reason)}`);
+    console.error(`PeerSpec renderer: the host rejected message "${String(name)}": ${String(reason)}`);
     return true;
   };
 

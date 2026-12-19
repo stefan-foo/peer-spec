@@ -40,15 +40,32 @@ fn three_numbered_alternatives_in_one_wrapper_are_variations() {
 #[test]
 fn missing_or_malformed_markup_is_not_variations() {
     for (case, text) in [
-        ("no markup", VARIED.replace(" data-ps-variants", "").replace("data-ps-variant", "data-x")),
+        (
+            "no markup",
+            VARIED
+                .replace(" data-ps-variants", "")
+                .replace("data-ps-variant", "data-x"),
+        ),
         ("no wrapper", VARIED.replace(" data-ps-variants", "")),
         (
             "two wrappers",
-            VARIED.replace("<main>", "<main><div data-ps-variants><p data-ps-variant=\"1\">x</p></div>"),
+            VARIED.replace(
+                "<main>",
+                "<main><div data-ps-variants><p data-ps-variant=\"1\">x</p></div>",
+            ),
         ),
-        ("a number twice", VARIED.replace("data-ps-variant=3", "data-ps-variant=\"1\"")),
-        ("a number out of range", VARIED.replace("data-ps-variant=3", "data-ps-variant=\"4\"")),
-        ("not a number", VARIED.replace("data-ps-variant=3", "data-ps-variant=\"three\"")),
+        (
+            "a number twice",
+            VARIED.replace("data-ps-variant=3", "data-ps-variant=\"1\""),
+        ),
+        (
+            "a number out of range",
+            VARIED.replace("data-ps-variant=3", "data-ps-variant=\"4\""),
+        ),
+        (
+            "not a number",
+            VARIED.replace("data-ps-variant=3", "data-ps-variant=\"three\""),
+        ),
         (
             "two alternatives",
             VARIED.replace("  <a href=\"#pay\" data-ps-variant=3>Pay three</a>\n", ""),
@@ -77,7 +94,10 @@ fn a_variant_is_one_two_or_three() {
     assert_eq!(variant_index(1).unwrap(), 0);
     assert_eq!(variant_index(3).unwrap(), 2);
     for refused in [0, 4, u8::MAX] {
-        assert!(matches!(variant_index(refused), Err(WorkbenchError::InvalidInput(_))));
+        assert!(matches!(
+            variant_index(refused),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
     }
 }
 
@@ -95,7 +115,9 @@ fn the_served_copy_shows_one_alternative_without_markup() {
     assert!(!served.contains("data-ps-variant"));
     assert!(!served.contains("class=\"choices\""));
     let one = VARIED.find("<button class=\"pay one\"").unwrap();
-    assert!(served.contains(&format!("<button data-ps-at=\"{one}\" class=\"pay one\">Pay one</button>")));
+    assert!(served.contains(&format!(
+        "<button data-ps-at=\"{one}\" class=\"pay one\">Pay one</button>"
+    )));
     let main = VARIED.find("<main>").unwrap();
     assert!(served.contains(&format!("<main data-ps-at=\"{main}\">")));
     assert!(served.contains(probe.markup()));
@@ -103,7 +125,9 @@ fn the_served_copy_shows_one_alternative_without_markup() {
     // Alternative 3 is an unquoted, last attribute.
     let three = shown.served_copy(&source, 2, None);
     let at = VARIED.find("<a href").unwrap();
-    assert!(three.contains(&format!("<a data-ps-at=\"{at}\" href=\"#pay\">Pay three</a>")));
+    assert!(three.contains(&format!(
+        "<a data-ps-at=\"{at}\" href=\"#pay\">Pay three</a>"
+    )));
     assert!(!three.contains("Pay one"));
 }
 

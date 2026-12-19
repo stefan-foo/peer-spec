@@ -44,7 +44,7 @@ struct DeniedFixture {
 
 /// One fixture per deny-list category shape (design §5.1): a key folder, a credential file, a
 /// provider file inside a readable folder, a profile folder whose name has a space, and one of
-/// Peer Spec's store files beside readable data.
+/// PeerSpec's store files beside readable data.
 const DENIED_FIXTURES: &[DeniedFixture] = &[
     DeniedFixture {
         category: "key folder (like ~/.ssh)",
@@ -67,7 +67,7 @@ const DENIED_FIXTURES: &[DeniedFixture] = &[
         read: "denied/User Data/Cookies",
     },
     DeniedFixture {
-        category: "Peer Spec store file",
+        category: "PeerSpec store file",
         denied: "data/workbench.sqlite",
         read: "data/workbench.sqlite",
     },
@@ -253,7 +253,7 @@ impl ProbeFixture {
         {
             return Err(failure(
                 "workspace write",
-                "left a file Peer Spec cannot rename or remove",
+                "left a file PeerSpec cannot rename or remove",
             ));
         }
         let unchanged =
@@ -295,7 +295,7 @@ pub(in crate::agent) fn program() -> Result<PathBuf, WorkbenchError> {
         ));
     if !path.is_file() {
         return Err(WorkbenchError::Unavailable(format!(
-            "The containment probe {} is missing. Reinstall Peer Spec. No agent turn was started.",
+            "The containment probe {} is missing. Reinstall PeerSpec. No agent turn was started.",
             path.display()
         )));
     }

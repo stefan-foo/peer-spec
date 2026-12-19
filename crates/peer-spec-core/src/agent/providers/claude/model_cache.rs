@@ -1,4 +1,4 @@
-//! Keeps Claude Code's discovered models while its program and Peer Spec's discovery invocation
+//! Keeps Claude Code's discovered models while its program and PeerSpec's discovery invocation
 //! are unchanged (SPEC-021 D7, REQ-140.1), as `codex::provider_cache` does for Codex.
 //!
 //! **Key.** The program identity (`program_identity`: path, size, modification time, content
@@ -6,7 +6,7 @@
 //! discovery adds (`invocation::discovery_command`), which decide the list (the probe saw
 //! `DISABLE_TELEMETRY` switch it), so a changed invocation is a new key. The rest of the
 //! environment is the app's own and fixed while this in-memory cache lives; `--restricted` makes
-//! the program ignore user, project and local settings files. A change Peer Spec cannot see (a
+//! the program ignore user, project and local settings files. A change PeerSpec cannot see (a
 //! managed setting, another sign-in) takes effect when Refresh models or Check again discovers
 //! anew ([`ClaudeModelCache::refresh`]).
 //!
@@ -51,7 +51,7 @@ struct CacheKey {
     configuration: &'static str,
 }
 
-/// The key of `program` under Peer Spec's discovery invocation.
+/// The key of `program` under PeerSpec's discovery invocation.
 fn key(program: ProgramIdentity) -> CacheKey {
     CacheKey {
         program,
@@ -219,7 +219,7 @@ impl ClaudeModelCache {
     }
 }
 
-/// The digest of Peer Spec's discovery invocation ([`command_digest`]), computed once: its
+/// The digest of PeerSpec's discovery invocation ([`command_digest`]), computed once: its
 /// arguments and added environment do not depend on the executable.
 fn configuration_digest() -> &'static str {
     static DIGEST: OnceLock<String> = OnceLock::new();

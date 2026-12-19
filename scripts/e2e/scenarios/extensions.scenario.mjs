@@ -95,7 +95,7 @@ export async function run(app) {
   await window.clickByName("Install from file…", { role: "button" });
   await window.waitForSelector(`${DIALOG} .extension-install-facts`);
   const facts = await window.evaluate(`document.querySelector(${JSON.stringify(`${DIALOG} .extension-install-facts`)}).innerText`);
-  for (const line of ["1.0.0 · Peer Spec examples", "Opens .hello.json files", "Not verified by Peer Spec. Extensions run third-party code inside Peer Spec.", "Checksum "]) {
+  for (const line of ["1.0.0 · PeerSpec examples", "Opens .hello.json files", "Not verified by PeerSpec. Extensions run third-party code inside PeerSpec.", "Checksum "]) {
     if (!facts.includes(line)) throw new StepFailure(`The install dialog lacks ${JSON.stringify(line)}: ${JSON.stringify(facts)}.`);
   }
   const title = await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}).getAttribute("aria-label") ?? document.querySelector(${JSON.stringify(DIALOG)}).innerText`);

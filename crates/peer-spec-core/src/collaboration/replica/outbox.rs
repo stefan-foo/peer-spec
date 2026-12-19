@@ -17,7 +17,7 @@
 //! the command, and refuses the command for a host without `design`.
 //!
 //! A message carries its excerpt replies (SPEC-033), limited to sources the session holds: a
-//! message this device never sent nor received (a Peer Spec message) is not quoted to the host.
+//! message this device never sent nor received (a PeerSpec message) is not quoted to the host.
 //! A new side chat carries its parent and excerpt. Owner-only discussions, side chats among them,
 //! and unposted drafts are never read here.
 //!
@@ -173,7 +173,7 @@ fn refusal_reason(category: ErrorCategory) -> String {
             "That agent is not in this discussion yet. Its owner has to tag it first.".into()
         }
         ErrorCategory::IncompatibleProtocol => {
-            "The host's Peer Spec version does not support this. Ask the host to update.".into()
+            "The host's PeerSpec version does not support this. Ask the host to update.".into()
         }
         ErrorCategory::ObjectUnavailable => {
             "A picture of this request did not reach the host. Send it again.".into()
@@ -826,7 +826,7 @@ impl Follow<'_> {
         Ok(())
     }
 
-    /// The person's and their own agents' new messages in shared discussions. Peer Spec's own
+    /// The person's and their own agents' new messages in shared discussions. PeerSpec's own
     /// messages (stored by the removed look-again pass, SPEC-024) stay on this device.
     fn messages(&mut self) -> Result<(), WorkbenchError> {
         let mut query = self.connection.prepare(&format!(
@@ -882,7 +882,7 @@ impl Follow<'_> {
                 provider: provider.clone(),
                 model: model.clone(),
             }),
-            // Peer Spec's own messages stay on this device (selected out above).
+            // PeerSpec's own messages stay on this device (selected out above).
             Actor::PeerSpec => return Ok(()),
         };
         let addressed = self.addressed(message)?;
@@ -939,7 +939,7 @@ impl Follow<'_> {
             let agent = match author {
                 Actor::LocalHuman => None,
                 Actor::Provider { provider, model } => Some(AgentAuthor { provider, model }),
-                // Peer Spec's own messages stay on this device (selected out above).
+                // PeerSpec's own messages stay on this device (selected out above).
                 Actor::PeerSpec => continue,
             };
             let addressed = self.addressed(&message)?;

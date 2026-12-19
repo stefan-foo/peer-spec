@@ -1,0 +1,47 @@
+.plugin-guide {
+  --article-width: 50rem;
+  display: grid; grid-template-columns: minmax(10rem, 15rem) minmax(0, var(--article-width));
+  justify-content: center; gap: var(--gap); padding-block: var(--section);
+}
+.plugin-guide:has(.plugin-overview) { --article-width: 70ch; }
+.guide-index { position: sticky; top: 2rem; align-self: start; font-size: .94rem; }
+.guide-index p { margin-bottom: .65rem; font-weight: 650; }
+.guide-index ul { list-style: none; padding: 0; margin: 0; }
+.guide-index > ul > li > ul { margin-inline-start: .25rem; padding-inline-start: .9rem; border-inline-start: 1px solid var(--rule); }
+.guide-index a { display: inline-flex; align-items: center; min-height: 2rem; color: var(--muted); }
+.guide-index a[aria-current] { color: var(--link); font-weight: 650; }
+.guide-index .guide-sections { margin-top: .35rem; }
+.guide-sections a { font-weight: 400; }
+.guide-index a:hover { color: var(--link); }
+.plugin-guide article { min-width: 0; overflow-wrap: anywhere; }
+.plugin-guide article :is(h1, h2, h3)[id] { scroll-margin-block-start: 1.25rem; }
+.plugin-guide article h1 { font-size: clamp(2.4rem, 4.6vw, 4.2rem); }
+.plugin-guide article h2 { font-size: clamp(1.65rem, 2.9vw, 2.5rem); margin: 2.8rem 0 .65rem; }
+.plugin-guide article h3 { font-size: 1.28rem; margin: 2rem 0 .55rem; }
+.plugin-guide article p, .plugin-guide article ul, .plugin-guide article ol { margin-block: .8rem; }
+.plugin-guide article li + li { margin-top: .4rem; }
+.plugin-guide article pre { overflow: auto; padding: 1rem; border: 1px solid var(--rule); background: var(--sheet); font: .9rem/1.5 var(--mono); }
+.plugin-guide article pre code { font: inherit; }
+.plugin-guide article table { width: 100%; border-collapse: collapse; }
+.plugin-guide article :is(td,th) { padding: .6rem; border-bottom: 1px solid var(--rule); text-align: start; vertical-align: top; }
+.plugin-guide article :is(td,th):first-child { padding-inline-start: 0; }
+.plugin-guide article :is(td,th):last-child { padding-inline-end: 0; }
+.plugin-guide article th:first-child { width: 30%; }
+.plugin-overview caption { text-align: left; padding-block: .8rem .4rem; font-weight: 650; }
+.plugin-overview table { margin-bottom: 1.15rem; }
+.plugin-guide .plugin-overview th:first-child { width: 43%; }
+@media (max-width: 52rem) {
+  .plugin-guide { display: block; width: min(var(--article-width), calc(100% - 2 * var(--gutter))); }
+  .guide-index { position: static; margin-bottom: 1.8rem; }
+  .guide-index > p { margin-bottom: .1rem; }
+  .guide-index > ul > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .45rem; }
+  .guide-index > ul > li > ul { margin: 0; padding-inline-start: .65rem; }
+  .guide-index:has(.guide-sections) > ul > li { display: block; }
+  .guide-index:has(.guide-sections) > ul > li > ul { border: 0; padding: 0; }
+  .guide-index .guide-sections { display: flex; flex-wrap: wrap; column-gap: 1.25rem; max-width: 48rem; }
+  .guide-sections a { min-height: 2.75rem; }
+}
+@media (max-width: 35rem) {
+  .plugin-guide article :is(td,th) { padding-inline: .4rem; }
+  .plugin-guide article th:first-child { width: 36%; }
+}

@@ -273,12 +273,16 @@ fn element_ids(gallery: &str) -> Result<HashMap<&str, u32>, WorkbenchError> {
         .iter()
         .filter(|element| element.namespace() == Namespace::Html)
     {
-        let Some(id) = map.attribute_value(element, "id").filter(|id| !id.is_empty()) else {
+        let Some(id) = map
+            .attribute_value(element, "id")
+            .filter(|id| !id.is_empty())
+        else {
             continue;
         };
         // The gallery is a design below the text limit, so its offsets fit in `u32`.
-        let offset = u32::try_from(element.offset())
-            .map_err(|_| WorkbenchError::Limit("The design system's gallery is too large.".into()))?;
+        let offset = u32::try_from(element.offset()).map_err(|_| {
+            WorkbenchError::Limit("The design system's gallery is too large.".into())
+        })?;
         ids.entry(id).or_insert(offset);
     }
     Ok(ids)

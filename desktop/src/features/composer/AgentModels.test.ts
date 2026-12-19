@@ -123,10 +123,10 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
     vi.mocked(latestAgentSetup).mockResolvedValue({
       ...setup,
       available: false,
-      diagnostic: "Codex is unavailable: install Codex.",
+      diagnostic: "ChatGPT is unavailable: install the Codex CLI.",
     });
     await render();
-    expect(latest()?.failure).toBe("Codex is unavailable: install Codex.");
+    expect(latest()?.failure).toBe("ChatGPT is unavailable: install the Codex CLI.");
     mounted?.unmount();
     mounted = undefined;
 
@@ -137,7 +137,7 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
     expect(discoverAgent).not.toHaveBeenCalled();
   });
 
-  it("does not report a turned-off Codex as a failure", async () => {
+  it("does not report a turned-off ChatGPT as a failure", async () => {
     vi.mocked(latestAgentSetup).mockResolvedValue({
       ...setup,
       available: false,
@@ -145,12 +145,12 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
       providers: [
         {
           provider: "codex",
-          display_name: "Codex",
+          display_name: "ChatGPT",
           enabled: false,
           executable_path: null,
           version: null,
           state: "Disabled",
-          sign_in: { Unknown: { reason: "Codex is turned off, so its sign-in was not read." } },
+          sign_in: { Unknown: { reason: "ChatGPT is turned off, so its sign-in was not read." } },
           sign_in_support: { in_app: false, command: null, api_key: "NotOffered" },
           protection: { Sandboxed: { check: "OnRequest" } },
           model_source: "Program",

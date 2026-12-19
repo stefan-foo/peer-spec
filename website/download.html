@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Find available PeerSpec desktop installers and release notes.">
+  <title>Download the desktop workbench | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <script src="release.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" aria-current="page" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="downloads wrap" id="downloads" aria-labelledby="download-title">
+      <h1 id="download-title">Download PeerSpec</h1>
+      <div class="release-summary" aria-live="polite">
+        <h2 id="release-heading" hidden>Latest release</h2>
+        <p id="release-info">Checking for the latest release…</p>
+      </div>
+      <div class="systems" hidden>
+        <article><h3>Windows</h3><p data-release-status="windows">Checking availability…</p><a class="primary" data-release-installer="windows" hidden>Download for Windows</a></article>
+        <article><h3>macOS</h3><p data-release-status="macos">Checking availability…</p><a class="primary" data-release-installer="macos" hidden>Download for macOS</a></article>
+        <article><h3>Linux</h3><p data-release-status="linux">Checking availability…</p><a class="primary" data-release-installer="linux" hidden>Download for Linux</a></article>
+      </div>
+      <noscript>Enable JavaScript to check the release feed for installers.</noscript>
+      <section id="android" class="release-summary" aria-labelledby="android-title">
+        <h2 id="android-title">Android companion</h2>
+        <p>The Android app is in development. Pair it with PeerSpec on your computer to browse projects, read specifications and continue discussions from your phone. Your computer serves the files and runs the agent while both devices are on the same private network.</p>
+      </section>
+      <section id="release-notes" class="release-summary" aria-labelledby="notes-title" hidden>
+        <h2 id="notes-title">Release notes</h2>
+        <p></p>
+      </section>
+      <p class="download-privacy">PeerSpec does not collect your specifications or discussions. <a href="git-review.html#sharing-title">How local sharing and agent access work</a></p>
+    </section>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="research.html">Compare tools</a></nav>
+  </footer>
+</body>
+</html>

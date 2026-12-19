@@ -582,12 +582,12 @@ impl TurnSession {
             return Err(unavailable(
                 self.capacity_message
                     .as_deref()
-                    .unwrap_or("Codex model is at capacity."),
+                    .unwrap_or("ChatGPT model is at capacity."),
             ));
         }
         if self.start_timed_out() {
             return Err(unavailable(
-                "Codex did not acknowledge turn/start within 30 seconds. Delivery remains uncertain; no retry was sent.",
+                "ChatGPT did not acknowledge turn/start within 30 seconds. Delivery remains uncertain; no retry was sent.",
             ));
         }
         let expired_steering = match &self.steering {
@@ -605,7 +605,7 @@ impl TurnSession {
                 &request_id,
                 AgentSteeringStatus::Uncertain,
                 Some(
-                    "Codex did not acknowledge this message within 30 seconds. It will not be resent.",
+                    "ChatGPT did not acknowledge this message within 30 seconds. It will not be resent.",
                 ),
             )?;
             self.steering = SteeringState::Idle;
@@ -823,7 +823,7 @@ impl TurnSession {
             let (status, detail) = if frame.error.is_some() {
                 (
                     AgentSteeringStatus::Rejected,
-                    Some("Codex did not take this message; its turn may have ended."),
+                    Some("ChatGPT did not take this message; its turn may have ended."),
                 )
             } else if frame.result.as_ref().and_then(|v| v["turnId"].as_str()) == self.turn_id() {
                 (AgentSteeringStatus::Delivered, None)
@@ -831,7 +831,7 @@ impl TurnSession {
                 (
                     AgentSteeringStatus::Uncertain,
                     Some(
-                        "Codex returned an unexpected turn for this message. It will not be resent.",
+                        "ChatGPT returned an unexpected turn for this message. It will not be resent.",
                     ),
                 )
             };
@@ -899,7 +899,7 @@ impl TurnSession {
         let params = &frame.params;
         let approves = codex_approvals::is_approval_method(method);
         if let Some(id) = &frame.id {
-            // Peer Spec shows no MCP form; declining lets the turn continue without it.
+            // PeerSpec shows no MCP form; declining lets the turn continue without it.
             if method == codex_approvals::ELICITATION
                 || (method != "item/tool/requestUserInput" && !approves)
             {
@@ -1028,7 +1028,7 @@ impl TurnSession {
             }
             if question.is_secret {
                 return Err(unavailable(
-                    "Secret credential questions are not supported in discussions. Complete authentication through Codex's account flow.",
+                    "Secret credential questions are not supported in discussions. Complete authentication through ChatGPT's account flow.",
                 ));
             }
             questions.push(AgentQuestion {
@@ -1062,7 +1062,7 @@ impl TurnSession {
     /// Holds an approval request of the active turn for the person's answer
     /// (`agent::approvals`): the run waits for it like for a blocking question. A turn with full
     /// access asks no one (`policy::Approvals::for_turn`). Codex applies an accepted command
-    /// exception itself; Peer Spec grants it only for that request.
+    /// exception itself; PeerSpec grants it only for that request.
     fn record_approval_request(
         &mut self,
         state: &Arc<CoreState>,
@@ -1080,7 +1080,7 @@ impl TurnSession {
                 blocking: true,
                 approval: Some(method),
             },
-            approvals::question_request(request_id, request, false, false),
+            approvals::question_request(request_id, request, false, false, false),
         )
     }
 
@@ -1189,7 +1189,7 @@ impl TurnSession {
                     return Err(transport::classified(
                         run,
                         unavailable(&format!(
-                            "Codex turn ended with status {status}. {} Retained output is provisional.",
+                            "ChatGPT turn ended with status {status}. {} Retained output is provisional.",
                             transport::turn_failure_guidance(error)
                         )),
                         error,
@@ -1209,7 +1209,7 @@ impl TurnSession {
                 return Err(transport::classified(
                     run,
                     unavailable(&format!(
-                        "Codex reported a turn error. {} Retained output is provisional.",
+                        "ChatGPT reported a turn error. {} Retained output is provisional.",
                         transport::turn_failure_guidance(&params["error"])
                     )),
                     &params["error"],
@@ -1486,7 +1486,7 @@ mod tests {
             .handle_provider_frame(&app.core, &mut run, notification("error", params))
             .unwrap_err()
             .to_string();
-        assert!(error.contains("Sign in to Codex again"));
+        assert!(error.contains("Sign in to ChatGPT again"));
         assert!(error.contains("Retained output is provisional"));
         assert!(!error.contains("SECRET"));
         let error = session

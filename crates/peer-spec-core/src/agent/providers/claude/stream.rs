@@ -53,7 +53,7 @@ pub(super) enum Line {
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
-    /// Claude Code compacted the session (`compact_boundary`): what Peer Spec gave it earlier
+    /// Claude Code compacted the session (`compact_boundary`): what PeerSpec gave it earlier
     /// may no longer be in it (SPEC-026 D7).
     Compacted,
     /// The model ended its turn: the final answer is written and no more messages are taken.
@@ -153,7 +153,7 @@ pub(super) struct Stream {
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
-    /// Known Peer Spec visual invocation IDs until their explicit tool result arrives.
+    /// Known PeerSpec visual invocation IDs until their explicit tool result arrives.
     visual_calls: HashMap<String, observations::Tool>,
     /// Content block index -> the reasoning step of the thinking block that is streaming there.
     thoughts: BTreeMap<u64, String>,
@@ -548,7 +548,7 @@ pub(super) enum ToolKind {
     FileEdit,
     WebSearch,
     WebFetch,
-    /// A tool Peer Spec does not classify.
+    /// A tool PeerSpec does not classify.
     Other,
 }
 
@@ -633,7 +633,7 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
-            "Claude Code started outside Peer Spec's invocation contract: {what}. The turn was refused; no answer was published."
+            "Claude Code started outside PeerSpec's invocation contract: {what}. The turn was refused; no answer was published."
         )))
     };
     if value["session_id"].as_str() != Some(expected.session_id) {
@@ -661,7 +661,7 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
                 "Claude Code did not enable Full access (bypassPermissions). Check Claude Code's managed permissions or choose Ask or Auto review".into(),
             );
         }
-        return refuse("its permission mode is not the one Peer Spec passed".into());
+        return refuse("its permission mode is not the one PeerSpec passed".into());
     }
     let tools: Vec<&str> = value["tools"]
         .as_array()
@@ -1019,7 +1019,7 @@ mod tests {
     }
 
     /// SPEC-026 D6 (probe 4): web searches and fetches are work steps naming the query and URL;
-    /// SPEC-035 D7: Peer Spec's look names the screen, another MCP tool is no step.
+    /// SPEC-035 D7: PeerSpec's look names the screen, another MCP tool is no step.
     #[test]
     fn web_tool_calls_are_work_steps_with_their_query_and_url() {
         let mut stream = Stream::default();

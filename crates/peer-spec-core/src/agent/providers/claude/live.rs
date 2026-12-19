@@ -80,7 +80,7 @@ pub(super) enum SessionPurpose {
 impl<'a> SessionLaunch<'a> {
     /// Builds the launch of `session` with `configuration` at `place`, in the context's `folder`,
     /// under `policy`, with the place's `mcp_servers` ([`SessionPlace::mcp_servers`]), and verifies
-    /// that the invocation keeps Peer Spec's protected paths.
+    /// that the invocation keeps PeerSpec's protected paths.
     ///
     /// Errors: a protected path the invocation would expose, the program's identity.
     #[allow(clippy::too_many_arguments)]
@@ -160,7 +160,7 @@ pub(in crate::agent) struct LiveProcess {
     pub launch: LaunchIdentity,
     /// The session the process runs; every turn's `system/init` must report it.
     pub session_id: String,
-    /// The model the process runs, as Peer Spec passed it (`--model` or `set_model`).
+    /// The model the process runs, as PeerSpec passed it (`--model` or `set_model`).
     pub model: String,
     /// Whether Claude Code has not refused the question hook registered at start. The hook is
     /// registered once per process (probe 3), so a refusal holds for every later turn.
@@ -361,7 +361,7 @@ impl ClaudeProcesses {
             let mut registry = recover_lock(&self.shared.registry);
             if registry.closed {
                 return Err(unavailable(
-                    "Peer Spec is closing. No agent turn was started.",
+                    "PeerSpec is closing. No agent turn was started.",
                 ));
             }
             match registry

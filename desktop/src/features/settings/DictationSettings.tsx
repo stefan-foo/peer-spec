@@ -1,5 +1,7 @@
-import { Button } from "../../components";
+import { Button, Progress } from "../../components";
+import { useSecondClock } from "../../components/useMinuteClock";
 import { currentPlatform } from "../../theme/platform";
+import { workClock } from "../agent/workLineModel";
 import {
   checkDictation,
   installDictationPack,
@@ -13,13 +15,27 @@ export const dictationSearchTerms = ["Dictation", "Speech recognition", "Speech 
 const languageNames = new Intl.DisplayNames(undefined, { type: "language" });
 const languageName = (tag: string) => languageNames.of(tag) ?? tag;
 
+function InstallElapsed({ since }: { since: number }) {
+  const now = useSecondClock();
+  return <small role="timer">{workClock(now.getTime() - since)} elapsed</small>;
+}
+
 /** Shows the local recognizer the composer will use and installs browser speech packs on request. */
 export function DictationSettings() {
-  const { language, support, checking, installing, failure } = useDictationAvailability();
+  const { language, support, checking, installStartedAt, failure } = useDictationAvailability();
+  const installing = installStartedAt !== null;
+  const inProgress = installing || support?.pack === "downloading";
   const recognition = support?.recognizer;
   let description = "Checking installed speech languages…";
   if (support) {
-    if (recognition) {
+    if (inProgress) {
+      const pack = languageName(language);
+      description = installing
+        ? `Installing the ${pack} speech pack…`
+        : `Downloading the ${pack} speech pack…`;
+      if (recognition?.source === "windows")
+        description += ` You can dictate in ${languageName(recognition.language)} with Windows speech recognition now.`;
+    } else if (recognition) {
       const installed = languageName(recognition.language);
       description =
         recognition.source === "windows"
@@ -27,8 +43,6 @@ export function DictationSettings() {
           : `On-device speech pack installed for ${installed}.`;
     } else if (typeof support.pack === "object")
       description = `Install the ${languageName(language)} pack to dictate on this device.`;
-    else if (support.pack === "downloading")
-      description = `Downloading the ${languageName(language)} speech pack…`;
     else if (support.windowsFailure !== null)
       description = "Couldn’t check installed Windows speech languages.";
     else if (currentPlatform === "windows")
@@ -41,20 +55,22 @@ export function DictationSettings() {
       <SettingsRow
         label="Speech recognition"
         searchTerms={dictationSearchTerms}
-        description={description}
+        description={<span role="status">{description}</span>}
         {...(error ? { status: { kind: "failed" as const, message: error } } : {})}
       >
-        {typeof support?.pack === "object" && (
-          <Button disabled={checking || installing} onClick={() => void installDictationPack()}>
-            {installing
-              ? "Installing…"
-              : recognition
-                ? `Install optional ${languageName(language)} pack`
-                : "Install speech pack"}
+        {inProgress && (
+          <>
+            <Progress label="Speech pack installation" value={null} total={null} />
+            {installStartedAt !== null && <InstallElapsed since={installStartedAt} />}
+          </>
+        )}
+        {!inProgress && typeof support?.pack === "object" && (
+          <Button disabled={checking} onClick={() => void installDictationPack()}>
+            {recognition ? `Install optional ${languageName(language)} pack` : "Install speech pack"}
           </Button>
         )}
-        {((!recognition && typeof support?.pack !== "object") || error) && (
-          <Button disabled={checking || installing} onClick={() => void checkDictation()}>
+        {!inProgress && ((!recognition && typeof support?.pack !== "object") || error) && (
+          <Button disabled={checking} onClick={() => void checkDictation()}>
             Check again
           </Button>
         )}

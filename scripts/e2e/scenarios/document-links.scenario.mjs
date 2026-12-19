@@ -32,7 +32,7 @@ const LINKS_SECTION = `
 
 - [Design code](design.md#code)
 - [Back to the requirements](#requirements)
-- [Peer Spec site](${WEB_LINK})
+- [PeerSpec site](${WEB_LINK})
 - [Project readme](${OUTSIDE_FILE})
 - [Linked specification](${OTHER_DOCUMENT})
 `;

@@ -5,7 +5,7 @@ use super::*;
 use crate::test_support::fake_provider;
 use std::path::PathBuf;
 
-/// The five rows of the probe's run 2 (Peer Spec's environment, `DISABLE_TELEMETRY=1`).
+/// The five rows of the probe's run 2 (PeerSpec's environment, `DISABLE_TELEMETRY=1`).
 fn peer_spec_environment_rows() -> Value {
     let levels = json!(["low", "medium", "high", "xhigh", "max"]);
     json!([
@@ -41,9 +41,9 @@ fn ids(listed: &[ListedModel]) -> Vec<&str> {
         .collect()
 }
 
-/// The probe's Peer Spec environment list: identifiers are the `value`s (aliases and the `[1m]`
+/// The probe's PeerSpec environment list: identifiers are the `value`s (aliases and the `[1m]`
 /// variant kept), the `default` alias is dropped for `opus`, names, descriptions and levels are
-/// the program's, and the default level follows Peer Spec's rule.
+/// the program's, and the default level follows PeerSpec's rule.
 #[test]
 fn the_probe_list_maps_by_peer_spec_rules() {
     let listed = listed_models(answer(peer_spec_environment_rows())).unwrap();

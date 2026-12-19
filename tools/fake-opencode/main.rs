@@ -2,7 +2,7 @@
 //! the core's tests and the desktop end-to-end scenarios. Portable like `fake-codex`: built as a
 //! binary target of `peer-spec-core`, copied next to a script by
 //! `crate::test_support::fake_provider::install_opencode`. It serves the subset of the 2.1.4 HTTP
-//! API Peer Spec uses, with the same shapes, over plain HTTP/1.1 on 127.0.0.1.
+//! API PeerSpec uses, with the same shapes, over plain HTTP/1.1 on 127.0.0.1.
 //!
 //! # Invocation
 //!

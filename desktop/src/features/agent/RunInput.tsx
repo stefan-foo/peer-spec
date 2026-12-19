@@ -33,8 +33,8 @@ export function RunInput({ runId, onClose }: { runId: string; onClose: () => voi
               <dl>
                 <dt>Session setup</dt>
                 <dd>
-                  Peer Spec supplies the stable agent instructions when the agent’s session starts. When a
-                  Peer Spec update changes them, the next turn sends the new text once.
+                  PeerSpec supplies the stable agent instructions when the agent’s session starts. When a
+                  PeerSpec update changes them, the next turn sends the new text once.
                 </dd>
                 <dt>Every turn</dt>
                 <dd>

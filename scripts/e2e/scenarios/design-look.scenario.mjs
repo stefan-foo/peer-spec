@@ -1,4 +1,4 @@
-// SPEC-035 T6 (D7): the agent's look at a design through Peer Spec's own tool server. A fake Codex turn changes the
+// SPEC-035 T6 (D7): the agent's look at a design through PeerSpec's own tool server. A fake Codex turn changes the
 // selection fixture's pay button in its workspace, then calls `look_at_design` on the `peerspec` MCP server the
 // session was given (its url and token from the spawn's `-c` overrides) and reports the call as an `mcpToolCall`
 // item. The app renders the agent's copy of the screen off-screen and answers with the picture, which the tool

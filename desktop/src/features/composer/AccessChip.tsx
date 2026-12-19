@@ -57,7 +57,7 @@ export function AccessChip({ session }: { session: ComposerSession }): ReactElem
     actions.push({
       id: "app-screenshots-allowed",
       label: "App screenshots allowed",
-      title: "Pictures of the main Peer Spec window are allowed in this chat. Choose to ask again.",
+      title: "Pictures of the main PeerSpec window are allowed in this chat. Choose to ask again.",
       separated: true,
       checked: true,
       checkKind: "checkbox",

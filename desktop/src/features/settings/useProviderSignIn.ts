@@ -23,7 +23,7 @@ export type ApiKeyOutcome = "signed-in" | "cancelled";
 /**
  * What the Sign-in block of one provider needs: whether its browser sign-in waits for the person,
  * how the last Sign in or Sign out failed (`undefined` when it did not, or was cancelled) and the
- * buttons' calls. The program owns the browser flow and stores the sign-in; Peer Spec only passes
+ * buttons' calls. The program owns the browser flow and stores the sign-in; PeerSpec only passes
  * an API key the person pastes on to the program, once (SPEC-021 D3, REQ-135.2). The calls matter
  * only for a provider whose `sign_in_support` offers them in the app.
  */
@@ -48,7 +48,7 @@ export interface ProviderSignInControl {
 }
 
 /**
- * Sign in, Use API key and Sign out for providers Peer Spec can sign in (SPEC-021 REQ-135.2): one
+ * Sign in, Use API key and Sign out for providers PeerSpec can sign in (SPEC-021 REQ-135.2): one
  * run at a time per provider, each a cancellable operation; Cancel cancels that operation. The core
  * reads the provider's sign-in again after a run and announces the updated setup, which every
  * window adopts. A sign-in the person cancelled returns to the previous state without a message.

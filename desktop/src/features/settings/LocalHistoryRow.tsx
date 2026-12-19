@@ -8,7 +8,7 @@ import { SettingsRow } from "./SettingsRow";
 const info = {
   title: "About local history",
   details:
-    "Peer Spec keeps the versions of designs on this device only, so you can view or restore an earlier one: the last 5 days with changes and up to 100 versions per document. Clearing removes those versions. Files, discussions and change cards stay.",
+    "PeerSpec keeps the versions of designs on this device only, so you can view or restore an earlier one: the last 5 days with changes and up to 100 versions per document. Clearing removes those versions. Files, discussions and change cards stay.",
 };
 
 /**

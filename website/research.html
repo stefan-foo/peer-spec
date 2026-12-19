@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Plan changes in PeerSpec with GitHub Spec Kit or OpenSpec, then use the agreed specification in OpenCode, Claude Code or your coding agent through T3 Code.">
+  <title>Specification kits and coding harnesses | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html" aria-current="page">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <article class="research-article wrap" aria-labelledby="research-title">
+      <header>
+        <h1 id="research-title">Where PeerSpec fits</h1>
+        <p>PeerSpec is built around the specifications in your repository. You can bring an established specification kit into your project and refine its plans with your team. Fitting the kit to your workflow can be as simple as choosing the folder PeerSpec reads or adjusting where a skill writes its files.</p>
+      </header>
+
+      <section aria-labelledby="research-tools">
+        <h2 id="research-tools">Specification kits you can bring</h2>
+        <dl class="tool-comparison">
+          <div>
+            <dt>GitHub Spec Kit</dt>
+            <dd>PeerSpec already looks in <code>specs/</code>, where Spec Kit keeps its feature folders. Open a feature to discuss the behavior in <code>spec.md</code>, the technical approach in <code>plan.md</code> and the work laid out in <code>tasks.md</code>. <a href="https://github.github.io/spec-kit/cheat-sheet.html">Spec Kit’s workflow</a>.</dd>
+          </div>
+          <div>
+            <dt>OpenSpec</dt>
+            <dd>Add <code>openspec/changes/</code> to the project’s <strong>Specification locations</strong>. Each proposed change then opens in PeerSpec with its proposal, design, tasks and edits to the requirements. <a href="https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md#changes">OpenSpec’s change workflow</a>.</dd>
+          </div>
+        </dl>
+      </section>
+      <section aria-labelledby="research-review">
+        <h2 id="research-review">Keep your coding harness for implementation</h2>
+        <p>Use PeerSpec while a requirement still has open questions, an architecture needs review or a prototype needs another revision.</p>
+        <p>Once the team agrees on the plan, a developer can open the same repository in <a href="https://opencode.ai/docs/">OpenCode</a> or <a href="https://code.claude.com/docs/en/overview">Claude Code</a>, or use <a href="https://t3.codes/docs">T3 Code</a> to work with their preferred coding agent. The developer can implement the tasks there and review the code against the decisions the team recorded.</p>
+      </section>
+      <section aria-labelledby="research-fit">
+        <h2 id="research-fit">How OpenSpec shaped PeerSpec</h2>
+        <p>I built PeerSpec around the version of OpenSpec I adapted for my projects. Keeping the requirements, design and tasks together for each change made it easier to revisit a decision while the plan was still taking shape. You can work directly in those documents or bring your own specification skills.</p>
+      </section>
+    </article>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

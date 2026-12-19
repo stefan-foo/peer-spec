@@ -1,4 +1,4 @@
-# Peer Spec desktop interface
+# PeerSpec desktop interface
 
 The React and TypeScript interface of the Tauri desktop app (SPEC-008). The Tauri host is
 [`crates/peer-spec-desktop`](../crates/peer-spec-desktop); it links the Rust core in process.

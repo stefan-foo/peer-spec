@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:paddingHorizontal="12dp">
+
+    <TextView
+        android:id="@+id/connection_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:maxWidth="360dp"
+        android:gravity="center"
+        android:accessibilityHeading="true"
+        android:accessibilityLiveRegion="polite"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/phone_text"
+        android:textSize="18sp" />
+
+    <ProgressBar
+        android:id="@+id/connection_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:minWidth="160dp"
+        android:maxWidth="160dp"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/phone_accent"
+        android:contentDescription="@string/connection_progress"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/connection_reason"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:maxWidth="360dp"
+        android:gravity="center"
+        android:textColor="@color/phone_text_secondary"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <app.peerspec.phone.PairingActions
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center">
+
+        <Button
+            android:id="@+id/connection_leave"
+            style="@style/PairingButton"
+            android:background="?android:attr/selectableItemBackground"
+            android:text="@android:string/cancel"
+            android:textColor="@color/phone_text" />
+
+        <Button
+            android:id="@+id/connection_action"
+            style="@style/PairingButton"
+            android:background="@drawable/pairing_primary"
+            android:textColor="@color/phone_accent"
+            android:visibility="gone" />
+    </app.peerspec.phone.PairingActions>
+</LinearLayout>

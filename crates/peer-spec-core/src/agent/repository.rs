@@ -55,7 +55,7 @@ pub(crate) struct RepositoryContext {
 pub(crate) struct ProjectLocator {
     project: Option<(String, String)>,
     /// Whether the project is the folder of a joined shared specification (`replica_bindings`).
-    /// Such a folder lies in Peer Spec's data directory and is its own root.
+    /// Such a folder lies in PeerSpec's data directory and is its own root.
     replica_project: bool,
     linked_checkout: Option<(String, String)>,
 }
@@ -104,7 +104,7 @@ impl RepositoryContext {
 
     /// Canonicalizes the specification folder and walks its ancestors for the enclosing Git root.
     /// A joined shared specification without a linked checkout uses its replica project folder as
-    /// the root and never searches above it: the folder lies in Peer Spec's data directory, so a
+    /// the root and never searches above it: the folder lies in PeerSpec's data directory, so a
     /// `.git` above it (a home folder, for example) is not its repository. A joined shared specification with a linked checkout reads that checkout instead, opened by
     /// its recorded identity, as its root and working directory (D16); its specification files
     /// still come from the replica folder through the capture.

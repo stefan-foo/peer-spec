@@ -1,7 +1,7 @@
 [package]
 name = "peer-spec-desktop"
 version = "0.1.0"
-description = "Peer Spec desktop application: Tauri 3 host for the in-process core (SPEC-008 ADR-001)"
+description = "PeerSpec desktop application: Tauri 3 host for the in-process core (SPEC-008 ADR-001)"
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
@@ -53,5 +53,7 @@ objc2-foundation.workspace = true
 tauri-runtime-wry.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Windows identifies the trusted network profile and its adapter independently of DHCP addresses.
+windows = { version = "=0.61.3", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_NetworkListManager", "Win32_Networking_WinSock", "Win32_System_Com"] }
 # The capture window's extended styles (SPEC-024 design §10); the version the core uses.
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

@@ -3,14 +3,14 @@
 //! On Windows the application runs in the core's kill-on-close application job
 //! (`peer_spec_core::contain_application_processes`), and `ShellExecuteEx` starts a file's default
 //! application (a classic desktop editor, for example) as a direct child of the calling process,
-//! inside that job: quitting Peer Spec would end the editor with any unsaved work. So on Windows
+//! inside that job: quitting PeerSpec would end the editor with any unsaved work. So on Windows
 //! the host runs the shell call in a short-lived copy of its own executable started outside the
 //! job (`--shell-open <path>`, `--shell-open-url <url>`, `--shell-open-in-browser <path>`,
 //! `--shell-reveal <path>` or `--shell-open-with <application> <path>`), which waits for nothing
 //! but the shell call and reports a failure on standard error. macOS uses Launch Services for
 //! generic apps;
 //! IntelliJ uses its bundle launcher with detached streams and a separate process group, so
-//! opening does not wait for the editor to exit or end it when Peer Spec exits.
+//! opening does not wait for the editor to exit or end it when PeerSpec exits.
 //!
 //! Dependency direction: used by the host's commands and its entry point; uses the opener
 //! plugin's Rust functions and the core's application job.
@@ -108,7 +108,7 @@ impl ShellAction {
     #[cfg(target_os = "windows")]
     fn perform_outside_application_job(&self) -> Result<(), ShellFailure> {
         let executable = std::env::current_exe()
-            .map_err(|error| ShellFailure(format!("Peer Spec's executable is unknown: {error}")))?;
+            .map_err(|error| ShellFailure(format!("PeerSpec's executable is unknown: {error}")))?;
         let mut command = std::process::Command::new(executable);
         match self {
             Self::Open(path) => command.arg(OPEN_OPTION).arg(path),

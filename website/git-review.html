@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Create a specification together in PeerSpec. Work out requirements from the first draft, discuss open questions and bring your own coding agent.">
+  <title>Create a specification together | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="screenshot-viewer.css">
+  <script src="screenshot-viewer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html" aria-current="page">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="page-lead wrap">
+      <h1>Create a specification together</h1>
+      <p class="lede">Invite clients and developers into the first draft to settle requirements, refine a design or follow your team’s own workflow. Each contributor can bring their own coding agent.</p>
+    </header>
+
+    <section class="feature-row wrap permissions" aria-labelledby="sharing-title">
+      <div class="feature-copy">
+        <h2 id="sharing-title">Set access for each contributor</h2>
+        <p>Your computer hosts the shared specification on your private network. Teammates can join from their own computers even if they don’t have the repository or a coding agent. Collaboration across separate networks is planned for a future release.</p>
+        <p>A <strong>Viewer</strong> can read. A <strong>Commenter</strong> can discuss a passage and ask their agent a question. An <strong>Editor</strong> can propose changes through their agent for you to review.</p>
+      </div>
+      <figure class="capture role-example">
+        <a href="assets/shared-people.webp" aria-label="Enlarge the sharing permissions"><img src="assets/shared-people.webp" width="957" height="220" alt="The host has given the connected guest the Commenter role."></a>
+      </figure>
+    </section>
+
+    <section class="review-story wrap" aria-labelledby="refund-thread-title">
+      <div class="review-prose">
+        <h2 id="refund-thread-title">Keep the decision beside the requirement</h2>
+        <p>Ask the person who owns a business rule about the passage you’re drafting. The next reviewer can <a href="workbench.html#discussion-pins">open the thread from its pin</a> to see what you agreed.</p>
+        <p>PeerSpec never uploads your specifications or discussions to its servers and sends no usage telemetry. If you ask your own agent to check the code, its configured model provider can receive your prompt and the relevant document context.</p>
+      </div>
+      <figure class="capture"><a href="assets/shared-discussion.webp" aria-label="Enlarge the shared discussion"><img src="assets/shared-discussion.webp" width="666" height="428" loading="lazy" decoding="async" alt="A reviewer asks who handles a closed-card refund. A teammate replies in the same thread."></a></figure>
+    </section>
+
+    <section class="feature-row wrap checkout-step" aria-labelledby="git-title">
+      <div class="feature-copy">
+        <h2 id="git-title">Give your agents the same Git context</h2>
+        <p>Your agent reads from your own trusted checkout. If your commits differ, PeerSpec lets you match the host’s version. Switch to their branch, or open their commit in a new Git worktree to keep your current work in place.</p>
+      </div>
+      <figure class="capture git-menu">
+        <a href="assets/git-match-menu.webp" aria-label="Enlarge the Git checkout options"><img src="assets/git-match-menu.webp" width="734" height="261" loading="lazy" decoding="async" alt="The match menu offers to switch to the host’s branch or open it in a new worktree."></a>
+      </figure>
+    </section>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

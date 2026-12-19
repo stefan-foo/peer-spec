@@ -144,7 +144,7 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     fixture.fabricate(10);
     let before = contents(&fixture.data());
     let fresh =
-        Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "Peer Spec").unwrap();
+        Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "PeerSpec").unwrap();
     let archived = fresh.archived_directory.clone();
     assert_eq!(archived.parent().unwrap(), fixture.root);
     let name = archived.file_name().unwrap().to_string_lossy().into_owned();

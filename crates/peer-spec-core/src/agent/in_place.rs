@@ -14,7 +14,7 @@
 //!   records one turn change: an `Accepted` proposal with `applied_in_place`
 //!   (`review::publish_turn_change`), with its local history entries. A turn that changed nothing
 //!   records nothing. Answer-only turns and worker handoffs never claim observed changes. Undo is `review`'s (`Workbench::undo_turn_change`).
-//! - **Other writes meanwhile.** Peer Spec's own writes of the specification while the turn runs
+//! - **Other writes meanwhile.** PeerSpec's own writes of the specification while the turn runs
 //!   (an accepted suggestion, a guest's edit, the person's own change) go through
 //!   [`InPlaceTurns::write_beside_turn`], which reads each written file again into the turn's
 //!   snapshot ([`TurnBaseline`]), so they are never credited to the agent and its Undo keeps them.
@@ -106,7 +106,7 @@ pub(crate) struct InPlaceTurns {
 }
 
 /// What a running in-place turn's change is compared with: its specification folder and the
-/// snapshot taken before the turn, kept current for Peer Spec's own writes meanwhile
+/// snapshot taken before the turn, kept current for PeerSpec's own writes meanwhile
 /// ([`InPlaceTurns::write_beside_turn`]), so the turn change holds only what the agent changed.
 /// The snapshot's lock serializes those writes with the snapshot itself and with the end of the
 /// comparison ([`record`]); it is taken before the writer, and [`InPlaceTurns`]' own lock is
@@ -140,7 +140,7 @@ impl Drop for InPlaceHold<'_> {
 impl InPlaceHold<'_> {
     /// Takes the turn's snapshot of `root` ([`take_snapshot`]) and names it as the
     /// specification's baseline until the hold is released. The baseline is named before the
-    /// folder is read, with its lock held until the snapshot is complete, so Peer Spec's own
+    /// folder is read, with its lock held until the snapshot is complete, so PeerSpec's own
     /// writes of the specification meanwhile wait for the snapshot and are then kept apart like
     /// every later one.
     ///
@@ -173,14 +173,14 @@ impl InPlaceHold<'_> {
         Ok((baseline, taken))
     }
 
-    /// Names `baseline` as the held specification's, which Peer Spec's own writes keep current.
+    /// Names `baseline` as the held specification's, which PeerSpec's own writes keep current.
     fn name(&self, baseline: Arc<TurnBaseline>) {
         crate::execution::recover_lock(&self.turns.held)
             .insert(self.specification_id.clone(), Some(baseline));
     }
 }
 
-/// A file Peer Spec itself writes in a specification: its path, the digests the write may
+/// A file PeerSpec itself writes in a specification: its path, the digests the write may
 /// replace (`None` for an absent file: the one it was based on, or, for the recovery of an
 /// interrupted write, either side of that write, whichever the file holds now) and the digest it
 /// leaves when it is done (`None` when it removes the file), whose object is in the store.
@@ -252,7 +252,7 @@ impl InPlaceTurns {
         })
     }
 
-    /// Runs `write`, Peer Spec's own write of `written` in `specification_id` (an accepted or
+    /// Runs `write`, PeerSpec's own write of `written` in `specification_id` (an accepted or
     /// automatically applied suggestion, a guest's edit, an Undo or Revert, the person's own
     /// change, the recovery of an interrupted one), beside the specification's running in-place
     /// turn, if any. The turn's snapshot and the end of its comparison wait meanwhile. Afterwards
@@ -266,7 +266,7 @@ impl InPlaceTurns {
     ///
     /// Returns `write`'s outcome. A file that cannot be kept apart (its bytes could not be
     /// stored) does not fail the write: it is logged, and the run's turn change says it may
-    /// include Peer Spec's write.
+    /// include PeerSpec's write.
     pub(crate) fn write_beside_turn<T>(
         &self,
         specification_id: &str,
@@ -343,7 +343,7 @@ impl TurnBaseline {
                 if holds(file.after) {
                     current
                 } else {
-                    // The agent wrote over it since: the snapshot takes what Peer Spec wrote.
+                    // The agent wrote over it since: the snapshot takes what PeerSpec wrote.
                     known_entry(file, &current, objects)
                 }
             } else if file.replaces.iter().any(|side| holds(*side)) || holds(file.after) {
@@ -371,7 +371,7 @@ impl TurnBaseline {
     }
 }
 
-/// The snapshot entry of `file` as Peer Spec wrote it (its `after`, whose object is in the store),
+/// The snapshot entry of `file` as PeerSpec wrote it (its `after`, whose object is in the store),
 /// with the identity the file has now (`read`); the reason it is left out when the written
 /// object cannot be found.
 fn known_entry(
@@ -553,7 +553,7 @@ impl OutsideScope {
 
 /// The project's files outside an in-place turn's specification folder, stamped before the turn
 /// (SPEC-035 D5, see the module documentation). A Git project lists its working tree without
-/// ignored files; any other project is walked with the source rules' skipped names. Peer Spec's
+/// ignored files; any other project is walked with the source rules' skipped names. PeerSpec's
 /// data folder, files over [`SNAPSHOT_FILE_LIMIT`] and folders directly holding
 /// [`CROWDED_FOLDER_FILES`] files or more are left out, like the snapshot's.
 pub(crate) enum Outside {
@@ -659,7 +659,7 @@ fn stamp_outside(
     cancellation: &Cancellation,
 ) -> Result<Option<(BTreeMap<String, FileStamp>, HashSet<String>)>, WorkbenchError> {
     let mut inside = HashSet::from([scope.specification.clone()]);
-    // Peer Spec's own records change during every turn.
+    // PeerSpec's own records change during every turn.
     inside.extend(
         crate::platform::canonicalize(data_directory)
             .ok()
@@ -949,7 +949,7 @@ fn rationale(run: &AgentRun) -> String {
 /// the turn changed a file, publishes the turn change and the run's excluded files in one
 /// transaction, then the notices, among them `DocumentChanged` for each changed document, so
 /// readers and a shared specification's guests get the turn's final text without waiting for the
-/// file watcher. Peer Spec's own writes of the specification wait meanwhile. Returns the turn
+/// file watcher. PeerSpec's own writes of the specification wait meanwhile. Returns the turn
 /// change's identity; `None` when nothing changed or the change was too large to record (the run
 /// then says so).
 ///
@@ -973,7 +973,7 @@ pub(super) fn record(
         return Ok(None);
     }
     let root = &baseline.root;
-    // Compared without the lock, so Peer Spec's writes meanwhile do not wait for the walk; when
+    // Compared without the lock, so PeerSpec's writes meanwhile do not wait for the walk; when
     // one wrote meanwhile, the comparison is made again under the lock, which is then kept until
     // the turn change is published.
     let (taken, generation) = {
@@ -1161,7 +1161,7 @@ pub(crate) fn record_unsettled(core: &CoreState) {
                     // The stamps taken before the turn were not kept across the restart.
                     outside: Outside::Unchecked,
                 });
-                // Peer Spec's own writes meanwhile are kept apart as beside a running turn.
+                // PeerSpec's own writes meanwhile are kept apart as beside a running turn.
                 hold.name(baseline.clone());
                 match record(core, run_id, &baseline)? {
                     Some(proposal_id) => name_in_receipt(core, run_id, &proposal_id),
@@ -1245,7 +1245,7 @@ fn flag_unrecorded(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError>
     persistence::publish_run(&state, run_id)
 }
 
-const INCOMPLETE: &str = "The agent’s turn change may include a change Peer Spec wrote while the turn ran; check it before you undo it.";
+const INCOMPLETE: &str = "The agent’s turn change may include a change PeerSpec wrote while the turn ran; check it before you undo it.";
 
 const OUTSIDE_UNCHECKED: &str = "Changes outside the specification were not checked.";
 const UNRECORDED: &str = "The agent’s changes could not be recorded, so they cannot be undone here; use Version history.";

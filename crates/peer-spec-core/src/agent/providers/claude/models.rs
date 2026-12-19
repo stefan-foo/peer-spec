@@ -2,7 +2,7 @@
 //! installed program's own list cannot be read (SPEC-021 D7, REQ-140.2; see `discovery`), and the
 //! source of each listed model's default reasoning effort, which the program does not report.
 //!
-//! The entries are the full model identifiers Peer Spec tested with [`TESTED_VERSION`], so a
+//! The entries are the full model identifiers PeerSpec tested with [`TESTED_VERSION`], so a
 //! turn's `system/init` report can be compared with the admitted model exactly (REQ-065.5). The
 //! reasoning efforts are the levels that version reported for each model
 //! (`supportedEffortLevels`) on 2026-10-10.

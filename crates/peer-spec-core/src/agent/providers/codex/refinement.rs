@@ -200,7 +200,7 @@ impl RefinementTurn {
                     && (old_id != id || old_text != text)
                 {
                     return Err(unavailable(
-                        "Codex returned conflicting refinement results.",
+                        "ChatGPT returned conflicting refinement results.",
                     ));
                 }
                 self.final_item = Some((id.into(), text.into()));
@@ -216,7 +216,7 @@ impl RefinementTurn {
             }
             "error" if params["willRetry"] != true => {
                 return Err(unavailable(&format!(
-                    "Codex reported a refinement error. {} Your draft was kept.",
+                    "ChatGPT reported a refinement error. {} Your draft was kept.",
                     transport::turn_failure_guidance(&params["error"])
                 )));
             }
@@ -232,10 +232,10 @@ impl RefinementTurn {
         let text = &self
             .final_item
             .as_ref()
-            .ok_or_else(|| unavailable("Codex completed without a refined prompt."))?
+            .ok_or_else(|| unavailable("ChatGPT completed without a refined prompt."))?
             .1;
         let output: RefinedPrompt = serde_json::from_str(text).map_err(|_| {
-            unavailable("Codex returned an invalid refined prompt. Your draft was kept.")
+            unavailable("ChatGPT returned an invalid refined prompt. Your draft was kept.")
         })?;
         validate_text(&output.refined_prompt, "Refined prompt")?;
         Ok(Some(output.refined_prompt))
@@ -286,7 +286,7 @@ fn drive(
             }
             if !turn.acknowledged && started.elapsed() > Duration::from_secs(30) {
                 return Err(unavailable(
-                    "Codex did not acknowledge refinement. Your draft was kept; no retry was sent.",
+                    "ChatGPT did not acknowledge refinement. Your draft was kept; no retry was sent.",
                 ));
             }
             continue;

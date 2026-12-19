@@ -220,7 +220,7 @@ fn sends_explicit_selected_skill_instructions_and_captured_resource_paths() {
         .unwrap();
     assert!(prompt.contains("Follow the selected rule and read references/rules.md."));
     let selected = prompt
-        .split_once("Commands follow Peer Spec's approval settings.\n")
+        .split_once("Commands follow PeerSpec's approval settings.\n")
         .unwrap()
         .1;
     let selected: Value = serde_json::Deserializer::from_str(selected)
@@ -1428,7 +1428,7 @@ fn recorded_boundary(provider: &FakeAgent) -> Value {
     serde_json::from_str(&boundary).unwrap()
 }
 
-/// Peer Spec's own tool server of a specification turn's context (SPEC-035 D7) as an ACP session
+/// PeerSpec's own tool server of a specification turn's context (SPEC-035 D7) as an ACP session
 /// lists it: streamable HTTP on loopback with the context's bearer token.
 fn assert_peer_spec_server(server: &Value) {
     assert_eq!(server["type"], "http", "{server}");
@@ -1443,7 +1443,7 @@ fn assert_peer_spec_server(server: &Value) {
 }
 
 /// SPEC-031 no-extension invariant (ACP), with SPEC-035 D7: without an extension, `session/new`
-/// and `session/load` carry only Peer Spec's own server, the same for the context's turns, the
+/// and `session/load` carry only PeerSpec's own server, the same for the context's turns, the
 /// boundary records only its name and no turn states extension notes.
 #[test]
 fn without_extensions_acp_sessions_carry_only_peer_specs_server() {
@@ -1507,7 +1507,7 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     let new = turn_sessions(&provider);
     let cwd = new[0]["cwd"].clone();
-    // Peer Spec's own server comes first, then the extension's.
+    // PeerSpec's own server comes first, then the extension's.
     let own = new[0]["mcpServers"][0].clone();
     assert_peer_spec_server(&own);
     let servers = json!([own, {"name": "peerspec-flow", "command": program, "args": ["mcp", "--root", cwd],
@@ -1573,7 +1573,7 @@ fn an_extension_command_restarts_the_acp_session_with_the_transcript() {
     assert_eq!(params_of(&provider, "session/load").len(), 1);
 }
 
-/// A message that begins with Peer Spec's `/design` or `/ask` reaches the agent with a lead-in
+/// A message that begins with PeerSpec's `/design` or `/ask` reaches the agent with a lead-in
 /// first, so OpenCode never reads it as one of its own commands, and with the person's words. A
 /// turn starts the agent program once: readiness and models come from the program's identity and
 /// the turn's own session, not from a second discovery session per turn.
@@ -1730,7 +1730,7 @@ fn a_thought_ends_when_the_answer_or_a_tool_call_follows() {
     );
 }
 
-/// SPEC-035 D7 (probe `mcp-probes.md`): OpenCode reports Peer Spec's look as the tool
+/// SPEC-035 D7 (probe `mcp-probes.md`): OpenCode reports PeerSpec's look as the tool
 /// `peerspec_look_at_design`, with the screen only in a later update; it is a "Viewed an image" step
 /// labelled with that screen.
 #[test]

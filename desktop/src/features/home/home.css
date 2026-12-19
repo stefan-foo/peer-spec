@@ -373,6 +373,10 @@ td.home-table-changes {
   vertical-align: middle;
 }
 
+.home-table-disclosure {
+  margin-inline: calc(-1 * var(--space-3));
+}
+
 /* A project discussion over the page's width, like the Discussions view's thread column. */
 .home-project-thread {
   flex: 1 1 auto;

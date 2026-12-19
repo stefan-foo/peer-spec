@@ -109,7 +109,7 @@ fn codex_error_guidance_is_retained_only_for_terminal_matching_refinement_events
         .receive(&notification, "thread", 7)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("Sign in to Codex again"));
+    assert!(error.contains("Sign in to ChatGPT again"));
     assert!(error.contains("Your draft was kept"));
     assert!(!error.contains("SECRET"));
 

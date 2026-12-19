@@ -1,6 +1,6 @@
 //! App-owned Git snapshots, isolated from the project's index, configuration and branches.
 //!
-//! Git retains exact file bytes and compares trees. Peer Spec's source digests remain the
+//! Git retains exact file bytes and compares trees. PeerSpec's source digests remain the
 //! authority for optimistic writes; content refs map those digests to Git blobs. Local history
 //! and older immutable evidence can continue using the original object store independently.
 use super::process::Git;

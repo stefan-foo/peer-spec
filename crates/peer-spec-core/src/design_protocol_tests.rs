@@ -643,13 +643,16 @@ fn a_pick_and_a_hover_carry_the_nearest_component() {
             }),
         })
     );
-    let FrameMessage::Hover { component: hovered, .. } = parse_frame_message(
+    let FrameMessage::Hover {
+        component: hovered, ..
+    } = parse_frame_message(
         &envelope(
             "hover",
             json!({ "offset": 7, "bounds": bounds(), "component": component() }),
         ),
         false,
-    ) else {
+    )
+    else {
         panic!("a hover with a component parses");
     };
     assert_eq!(hovered, reported.component);
@@ -697,7 +700,10 @@ fn hover_clear_and_boxes_are_bounded() {
     };
     assert_eq!(
         parse_frame_message(
-            &envelope("hover", json!({ "offset": 7, "bounds": bounds(), "component": null })),
+            &envelope(
+                "hover",
+                json!({ "offset": 7, "bounds": bounds(), "component": null })
+            ),
             false
         ),
         FrameMessage::Hover {
@@ -708,7 +714,10 @@ fn hover_clear_and_boxes_are_bounded() {
     );
     assert_eq!(
         parse_frame_message(
-            &envelope("hover", json!({ "offset": null, "bounds": null, "component": null })),
+            &envelope(
+                "hover",
+                json!({ "offset": null, "bounds": null, "component": null })
+            ),
             false
         ),
         FrameMessage::Hover {
@@ -719,7 +728,10 @@ fn hover_clear_and_boxes_are_bounded() {
     );
     assert_eq!(
         reason(parse_frame_message(
-            &envelope("hover", json!({ "offset": 7, "bounds": null, "component": null })),
+            &envelope(
+                "hover",
+                json!({ "offset": 7, "bounds": null, "component": null })
+            ),
             false
         )),
         "offset and bounds are not both given or both null"
@@ -735,9 +747,7 @@ fn hover_clear_and_boxes_are_bounded() {
         parse_frame_message(&envelope("clear", json!({ "shift": true })), false),
         FrameMessage::Clear { shift: true }
     );
-    let place = |offset: u64| {
-        json!({ "offset": offset, "bounds": bounds(), "visible": true, "styles": styles() })
-    };
+    let place = |offset: u64| json!({ "offset": offset, "bounds": bounds(), "visible": true, "styles": styles() });
     let FrameMessage::Boxes(places) = parse_frame_message(
         &envelope(
             "boxes",
@@ -756,7 +766,10 @@ fn hover_clear_and_boxes_are_bounded() {
     );
     // The styles follow the element, so the properties panel shows its values after a change.
     assert_eq!(
-        places[0].styles.as_ref().map(|styles| styles.padding.as_str()),
+        places[0]
+            .styles
+            .as_ref()
+            .map(|styles| styles.padding.as_str()),
         Some("8px 16px")
     );
     assert_eq!(places[1].styles, None);
@@ -791,8 +804,14 @@ fn scroll_reports_a_bounded_position() {
     for (payload, expected) in [
         (json!({ "x": 0 }), "y is missing"),
         (json!({ "x": 0, "y": "12" }), "y is not a finite number"),
-        (json!({ "x": 0, "y": 2_000_000 }), "y is 2000000, beyond 1000000"),
-        (json!({ "x": 0, "y": 1, "z": 2 }), "it has the unknown field \"z\""),
+        (
+            json!({ "x": 0, "y": 2_000_000 }),
+            "y is 2000000, beyond 1000000",
+        ),
+        (
+            json!({ "x": 0, "y": 1, "z": 2 }),
+            "it has the unknown field \"z\"",
+        ),
     ] {
         assert_eq!(
             reason(parse_frame_message(&envelope("scroll", payload), false)),
@@ -838,7 +857,10 @@ fn step_boxes_are_bounded_and_name_their_steps() {
             json!({ "steps": [{ "step": "x".repeat(257), "bounds": null }] }),
             "steps: step is 257 bytes, more than 256",
         ),
-        (json!({ "steps": [{ "step": "a" }] }), "steps: bounds is missing"),
+        (
+            json!({ "steps": [{ "step": "a" }] }),
+            "steps: bounds is missing",
+        ),
         (
             json!({ "steps": [{ "step": "a", "bounds": { "x": 0, "y": 0, "width": -1, "height": 1 } }] }),
             "steps: bounds: width is -1, less than 0",
@@ -902,7 +924,10 @@ fn a_drag_is_an_area_in_the_viewport_while_a_tool_is_active() {
 #[test]
 fn play_clicks_pass_only_while_a_tool_is_active() {
     assert_eq!(
-        parse_frame_message(&envelope("stepClicked", json!({ "step": "step-start" })), true),
+        parse_frame_message(
+            &envelope("stepClicked", json!({ "step": "step-start" })),
+            true
+        ),
         FrameMessage::StepClicked("step-start".into())
     );
     assert_eq!(

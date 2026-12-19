@@ -8,19 +8,30 @@ interface Availability {
   language: string;
   support: DictationSupport | null;
   checking: boolean;
-  installing: boolean;
+  installStartedAt: number | null;
   failure: string | null;
 }
 
 const listeners = new Set<() => void>();
 let downloadCheck: number | undefined;
-let state: Availability = { language: "", support: null, checking: false, installing: false, failure: null };
+let state: Availability = {
+  language: "",
+  support: null,
+  checking: false,
+  installStartedAt: null,
+  failure: null,
+};
 const snapshot = () => state;
 
 function update(patch: Partial<Availability>) {
   state = { ...state, ...patch };
   window.clearTimeout(downloadCheck);
-  if (listeners.size > 0 && !state.checking && !state.installing && state.support?.pack === "downloading")
+  if (
+    listeners.size > 0 &&
+    !state.checking &&
+    state.installStartedAt === null &&
+    state.support?.pack === "downloading"
+  )
     downloadCheck = window.setTimeout(refresh, 5_000);
   for (const listener of listeners) listener();
 }
@@ -28,11 +39,11 @@ function update(patch: Partial<Availability>) {
 /** Reads installed languages only. Capture and installation are separate, explicit actions. */
 export async function checkDictation(): Promise<void> {
   const language = navigator.language;
-  if (state.language === language && (state.checking || state.installing)) return;
+  if (state.language === language && (state.checking || state.installStartedAt !== null)) return;
   update({
     language,
     checking: true,
-    installing: false,
+    installStartedAt: null,
     support: state.language === language ? state.support : null,
     failure: null,
   });
@@ -48,17 +59,17 @@ export async function checkDictation(): Promise<void> {
 /** Requests the browser pack for the displayed language under the Settings button's user activation. */
 export async function installDictationPack(): Promise<void> {
   const pack = state.support?.pack;
-  if (state.installing || state.checking || typeof pack !== "object") return;
-  update({ installing: true, failure: null });
+  if (state.installStartedAt !== null || state.checking || typeof pack !== "object") return;
+  update({ installStartedAt: Date.now(), failure: null });
   const request = state;
   try {
     if (!(await pack.install())) throw new Error("The speech pack could not be installed.");
   } catch (error) {
-    if (state === request) update({ installing: false, failure: describeFailure(error) });
+    if (state === request) update({ installStartedAt: null, failure: describeFailure(error) });
     return;
   }
   if (state === request) {
-    update({ installing: false });
+    update({ installStartedAt: null });
     await checkDictation();
   }
 }

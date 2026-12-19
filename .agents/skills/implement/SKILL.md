@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement an explicitly requested Peer Spec change, validate it, commit with the local Git identity, merge to main, push and remove the task-owned implementation worktree. Run only when the user explicitly invokes implement; larger changes also run the project csimplify and code-review -fix workflows.
+description: Implement an explicitly requested PeerSpec change, validate it, commit with the local Git identity, merge to main, push and remove the task-owned implementation worktree. Run only when the user explicitly invokes implement; larger changes also run the project csimplify and code-review -fix workflows.
 disable-model-invocation: true
 ---
 

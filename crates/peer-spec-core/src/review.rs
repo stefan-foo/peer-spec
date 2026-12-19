@@ -25,8 +25,9 @@ pub use held::HeldReason;
 pub(crate) use held::upgrade_to_33;
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
-    MAXIMUM_INLINE_PASSAGES, OutsideFile, OverviewFile, ProposalDecisions, ProposalFilePresentation,
-    ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
+    MAXIMUM_INLINE_PASSAGES, OutsideFile, OverviewFile, ProposalDecisions,
+    ProposalFilePresentation, ProposalOverview, ProposalOverviewKind, ProposalPresentation,
+    ProposalTranscriptPlacement,
 };
 pub use revert::{Revertibility, TurnUndo, UndoChoices};
 use rusqlite::{OptionalExtension, params};
@@ -1956,7 +1957,10 @@ fn turn_change_findings(
     if refusals.is_empty() {
         return Ok(None);
     }
-    Ok(refusals.into_iter().map(|refusal| refusal.findings).collect())
+    Ok(refusals
+        .into_iter()
+        .map(|refusal| refusal.findings)
+        .collect())
 }
 
 /// Whether an automatic fix may still follow the change `summary` describes (SPEC-031 D44): a

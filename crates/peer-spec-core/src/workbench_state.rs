@@ -120,7 +120,7 @@ pub(crate) struct CoreState {
     plugin_validations: ValidationCache,
     /// The in-place turns that hold their specification now (SPEC-035 D5).
     in_place_turns: crate::agent::in_place::InPlaceTurns,
-    /// Peer Spec's own tools server for agents (SPEC-035 D7), stopped on close.
+    /// PeerSpec's own tools server for agents (SPEC-035 D7), stopped on close.
     peer_spec_tools: crate::agent::tools::PeerSpecTools,
     /// The agents' looks at designs waiting for the host (SPEC-035 D7), ended on close.
     design_looks: crate::design::look::Looks,

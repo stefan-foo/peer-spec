@@ -62,8 +62,7 @@ impl Workbench {
             let state = self.writer()?;
             if let Some(admitted) = persistence::load(&state.store.connection, run_id)? {
                 let failed = persistence::load(&state.store.connection, failed_run_id)?;
-                if failed.is_none_or(|failed| failed.conversation_id != admitted.conversation_id)
-                {
+                if failed.is_none_or(|failed| failed.conversation_id != admitted.conversation_id) {
                     return Err(WorkbenchError::Conflict(
                         "This identity belongs to another agent request.".into(),
                     ));
@@ -136,12 +135,7 @@ impl Workbench {
         }
         let retry_id = uuid::Uuid::new_v4().to_string();
         let effect = self.admit_retry(&state, &transaction, &origin, &retry_id, turn)?;
-        transaction.execute(
-            &format!(
-                "UPDATE agent_runs SET snapshot=json_set(snapshot,'{AUTOMATIC_RETRY_KEY}',?2,'$.capacity_retry_used',json('true')) WHERE id=?1"
-            ),
-            params![retry_id, run_id],
-        )?;
+        record_automatic_retry(&transaction, &retry_id, run_id)?;
         transaction.commit()?;
         // The discussion's newest run changed: its readers re-read which failure is the newest.
         crate::conversations::publish_changed(&state, &origin.run.conversation_id)?;
@@ -235,23 +229,46 @@ fn editing_job(connection: &Connection, run_id: &str) -> Result<bool, WorkbenchE
     )?)
 }
 
+/// Records the origin and consumes the action's single retry in the admission transaction.
+pub(super) fn record_automatic_retry(
+    connection: &Connection,
+    retry_id: &str,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        &format!(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'{AUTOMATIC_RETRY_KEY}',?2,'$.capacity_retry_used',json('true')) WHERE id=?1"
+        ),
+        params![retry_id, run_id],
+    )?;
+    Ok(())
+}
+
 /// Whether the failed run `run_id` gets its automatic retry now (see the module documentation);
 /// read on the writer's connection, inside the caller's transaction when it has one.
-fn retries_automatically(
-    state: &WriterSection<'_>,
-    run_id: &str,
-) -> Result<bool, WorkbenchError> {
+fn retries_automatically(state: &WriterSection<'_>, run_id: &str) -> Result<bool, WorkbenchError> {
     let connection = &state.store.connection;
     let Some(run) = persistence::load(connection, run_id)? else {
         return Ok(false);
     };
+    if !run.failure_kind.is_some_and(RunFailureKind::retries_automatically)
+        || editing_job(connection, run_id)?
+    {
+        return Ok(false);
+    }
+    can_repeat_action(connection, &run)
+}
+
+/// Shared by direct turns and the queue. Never replay a superseded action, an action
+/// that produced output, or one that has already used its automatic retry.
+pub(super) fn can_repeat_action(
+    connection: &Connection,
+    run: &AgentRun,
+) -> Result<bool, WorkbenchError> {
+    let run_id = &run.run_id;
     if run.status != AgentRunStatus::Failed
-        || !run
-            .failure_kind
-            .is_some_and(RunFailureKind::retries_automatically)
         || !run.provisional_text.trim().is_empty()
         || super::asks::is_ask(connection, run_id)?
-        || editing_job(connection, run_id)?
     {
         return Ok(false);
     }
@@ -325,7 +342,10 @@ pub(in crate::agent) fn await_automatic_retry(app: &Workbench, failed_run_id: &s
                 let _ = app.retry_capacity_run(&retry);
             }
         }
-        assert!(std::time::Instant::now() < deadline, "no automatic retry of {failed_run_id} ended");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no automatic retry of {failed_run_id} ended"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }

@@ -46,8 +46,8 @@ describe("ranking", () => {
     command("toggle_sidebar", "Show or hide sidebar", "Ctrl+B"),
     command("read_mode", "Read", "Ctrl+1"),
     specification("a", "Reading list", "Notes"),
-    specification("b", "Sidebar redesign", "Peer Spec"),
-    specification("c", "Archive of old drafts", "Peer Spec"),
+    specification("b", "Sidebar redesign", "PeerSpec"),
+    specification("c", "Archive of old drafts", "PeerSpec"),
   ];
 
   it("ranks an exact label above a prefix above a later word above a substring", () => {
@@ -158,7 +158,7 @@ describe("sources", () => {
     const presentation = {
       projects: [
         {
-          label: "Peer Spec",
+          label: "PeerSpec",
           specifications: [
             { ...row, id: "s1", title: "Editing" },
             { ...row, id: "s2", title: "Gone", available: false },
@@ -168,8 +168,8 @@ describe("sources", () => {
       standalone_specs: [{ ...row, id: "s3", title: "Loose" }],
     } as unknown as CatalogPresentation;
     expect(specificationEntries(presentation).map((entry) => [entry.label, entry.detail])).toEqual([
-      ["Editing", "Peer Spec"],
-      ["Gone", "Peer Spec · Unavailable"],
+      ["Editing", "PeerSpec"],
+      ["Gone", "PeerSpec · Unavailable"],
       ["Loose", "Opened specification"],
     ]);
     expect(specificationEntries(null)).toEqual([]);

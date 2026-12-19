@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/3.0.0-alpha.4",
-  "productName": "Peer Spec",
+  "productName": "PeerSpec",
   "mainBinaryName": "peer-spec-desktop",
   "identifier": "local.peerspec.desktop",
   "build": {
@@ -43,6 +43,7 @@
       },
       "capabilities": [
         "application",
+        "phone-settings",
         "window-chrome-windows",
         "app-commands",
         "window-chrome-macos",
@@ -75,6 +76,8 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/16x16.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
@@ -86,11 +89,15 @@
         "type": "skip"
       },
       "nsis": {
+        "installerHooks": "installer/product-name.nsh",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
         "installMode": "currentUser",
         "compression": "lzma"
       }
     },
     "macOS": {
+      "infoPlist": "local-network.plist",
       "minimumSystemVersion": "14.0"
     }
   }

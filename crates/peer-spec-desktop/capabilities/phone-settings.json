@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "phone-settings",
+  "description": "Only the local main window hosts Settings and can manage phone access.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "allow-phone-status",
+    "allow-start-phone-access",
+    "allow-stop-phone-access",
+    "allow-invite-phone",
+    "allow-open-phone-pairing",
+    "allow-approve-phone",
+    "allow-decline-phone",
+    "allow-revoke-phone"
+  ]
+}

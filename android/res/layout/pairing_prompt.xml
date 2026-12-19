@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:paddingHorizontal="8dp">
+
+    <TextView
+        android:id="@+id/pairing_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:accessibilityHeading="true"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/phone_text"
+        android:textSize="20sp" />
+
+    <TextView
+        android:id="@+id/pairing_instruction"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:textColor="@color/phone_text_secondary"
+        android:textSize="15sp" />
+
+    <app.peerspec.phone.PairingActions
+        android:id="@+id/pairing_retry_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/pairing_find_devices"
+            style="@style/PairingButton"
+            android:background="?android:attr/selectableItemBackground"
+            android:textColor="@color/phone_text"
+            android:text="@string/pair_find_devices" />
+
+        <Button
+            android:id="@+id/pairing_retry"
+            style="@style/PairingButton"
+            android:background="@drawable/pairing_primary"
+            android:textColor="@color/phone_accent"
+            android:text="@string/pair_retry" />
+    </app.peerspec.phone.PairingActions>
+
+    <LinearLayout
+        android:id="@+id/pairing_comparison"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/pairing_digits"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="12dp"
+            android:gravity="center"
+            android:saveEnabled="false"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.04"
+            android:textColor="@color/phone_text"
+            android:textSize="28sp" />
+
+        <Button
+            android:id="@+id/pairing_cancel"
+            style="@style/PairingButton"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/pair_cancel_description"
+            android:textColor="@color/phone_text"
+            android:text="@android:string/cancel" />
+    </LinearLayout>
+</LinearLayout>

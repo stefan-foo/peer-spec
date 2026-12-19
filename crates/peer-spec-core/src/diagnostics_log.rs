@@ -672,7 +672,7 @@ impl LogWriter {
         let (queue, thread) = match spawned {
             Ok(thread) => (Some(queue), Some(thread)),
             Err(error) => {
-                eprintln!("Peer Spec: the application log writer could not start: {error}");
+                eprintln!("PeerSpec: the application log writer could not start: {error}");
                 (None, None)
             }
         };
@@ -746,7 +746,7 @@ fn write_queued(log: &ApplicationLog, receiver: &Receiver<Message>, dropped: &At
 
 fn write(log: &ApplicationLog, entry: &Entry) {
     if let Err(error) = log.write_entry(entry) {
-        eprintln!("Peer Spec: the application log could not be written: {error}");
+        eprintln!("PeerSpec: the application log could not be written: {error}");
     }
 }
 
@@ -885,7 +885,7 @@ pub(crate) fn attach(data_directory: &Path) -> Attachment {
 /// log's writer thread, so it is safe on a UI thread.
 pub fn record_application_event(level: LogLevel, component: &str, message: &str) {
     let entry = Entry::new(level, component, message);
-    eprintln!("Peer Spec ({}): {}", entry.component, entry.message);
+    eprintln!("PeerSpec ({}): {}", entry.component, entry.message);
     SINK.submit(entry);
 }
 

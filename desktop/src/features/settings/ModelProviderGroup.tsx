@@ -55,7 +55,7 @@ export function ModelProviderGroup({
   const bodyId = useId();
   const name = providerNames[provider];
   const hasModels = total > 0;
-  const source = modelSource === null ? null : modelSourceView(name, modelSource);
+  const source = modelSource === null ? null : modelSourceView(provider, modelSource);
   return (
     <section className="settings-model-group" aria-labelledby={headingId}>
       <div className="settings-model-group-head">

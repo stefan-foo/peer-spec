@@ -69,7 +69,9 @@
 //!
 //! State ownership: all session state sits behind one mutex in [`Shared`]; no socket operation
 //! runs while it is held except non-blocking `shutdown`. Lock order: session state, then known
-//! people. Membership and known people live in memory only: schema 17 must persist members
+//! people. A share's durable admission acquires the writer and view before both, and keeps them
+//! through commit; it does not call the network while any of these locks are held. Membership
+//! and known people live in memory only: schema 17 must persist members
 //! (`member_id`, `key_pin`, role, label, admitted time, revoked flag), the session's
 //! `membership_version`, admission outcomes by operation (for idempotent retry across restart)
 //! and the schema-17 `known_people` adapter used in the same transaction as each admission,
@@ -459,6 +461,90 @@ pub struct HostSession {
     data_addresses: Vec<SocketAddr>,
 }
 
+/// A first-time admission reserved under the host state lock. The guest cannot see the member
+/// or its successful pairing outcome until [`Self::commit`] runs after durable storage commits.
+pub(crate) struct PreparedAdmission<'a> {
+    host: &'a HostSession,
+    state: MutexGuard<'a, State>,
+    known: MutexGuard<'a, KnownPeople>,
+    previous: Option<super::trust::KnownPerson>,
+    request: RequestId,
+    pin: KeyPin,
+    label: String,
+    role: MemberRole,
+    member: WireUuid,
+    committed: bool,
+}
+
+/// Limits a departing member's control stream to its revocation record. A failed transaction
+/// restores the earlier limit; a committed one keeps it until the member is removed.
+pub(crate) struct DeliveryFence<'a> {
+    host: &'a HostSession,
+    member: WireUuid,
+    previous: Option<Sequence>,
+    committed: bool,
+}
+
+impl DeliveryFence<'_> {
+    pub(crate) fn member(&self) -> WireUuid {
+        self.member
+    }
+
+    pub(crate) fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for DeliveryFence<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            if let Some(record) = self.host.shared.state().members.get_mut(&self.member) {
+                record.delivery_through = self.previous;
+            }
+        }
+    }
+}
+
+impl PreparedAdmission<'_> {
+    pub(crate) fn member(&self) -> WireUuid {
+        self.member
+    }
+
+    /// Publishes the member and pairing result only after the caller's transaction committed.
+    pub(crate) fn commit(mut self) {
+        self.host.shared.finish_admission(
+            &mut self.state,
+            self.request,
+            self.role,
+            &self.label,
+            self.member,
+        );
+        self.host.shared.push_event(
+            &mut self.state,
+            HostEvent::Admitted {
+                member: self.member,
+                label: self.label.clone(),
+                pin: self.pin,
+                role: self.role,
+            },
+        );
+        self.committed = true;
+    }
+}
+
+impl Drop for PreparedAdmission<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            match self.previous.take() {
+                Some(person) => self.known.restore(person),
+                None => {
+                    self.known.forget(&self.pin);
+                }
+            }
+        }
+    }
+}
+
 impl fmt::Debug for HostSession {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -684,6 +770,41 @@ impl HostSession {
         Ok(admission)
     }
 
+    /// Reserves an admission while a caller with the durable writer commits its access and
+    /// member record. This takes host state then known people; callers acquire the writer first.
+    pub(crate) fn prepare_admission(
+        &self,
+        request: RequestId,
+        role: MemberRole,
+    ) -> Result<PreparedAdmission<'_>, AdmitError> {
+        if self.shared.session_ended() {
+            return Err(AdmitError::Ended);
+        }
+        let mut state = self.shared.state();
+        let pending = state.open_pending(request)?;
+        if pending.needs_code && !(pending.host_code_shown && pending.guest_code_shown) {
+            return Err(AdmitError::CodeNotShown);
+        }
+        let (pin, label) = (pending.pin, pending.label.clone());
+        let mut known = self.shared.known_people();
+        let previous = known.get(&pin).cloned();
+        known
+            .remember(pin, &label, role, wall_clock_ms())
+            .map_err(AdmitError::KnownPeople)?;
+        Ok(PreparedAdmission {
+            host: self,
+            state,
+            known,
+            previous,
+            request,
+            pin,
+            label,
+            role,
+            member: WireUuid(uuid::Uuid::new_v4()),
+            committed: false,
+        })
+    }
+
     /// Declines a pending request; its invitation is consumed and nothing is remembered.
     pub fn decline(&self, request: RequestId) -> Result<(), AdmitError> {
         if self.shared.session_ended() {
@@ -744,6 +865,7 @@ impl HostSession {
                 group: None,
                 queue: VecDeque::new(),
                 queued_bytes: 0,
+                delivery_through: None,
                 presence: None,
             },
         );
@@ -781,6 +903,25 @@ impl HostSession {
             }
             thread::sleep(ACCEPT_POLL);
         }
+    }
+
+    /// Fences a member's control stream at `through` before the revocation transaction commits.
+    /// The returned guard restores the prior limit if that transaction rolls back.
+    pub(crate) fn fence_delivery(
+        &self,
+        pin: &KeyPin,
+        through: Sequence,
+    ) -> Option<DeliveryFence<'_>> {
+        let mut state = self.shared.state();
+        let member = *state.by_pin.get(pin)?;
+        let record = state.members.get_mut(&member)?;
+        let previous = record.delivery_through.replace(through);
+        Some(DeliveryFence {
+            host: self,
+            member,
+            previous,
+            committed: false,
+        })
     }
 
     /// Revokes a member: its key leaves the data listener, every path closes, its queued unsent
@@ -962,11 +1103,12 @@ impl HostSession {
     /// Stop sharing: refuses new requests, invalidates every invitation and admission path,
     /// closes every connection and joins every thread. Never waits on a guest beyond the
     /// deadlines of its socket operations.
-    pub fn stop(mut self) -> Result<(), HostError> {
+    pub fn stop(self) -> Result<(), HostError> {
         self.shutdown()
     }
 
-    fn shutdown(&mut self) -> Result<(), HostError> {
+    /// Stops the listeners even when another owner still holds the session handle.
+    pub(super) fn shutdown(&self) -> Result<(), HostError> {
         self.registration.stop();
         if self.shared.worker_panicked.load(Ordering::SeqCst) {
             return Err(HostError::ThreadPanicked);
@@ -1270,11 +1412,27 @@ impl Shared {
         label: &str,
     ) -> Result<Admission, AdmitError> {
         let pending = state.open_pending(request)?;
-        let (op, pin, ticket) = (pending.op, pending.pin, pending.ticket);
+        let pin = pending.pin;
         self.known_people()
             .remember(pin, label, role, wall_clock_ms())
             .map_err(AdmitError::KnownPeople)?;
         let member = WireUuid(uuid::Uuid::new_v4());
+        Ok(self.finish_admission(state, request, role, label, member))
+    }
+
+    /// Records a validated admission while state is held. It has no fallible work or I/O.
+    fn finish_admission(
+        &self,
+        state: &mut State,
+        request: RequestId,
+        role: MemberRole,
+        label: &str,
+        member: WireUuid,
+    ) -> Admission {
+        let pending = state
+            .open_pending(request)
+            .expect("reserved admission stays pending");
+        let (op, pin, ticket) = (pending.op, pending.pin, pending.ticket);
         state.membership_version += 1;
         let admission = Admission {
             member,
@@ -1293,6 +1451,7 @@ impl Shared {
                 group: None,
                 queue: VecDeque::new(),
                 queued_bytes: 0,
+                delivery_through: None,
                 presence: None,
             },
         );
@@ -1307,7 +1466,7 @@ impl Shared {
             pending.decision = Some(result);
         }
         self.changed.notify_all();
-        Ok(admission)
+        admission
     }
 
     /// Declines the open request `request`: its invitation is consumed, the outcome recorded and
@@ -1463,13 +1622,13 @@ impl Shared {
         pin: KeyPin,
         code: Option<ComparisonCode>,
     ) -> Result<Option<AdmissionResult>, AdmitError> {
-        // Read again, like in `request()` before the state lock: the host may have removed the
-        // access while the guest was revealing.
-        let access = self.authority.role(&pin);
         let mut state = self.state();
         if state.ended || self.session_ended() {
             return Err(AdmitError::Ended);
         }
+        // Resolve under the state lock: a concurrent access removal must not admit a known
+        // person using a role sampled before that removal.
+        let access = self.authority.role(&pin);
         let pending = state
             .pending
             .iter_mut()
@@ -1697,6 +1856,17 @@ impl Shared {
         }
     }
 
+    /// The last record the member may receive during revocation, if fenced.
+    fn delivery_limit(&self, member: WireUuid) -> DeliveryLimit {
+        match self.state().members.get(&member) {
+            Some(record) => match record.delivery_through {
+                Some(through) => DeliveryLimit::Through(through),
+                None => DeliveryLimit::Unlimited,
+            },
+            None => DeliveryLimit::Removed,
+        }
+    }
+
     /// Takes the queued control bytes of the connection's member.
     fn take_queue(&self, connection: u64) -> Vec<u8> {
         let mut state = self.state();
@@ -1710,6 +1880,9 @@ impl Shared {
         let Some(record) = state.members.get_mut(&member) else {
             return Vec::new();
         };
+        if record.delivery_through.is_some() {
+            return Vec::new();
+        }
         record.queued_bytes = 0;
         record.queue.drain(..).flatten().collect()
     }
@@ -1890,6 +2063,8 @@ struct Member {
     /// Encoded control frames not yet sent.
     queue: VecDeque<Vec<u8>>,
     queued_bytes: usize,
+    /// Last event this member may receive while its revocation is being delivered.
+    delivery_through: Option<Sequence>,
     /// Present while the member's presence path is attached.
     presence: Option<MemberPresence>,
 }
@@ -2496,6 +2671,15 @@ impl Worker {
         })
     }
 
+    /// A missing member ends its worker; it must never be treated as an unlimited stream.
+    fn checked_delivery_limit(&self, member: WireUuid) -> Result<Option<Sequence>, WorkerEnd> {
+        match self.shared.delivery_limit(member) {
+            DeliveryLimit::Unlimited => Ok(None),
+            DeliveryLimit::Through(through) => Ok(Some(through)),
+            DeliveryLimit::Removed => Err(WorkerEnd::Protocol),
+        }
+    }
+
     /// The control path: queued control messages, Resume, event delivery, commands and
     /// receipts, and heartbeats.
     fn serve_control(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
@@ -2533,10 +2717,15 @@ impl Worker {
                 (FrameKind::Resume, slot) if slot.is_none() => {
                     let resume: Resume = Self::decode(path, &frame)?;
                     *slot = Some(self.resume(path, &resume)?);
-                    // Outcomes may have changed while the member was away.
-                    self.send_agent_notes(path, |authority| authority.agent_outcomes())?;
-                    self.send_attachment_notes(path, |authority| authority.all_attachment_notes())?;
-                    self.send_design_notes(path, |authority| authority.all_design_notes())?;
+                    if self.checked_delivery_limit(path.member)?.is_none() {
+                        // Outcomes may have changed while the member was away. A revoked
+                        // member receives only records through its final revocation event.
+                        self.send_agent_notes(path, |authority| authority.agent_outcomes())?;
+                        self.send_attachment_notes(path, |authority| {
+                            authority.all_attachment_notes()
+                        })?;
+                        self.send_design_notes(path, |authority| authority.all_design_notes())?;
+                    }
                 }
                 (FrameKind::Command, Some(position)) => {
                     let command: CommandEnvelope = Self::decode(path, &frame)?;
@@ -2556,12 +2745,17 @@ impl Worker {
 
     /// Checks the guest's resume point against the host's record at that sequence.
     fn resume(&self, path: &mut PathConnection, resume: &Resume) -> Result<Delivery, WorkerEnd> {
+        let cutoff = self.checked_delivery_limit(path.member)?;
         let Some((seq, hash)) = resume.applied() else {
             return Ok(Delivery {
                 after: None,
                 caught_up: false,
             });
         };
+        if cutoff.is_some_and(|through| seq > through) {
+            send_error(&mut path.connection, ErrorCategory::RoleDenied);
+            return Err(WorkerEnd::Protocol);
+        }
         let before = seq.0.checked_sub(1).map(Sequence);
         let record = match self.shared.authority.events_after(before, 1) {
             Ok(records) => records.into_iter().next(),
@@ -2624,18 +2818,29 @@ impl Worker {
             FrameLimits::negotiated(ConnectionPath::Control, path.connection.negotiated());
         let mut sent = false;
         for _ in 0..MAX_BATCHES_PER_TURN {
-            let records = match self.shared.authority.events_after(delivery.after, limit) {
+            if self
+                .checked_delivery_limit(path.member)?
+                .is_some_and(|through| delivery.after.is_some_and(|after| after >= through))
+            {
+                delivery.caught_up = true;
+                return Ok(sent);
+            }
+            let mut records = match self.shared.authority.events_after(delivery.after, limit) {
                 Ok(records) => records,
                 Err(category) => {
                     send_error(&mut path.connection, category);
                     return Err(WorkerEnd::Protocol);
                 }
             };
+            let cutoff = self.checked_delivery_limit(path.member)?;
+            if let Some(through) = cutoff {
+                records.retain(|record| record.seq <= through);
+            }
             let Some(last) = records.last().map(|record| record.seq) else {
                 delivery.caught_up = true;
                 return Ok(sent);
             };
-            let full = records.len() >= limit;
+            let full = records.len() >= limit && cutoff.is_none_or(|through| last < through);
             let encoded = records
                 .iter()
                 .map(EventRecord::encode)
@@ -2648,10 +2853,13 @@ impl Worker {
                     return Err(WorkerEnd::Protocol);
                 }
             };
+            self.checked_delivery_limit(path.member)?;
             path.connection.send_encoded(&frames, deadline())?;
-            self.send_agent_notes(path, |authority| authority.agent_notes(&records))?;
-            self.send_attachment_notes(path, |authority| authority.attachment_notes(&records))?;
-            self.send_design_notes(path, |authority| authority.design_notes(&records))?;
+            if self.checked_delivery_limit(path.member)?.is_none() {
+                self.send_agent_notes(path, |authority| authority.agent_notes(&records))?;
+                self.send_attachment_notes(path, |authority| authority.attachment_notes(&records))?;
+                self.send_design_notes(path, |authority| authority.design_notes(&records))?;
+            }
             sent = true;
             delivery.after = Some(last);
             self.shared.record_delivered(path.member, last);
@@ -2679,7 +2887,13 @@ impl Worker {
             return Ok(());
         }
         let notes = read(self.shared.authority.as_ref());
+        if self.checked_delivery_limit(path.member)?.is_some() {
+            return Ok(());
+        }
         for chunk in notes.chunks(limit) {
+            if self.checked_delivery_limit(path.member)?.is_some() {
+                return Ok(());
+            }
             path.connection.send(&message(chunk.to_vec()), deadline())?;
         }
         Ok(())
@@ -2722,8 +2936,14 @@ impl Worker {
         }
         let limits = FrameLimits::negotiated(ConnectionPath::Control, negotiated);
         let notes = read(self.shared.authority.as_ref());
+        if self.checked_delivery_limit(path.member)?.is_some() {
+            return Ok(());
+        }
         let mut out = Vec::new();
         for chunk in notes.chunks(MAX_DESIGN_NOTES) {
+            if self.checked_delivery_limit(path.member)?.is_some() {
+                return Ok(());
+            }
             out.clear();
             let message = DesignNotes {
                 notes: chunk.to_vec(),
@@ -2752,8 +2972,10 @@ impl Worker {
             match frame.kind {
                 FrameKind::ObjectRequest => {
                     let request: ObjectRequest = Self::decode(path, &frame)?;
-                    self.current_role(path, None)?;
                     for digest in request.digests {
+                        if self.shared.authority.role(&path.pin).is_none() {
+                            return Err(WorkerEnd::Protocol);
+                        }
                         self.send_object(path, &limits, digest)?;
                     }
                 }
@@ -2779,7 +3001,10 @@ impl Worker {
         path: &mut PathConnection,
         upload: ObjectUpload,
     ) -> Result<(), WorkerEnd> {
-        let may_post = self.current_role(path, None)?.role >= MemberRole::Commenter;
+        let Some(role) = self.shared.authority.role(&path.pin) else {
+            return Err(WorkerEnd::Protocol);
+        };
+        let may_post = role >= MemberRole::Commenter;
         // At most MAX_UPLOAD_BYTES, checked when the offer was decoded.
         let size = usize::try_from(upload.size).map_err(|_| WorkerEnd::Protocol)?;
         let mut bytes = Vec::with_capacity(if may_post { size } else { 0 });
@@ -2809,6 +3034,9 @@ impl Worker {
             }
         }
         let outcome = if may_post {
+            if self.shared.authority.role(&path.pin).is_none() {
+                return Err(WorkerEnd::Protocol);
+            }
             self.shared
                 .authority
                 .upload(path.member, &upload.object, &bytes)
@@ -2850,6 +3078,9 @@ impl Worker {
             object: digest,
             size: bytes.as_ref().map(|bytes| bytes.len() as u64),
         };
+        if self.shared.authority.role(&path.pin).is_none() {
+            return Err(WorkerEnd::Protocol);
+        }
         path.connection.send(&reply, deadline())?;
         let Some(bytes) = bytes else {
             return Ok(());
@@ -2880,6 +3111,9 @@ impl Worker {
         let mut pending_due: Option<Instant> = None;
         let mut expired = false;
         loop {
+            if self.shared.delivery_limit(path.member) != DeliveryLimit::Unlimited {
+                return Err(WorkerEnd::Protocol);
+            }
             if pending_due.is_some_and(|due| Instant::now() >= due) {
                 pending_due = self.shared.accept_pending_presence(path.member);
             }
@@ -2894,6 +3128,9 @@ impl Worker {
                     let version = self.shared.presence_version.load(Ordering::SeqCst);
                     (version, state.presence())
                 };
+                if self.shared.delivery_limit(path.member) != DeliveryLimit::Unlimited {
+                    return Err(WorkerEnd::Protocol);
+                }
                 let activity = path.connection.negotiated().has(PRESENCE_ACTIVITY);
                 path.connection
                     .send(&PresenceState { entries }.for_peer(activity), deadline())?;
@@ -2936,6 +3173,14 @@ struct Delivery {
     after: Option<Sequence>,
     /// The authority had no record after `after` at the last pull.
     caught_up: bool,
+}
+
+/// The current member's outbound limit. Removal is distinct from an unlimited live member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeliveryLimit {
+    Unlimited,
+    Through(Sequence),
+    Removed,
 }
 
 /// Encodes `records` as event batch frames, each within the negotiated batch size and control

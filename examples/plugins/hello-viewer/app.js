@@ -186,7 +186,7 @@
   fullScreenButton.addEventListener("click", function () {
     PeerSpecViewer.setFullScreen(!fullScreen);
   });
-  // Keys pressed in the frame never reach Peer Spec, so the viewer handles full screen's own keys.
+  // Keys pressed in the frame never reach PeerSpec, so the viewer handles full screen's own keys.
   window.addEventListener("keydown", function (event) {
     if (!capabilities.fullScreen || event.defaultPrevented) return;
     var toggle = event.key === "F11" || (event.ctrlKey && event.metaKey && event.key.toLowerCase() === "f");

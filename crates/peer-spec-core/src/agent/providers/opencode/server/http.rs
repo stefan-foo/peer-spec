@@ -99,7 +99,7 @@ impl Http {
                 .http_status_as_error(false)
                 .proxy(None)
                 .max_redirects(0)
-                .user_agent(concat!("Peer Spec/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("PeerSpec/", env!("CARGO_PKG_VERSION")))
         };
         Ok(Self {
             origin: origin.trim_end_matches('/').to_owned(),

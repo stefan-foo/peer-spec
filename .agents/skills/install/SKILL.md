@@ -1,9 +1,9 @@
 ---
 name: install
-description: Quickly reinstall the current Peer Spec app over its existing installation, using background commands where supported and including the newest plugins when requested.
+description: Quickly reinstall the current PeerSpec app over its existing installation, using background commands where supported and including the newest plugins when requested.
 ---
 
-# Install Peer Spec
+# Install PeerSpec
 
 Default to reinstalling the app only. Include plugins when the user requests them; do not add optional
 kit downloads or runtime setup. Installation does not authorize source changes, commits, merges,
@@ -29,14 +29,14 @@ repeat unchanged dependency checks or rebuild between installation steps. Honor 
 Cargo job limit; concurrency limits do not impose a strict CPU-percentage cap.
 
 On Windows, prefer `scripts/install-windows.ps1`: native silent NSIS replacement and, when requested,
-the headless extension installer. These do not use mouse/keyboard control. Leave Peer Spec closed
+the headless extension installer. These do not use mouse/keyboard control. Leave PeerSpec closed
 afterwards by default so the user can keep working in other applications. Report startup as unverified
 until it is actually checked. Do not open a GUI merely to repeat file or registry verification.
 
 ## Preserve work and recovery
 
-Prepare and verify replacements before changing the installation. Peer Spec must quit normally;
-never force-kill it or let an installer close active work. If Peer Spec or another installer is running,
+Prepare and verify replacements before changing the installation. PeerSpec must quit normally;
+never force-kill it or let an installer close active work. If PeerSpec or another installer is running,
 report the specific prerequisite and stop that dependent step. Keep unrelated work moving. Respect
 a user's pause of UI interactions; do not retry computer-use inputs while they work.
 

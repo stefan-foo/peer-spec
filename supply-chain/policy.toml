@@ -184,23 +184,38 @@ note = "CREDITS.html lists Chromium's third-party components and their licences;
 [[release-target]]
 target = "x86_64-pc-windows-msvc"
 os = "windows"
-product = "Peer Spec desktop"
+product = "PeerSpec desktop"
 shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
 npm = true
 
 [[release-target]]
 target = "x86_64-unknown-linux-gnu"
 os = "linux"
-product = "Peer Spec desktop"
+product = "PeerSpec desktop"
 shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
 npm = true
 
 [[release-target]]
 target = "aarch64-apple-darwin"
 os = "macos"
-product = "Peer Spec desktop"
+product = "PeerSpec desktop"
 shipped-crates = ["peer-spec-desktop", "peer-spec-probe"]
 npm = true
+
+# Reviewed non-npm source bundled into the desktop interface. The release inventory checks all
+# pinned bytes before including the generated JS hash and the original notice in its outputs.
+[[desktop-vendor]]
+name = "QR Code generator"
+version = "1.8.0"
+license = "MIT"
+purl = "pkg:github/nayuki/qr-code-generator@v1.8.0"
+repository = "https://github.com/nayuki/QR-Code-generator/tree/720f62bddb7226106071d4728c292cb1df519ceb"
+artifact = "vendor/nayuki/qrcodegen.js"
+license-file = "vendor/nayuki/LICENSE"
+[desktop-vendor.sha256]
+"vendor/nayuki/qrcodegen.js" = "2092486e624ed8da00e1b0f8fd8c234ee4122b1ec349240a42a1b4d69aed9aa9"
+"vendor/nayuki/upstream/qrcodegen.ts" = "c4749095a91bf9696e3a303998b9905e467094f53041e64393e65e6d887737fd"
+"vendor/nayuki/LICENSE" = "013bb580e895ea9ac7c2e56665b3fda772d45cadc36ede41daa369b13b0aa533"
 
 # The vendored renderer (`vendor/renderer/manifest.json`) ships in every target. `version` pins
 # the audited release; `verify-renderer` compares it with the manifest and the manifest's file

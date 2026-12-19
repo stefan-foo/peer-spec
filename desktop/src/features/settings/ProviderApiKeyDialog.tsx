@@ -36,7 +36,7 @@ export function ProviderApiKeyDialog({ status, signIn, onClose }: ProviderApiKey
             className="provider-key-command"
             command={command}
             infoTitle={`How to use an API key with ${name}`}
-            info={`Run this command in a terminal and sign in to your ${vendorNames[status.provider]} Console account. ${name} creates an API key and keeps it; usage bills that account. Peer Spec never sees the key. The state here refreshes when this window regains focus.`}
+            info={`Run this command in a terminal and sign in to your ${vendorNames[status.provider]} Console account. ${name} creates an API key and keeps it; usage bills that account. PeerSpec never sees the key. The state here refreshes when this window regains focus.`}
           />
           <div className="dialog-actions">
             <Button variant="prominent" onClick={onClose}>
@@ -118,7 +118,7 @@ function KeyForm({ status, signIn, onClose }: ProviderApiKeyDialogProps): ReactE
             />
             <InfoButton
               title={`About ${name} API keys`}
-              details={`${name} stores the key and bills your ${vendor} API account. Peer Spec passes the key to ${name} once and does not keep it. Sign out removes it from ${name}.`}
+              details={`${name} stores the key and bills your ${vendor} API account. PeerSpec passes the key to ${name} once and does not keep it. Sign out removes it from ${name}.`}
             />
           </span>
         </div>

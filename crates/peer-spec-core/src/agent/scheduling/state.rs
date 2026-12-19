@@ -314,8 +314,14 @@ pub(crate) fn require_dispatch(
     state: &WriterSection<'_>,
     run_id: &str,
 ) -> Result<(), WorkbenchError> {
-    let (id, status, mode, personal_ask): (String, String, String, bool) = state.store.connection.query_row(
-        &format!("SELECT specification_id,state,mode,COALESCE(({0}),0) FROM editing_jobs j WHERE id=?1", presentation::PERSONAL_CAPACITY_ASK),
+    let (id, status, mode, personal_ask): (String, String, String, bool) = state
+        .store
+        .connection
+        .query_row(
+        &format!(
+            "SELECT specification_id,state,mode,COALESCE(({0}),0) FROM editing_jobs j WHERE id=?1",
+            presentation::PERSONAL_CAPACITY_ASK
+        ),
         [run_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;

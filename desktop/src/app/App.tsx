@@ -28,6 +28,7 @@ import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { ViewerFullScreenProvider, useViewerFullScreen } from "../features/reader/ViewerFullScreen";
 import { SettingsView } from "../features/settings/SettingsView";
+import { PhonePairingApproval } from "../features/settings/PhonePairingApproval";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
@@ -225,6 +226,8 @@ function Workbench({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [watchPhonePairing, setWatchPhonePairing] = useState(false);
+  const beginPhonePairingWatch = useCallback(() => setWatchPhonePairing(true), []);
   const [joinOpen, setJoinOpen] = useState(false);
   const [gitHost, setGitHost] = useState<HTMLElement | null>(null);
   const [gitAvailable, setGitAvailable] = useState(false);
@@ -703,10 +706,12 @@ function Workbench({
           }}
         />
       )}
+      {watchPhonePairing && <PhonePairingApproval onFinished={() => setWatchPhonePairing(false)} />}
       {settingsOpen && (
         <SettingsView
           appearance={appearance}
           host={host}
+          onPhonePairing={beginPhonePairingWatch}
           onClose={() => {
             setSettingsOpen(false);
           }}

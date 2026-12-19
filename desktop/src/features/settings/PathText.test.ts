@@ -11,9 +11,9 @@ describe("splitPathTail", () => {
   });
 
   it("keeps the last two segments of a POSIX path and ignores a trailing separator", () => {
-    expect(splitPathTail("/Users/ada/Library/Application Support/Peer Spec/")).toEqual({
+    expect(splitPathTail("/Users/ada/Library/Application Support/PeerSpec/")).toEqual({
       head: "/Users/ada/Library",
-      tail: "/Application Support/Peer Spec/",
+      tail: "/Application Support/PeerSpec/",
     });
   });
 

@@ -30,7 +30,7 @@ export async function run(app) {
       { write: { path: "assets/logo.png", contents: "\u0000updated image" } },
       { delete: "assets/font.woff2" },
       { write: { path: "assets/new.woff2", contents: "\u0000new font" } },
-      { write: { path: "contact.vcf", contents: "BEGIN:VCARD\r\nFN:Peer Spec\r\nEND:VCARD\r\n" } },
+      { write: { path: "contact.vcf", contents: "BEGIN:VCARD\r\nFN:PeerSpec\r\nEND:VCARD\r\n" } },
     ],
   });
   const { conversationId } = await requestEdit(window, specification.id, "Update text and binary assets.", "Git checkpoint review");
