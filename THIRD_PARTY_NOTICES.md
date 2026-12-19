@@ -31,8 +31,8 @@ The application directly pins these crates in `Cargo.toml`:
 | --- | --- | --- | --- |
 | `rusqlite` | 0.41.0 | MIT | SQLite access; `bundled` feature is linked to the reviewed vendored SQLite prefix. |
 | `pulldown-cmark` | 0.13.6 | MIT | Markdown parsing. |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | Typed Rust/FFI data serialization. |
-| `serde_json` | 1.0.151 | MIT OR Apache-2.0 | JSON values at owned boundaries. |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | Typed Rust/FFI data serialization. |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | JSON values at owned boundaries. |
 | `sha2` | 0.11.0 | MIT OR Apache-2.0 | SHA-256 source/object identities. |
 | `similar` | 3.2.0 | Apache-2.0 | Bounded discussion-anchor diff mapping; only `std` and `text` enabled. No runtime dependencies in the selected feature graph. Cargo additionally locks its optional `bstr` 1.13.1 (MIT OR Apache-2.0), which is included in the license/advisory inventory but is not built. |
 | `uuid` | 1.26.1 | Apache-2.0 OR MIT | Stable record identities, feature `v4` (and `serde`). |
