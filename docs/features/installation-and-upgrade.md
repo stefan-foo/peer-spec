@@ -20,7 +20,7 @@ Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-cor
 
 ## Choose a Windows data folder
 
-For everyday use, install [PeerSpec for Windows](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1) and start it from the Start menu. Your projects, settings, discussions and local history reopen from `%USERPROFILE%\.peerspec` unless you set `PEERSPEC_HOME`. The app reads and writes specifications in your chosen repository.
+For everyday use, install [PeerSpec for Windows](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.2) and start it from the Start menu. Your projects, settings, discussions and local history reopen from `%USERPROFILE%\.peerspec` unless you set `PEERSPEC_HOME`. The app reads and writes specifications in your chosen repository.
 
 When you build from source, choose a folder according to which history you want to open.
 

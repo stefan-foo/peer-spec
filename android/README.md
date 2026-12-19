@@ -6,7 +6,7 @@ Use desktop and Android builds from the same revision. The [Remote control guide
 
 ## Install the APK
 
-[Download PeerSpec for Android 10 or later](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.1.0_android.apk) and open the APK on your phone. Android companion 0.1.0 ships alongside desktop 0.0.1. Verify the file against the [release checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1).
+[Download PeerSpec for Android 10 or later](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.2/PeerSpec_0.1.1_android.apk) and open the APK on your phone. Android companion 0.1.1 updates the 0.1.0 release in place and pairs with PeerSpec 0.0.2 for Windows. Verify the file against the [release checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.2).
 
 A locally signed debug build has a different signing identity. Android cannot upgrade it in place to the release APK. Uninstalling clears the phone's local drafts and pairings. Save any drafts first and pair again after installation.
 

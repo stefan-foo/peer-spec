@@ -6,11 +6,11 @@ PeerSpec is a desktop app for spec-driven development. Review Markdown specifica
 
 ## Install
 
-- [Windows x64 installer](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_x64-setup.exe)
-- [macOS 14+ on Apple silicon](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_macOS_arm64.zip)
-- [Android 10+ companion](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.1.0_android.apk) · [Pairing guide](docs/features/phone-access.md)
+- [Windows x64 installer, unsigned](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.2/PeerSpec_0.0.2_x64-unsigned-setup.exe)
+- [macOS 14+ on Apple silicon (0.0.1)](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_macOS_arm64.zip)
+- [Android 10+ companion](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.2/PeerSpec_0.1.1_android.apk) · [Pairing guide](docs/features/phone-access.md)
 
-[Release notes and checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1) · [Installation and upgrade](docs/features/installation-and-upgrade.md)
+[Release notes and checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.2) · [Installation and upgrade](docs/features/installation-and-upgrade.md)
 
 ## Project access and storage
 
