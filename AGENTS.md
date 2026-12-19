@@ -15,7 +15,8 @@ Start with the relevant [feature guide](docs/features/README.md), then trace the
 
 - Implement only the requested change. Ask before resolving ambiguity in contracts, persistence, security, agent behavior or scope.
 - Read [engineering rules](.agents/engineering.md) for the area you change. Preserve source history, drafts, permissions and explicit failure states.
-- Get approval before adding dependencies. Follow [dependency review](.agents/dependencies.md) before changing packages, tools or vendored inputs.
+- Get approval before adding dependencies. Verify upstream ownership, source changes, build scripts, transitive dependencies, licenses and artifact integrity before running new code. Pin versions and record evidence. Stop on unexplained changes or failed checks.
+- A commercial tool may qualify for a free plan. Verify and document that the vendor covers PeerSpec’s [license](LICENSE), intended use and redistribution terms for that specific version. Keep the [dependency gate](supply-chain/policy.toml) in force.
 - Preserve unrelated work. Use the configured Git identity without extra attribution. Push only on explicit request, including explicit use of the [implement workflow](.agents/skills/implement/SKILL.md).
 
 ## Build and test

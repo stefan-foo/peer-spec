@@ -2,6 +2,8 @@
 
 ## Scope and specifications
 
+Use [sdd-new](skills/sdd-new/SKILL.md) to plan a change in `.specs/` and [sdd-implement](skills/sdd-implement/SKILL.md) to implement an approved plan. Neither skill authorizes a push.
+
 - Work in reviewable increments. A plan authorizes no implementation or dependency installs. Fixes, refactors and small features need no new specification.
 - For work tied to a specification, use the one the user names under `.specs/`. Ask if the work depends on an unidentified spec. Read its design and tasks, preserve IDs and update tasks and evidence for the active increment. Leave implemented specifications frozen.
 - Search with `rg --files --hidden -g '!.git' -g '!.build' -g '!vendor'`. Read the relevant area of the [feature guide](../docs/features/README.md).
