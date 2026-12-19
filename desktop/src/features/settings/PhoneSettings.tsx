@@ -50,7 +50,7 @@ interface PhoneSettingsProps {
 export function PhoneSettings({ addresses, changeAddresses, onPairing }: PhoneSettingsProps): ReactElement {
   const [status, setStatus] = useState<PhoneAccessStatus | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
-  const [qrExpanded, setQrExpanded] = useState(false);
+  const [qrExpanded, setQrExpanded] = useState(true);
   const manualInput = useRef<HTMLInputElement>(null);
   const createLinkButton = useRef<HTMLButtonElement>(null);
   const manualButton = useRef<HTMLButtonElement>(null);
@@ -113,14 +113,18 @@ export function PhoneSettings({ addresses, changeAddresses, onPairing }: PhoneSe
   const firstPairing = status?.paired.length === 0;
   async function pair(manual: boolean) {
     if (!running)
-      await startPhoneAccess(addresses.computer.trim() || null, manual ? addresses.phone.trim() : null);
+      await startPhoneAccess(
+        addresses.computer.trim() || null,
+        manual ? addresses.phone.trim() : null,
+        !manual && !firstPairing && windows,
+      );
     try {
       if (manual) {
         setLink(await invitePhone());
         setCopied(false);
       } else {
         await openPhonePairing();
-        setQrExpanded(false);
+        setQrExpanded(true);
         setLink(null);
       }
       setManualOpen(false);
@@ -146,7 +150,7 @@ export function PhoneSettings({ addresses, changeAddresses, onPairing }: PhoneSe
   } else if (!running) {
     instruction = firstPairing
       ? "Turn on remote control to pair your first phone over home Wi-Fi."
-      : "Start access for a paired phone, or pair another phone.";
+      : "Start remote control to reconnect paired phones and allow new pairing for 10 minutes.";
   } else {
     heading = "Remote control is on";
     instruction = "On your phone, open Connections and select this computer.";
@@ -156,8 +160,9 @@ export function PhoneSettings({ addresses, changeAddresses, onPairing }: PhoneSe
     } else if (nearbyPairing) {
       heading = "Connect your phone";
       instruction = showQr
-        ? (status.advertising === false ? "Nearby search is unavailable. " : "") +
-          "On your phone, choose Add connection → Scan QR code."
+        ? status.advertising === false
+          ? "Nearby search is unavailable. On your phone, choose Add connection → Scan QR code."
+          : "On your phone, select this PC under Nearby devices or choose Add connection → Scan QR code."
         : "Choose this computer under Nearby devices on your phone. If you have a saved computer, open Connections → Add connection first.";
     } else if (pairingOpen) {
       heading = "Pairing link ready";
@@ -249,15 +254,10 @@ export function PhoneSettings({ addresses, changeAddresses, onPairing }: PhoneSe
                     <Button
                       variant="prominent"
                       disabled={busy}
-                      onClick={() => void run(() => firstPairing
-                        ? pair(false)
-                        : startPhoneAccess(addresses.computer.trim() || null, null, windows))}
+                      onClick={() => void run(() => pair(false))}
                     >
                       {firstPairing ? "Turn on and pair" : "Start remote control"}
                     </Button>
-                    {!firstPairing && (
-                      <Button disabled={busy} onClick={() => void run(() => pair(false))}>Pair a phone</Button>
-                    )}
                   </>
                 )}
                 {canUseLink && (

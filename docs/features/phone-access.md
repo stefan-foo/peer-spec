@@ -5,8 +5,8 @@ Use PeerSpec on Android to read a specification or continue its discussions whil
 ## Pair your phone
 
 1. Install the [Android app](../../android/README.md) and open the matching version of PeerSpec on your PC. Join the same home Wi-Fi on both devices. If the PC uses your phone’s mobile hotspot, follow **Use your phone’s hotspot** below.
-2. Open **Settings → Remote control** on your computer. Choose **Turn on and pair** for your first phone, or **Pair a phone** to add another. Either action starts access if needed and opens pairing for ten minutes. **Start remote control** lets already paired phones reconnect. If you need a different adapter, stop access and enter its address under **Network**.
-3. On Android 12 or later, choose your PC under **Nearby devices**. If your phone already has a saved computer, open **Connections → Add connection** to see nearby devices. If the PC doesn’t appear, choose **Show QR code** on the computer and **Add connection → Scan QR code** on the phone. The computer shows the code automatically when it cannot advertise. Compare the digits on both devices. If they match, choose **Codes match** on the PC. If they differ, choose **Decline**.
+2. Open **Settings → Remote control** on your computer. Choose **Turn on and pair** for your first phone or **Start remote control** if you’ve paired one before. Both show a QR code and allow new phones to pair for ten minutes. After that, choose **Pair a phone** to reopen pairing. Paired phones can reconnect while remote control is on. If you need a different adapter, stop access and enter its address under **Network**.
+3. On Android 12 or later, choose your PC under **Nearby devices**. If your phone already has a saved computer, open **Connections → Add connection** to see nearby devices. If the PC doesn’t appear, choose **Add connection → Scan QR code** on the phone and scan the code on your computer. Compare the digits on both devices. If they match, choose **Codes match** on the PC. If they differ, choose **Decline**.
 4. On the phone’s **Connections** screen, turn on the switch beside your paired computer to open its specifications. PeerSpec remembers the name reported by the authenticated PC. An older or unnamed PC appears as **Paired computer**. A new phone, or a reinstallation that loses its device key, needs approval again.
 
 The Android app makes outbound connections and uses Android’s network service discovery to find PCs. While Remote control is on, the PC advertises its name and public key on the selected home network and listens on TCP port 37841 on its private IPv4 address. Devices on that subnet can reach the TLS handshake. A first-time phone has to pair during the ten-minute window opened on the PC. Each screen derives the comparison code from its own connection. The PC requires your approval before granting access. The discovery name, Wi-Fi name and IP address give no device permission to read a specification.
@@ -77,7 +77,7 @@ Tap a file for a read-only comparison of the saved versions. Added and removed l
 both color and a plus or minus sign. Large comparisons and unsupported files need the PC.
 Accepting, discarding and undoing changes stay on the PC.
 
-For an active turn, **Conversation actions → Stop agent** asks for confirmation. It only
+If the PC supports stopping an active turn, **Conversation actions → Stop agent** asks for confirmation. It only
 targets the turn you saw. Changes already made remain. If the connection drops, refresh to
 check the result. Stop is never repeated automatically. When reading earlier messages,
 tap **Jump to latest message** in the toolbar to return to the bottom.
@@ -125,13 +125,13 @@ Use the book (**Specifications**) and speech bubbles (**Discussions**) at the bo
 
 Open a specification to browse its files. The root documents `requirements.md`, `design.md` and `tasks.md` appear first when present. Tap a folder to expand its contents. Back from a document preserves the folders you opened.
 
-Use the magnifying glass to find a specification. **Continue reading** reopens your last document at its saved scroll position. The reader toolbar offers **Outline** and **Discuss this document**. When space is tight, open **Document actions** to find both. Select a passage and choose **Chat** or **Your agent** to start an editable draft with the quote. Back from that conversation reopens the source document. Rotating the phone or changing system text size keeps the current document or chat open. Returning from a specification restores the catalog search and your place in the results.
+Use the magnifying glass to find a specification. **Continue reading** reopens your last document at its saved scroll position. The reader toolbar offers **Outline** and **Discuss this document**. When space is tight, open **Document actions** to find both. Select a passage and choose **Chat** or **Your agent**. The passage appears above your message and stays with the draft. Use **Remove selected passage** to leave it out, or send to include it as a quote. Back from that conversation reopens the source document. Rotating the phone or changing system text size keeps the current document or chat open. Returning from a specification restores the catalog search and your place in the results.
 
 Swipe inward from either edge or press Android’s Back button. Back closes the keyboard or dialog first. From a document, it returns to the specification’s file list or directly to the catalog if you used **Continue reading**. From a conversation, it returns to the document or conversation list where you opened it.
 
-The recipient control beside **Send** switches between **Chat** and **Your agent**. In agent mode, **Answer only** requests a reply without editing. Clear it to request changes in a conversation that supports edits. The message field keeps your draft if delivery cannot be confirmed.
+The menu on the left of the composer shows **Ask** for an answer, **Edit** for a change request or **Chat** for a message to the discussion. Choose **Your agent** and clear **Answer only** to request changes where editing is available. Use **Send** on the right to send the message. The message field keeps your draft if delivery cannot be confirmed.
 
-Tap **Your agent** to check the discussion’s command auto-approval status. The status is
+Tap **Ask** or **Edit** to check the discussion’s command auto-approval status. The status is
 read-only. When auto-approval is on, the PC blocks phone agent requests. Turn it off in
 the discussion on the PC or switch to **Chat**. Review individual command requests on the PC.
 
@@ -148,7 +148,7 @@ transcript before sending it. On Android 13 and later, PeerSpec requests punctua
 and unmasked words. The installed speech service determines which [recognition options](https://developer.android.com/reference/android/speech/RecognizerIntent#EXTRA_ENABLE_FORMATTING)
 it honors. Some recognizers report only a final transcript.
 
-In either agent mode, the composer loads your PC’s model list as you open the conversation. Tap the model beside **Send** to see the choices. If the list is still loading, it appears in the same picker when the PC responds. Models with multiple reasoning levels let you choose a level and tap **Apply**. Sending to your agent saves the choice for this conversation. **Use PC setting** clears a pending phone choice. Other conversations and the PC’s defaults keep their own settings. If the choices are empty, check the agent and model settings on the PC.
+In either agent mode, the composer loads your PC’s model list as you open the conversation. Tap the model next to the mode menu to see the choices. If the list is still loading, it appears in the same picker when the PC responds. Models with multiple reasoning levels let you choose a level and tap **Apply**. Sending to your agent saves the choice for this conversation. **Use PC setting** clears a pending phone choice. Other conversations and the PC’s defaults keep their own settings. If the choices are empty, check the agent and model settings on the PC.
 
 Your phone can ask the agent to use skills, installed extensions and external tools enabled for its desktop provider. For example, a diagram extension may start a program on the PC. These tools retain the access you gave them on the PC. Commands that need your approval appear on the PC for an individual decision.
 

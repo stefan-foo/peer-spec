@@ -210,12 +210,10 @@ public final class MainActivity extends Activity {
     private int pendingSubmissions;
     private boolean composerOptionsLoaded;
     private long composerGeneration;
-    private String pendingComposerText;
-    private String pendingComposerDocumentPath;
+    private String composerPassage;
     private String composerDocumentPath;
     private LinearLayout composerContext;
     // Keep reader context tied to the intended new conversation while draft persistence is active.
-    private String pendingComposerTargetKey;
     private enum Page {
         HOME, NEARBY, OPENING, LINK, PAIR, PAIR_RECOVERY, CATALOG, SPECIFICATION, DOCUMENT, DISCUSSION_CATALOG, DISCUSSIONS, WORK, THREAD;
 
@@ -1063,7 +1061,6 @@ public final class MainActivity extends Activity {
         discussionChooserPosition = specificationCatalogPosition = pendingCatalogPosition = null;
         threadListPosition = null;
         restoringThreadAnchor = null;
-        pendingComposerText = pendingComposerTargetKey = pendingComposerDocumentPath = null;
     }
 
     private void showConnectionDetails() {
@@ -3074,7 +3071,7 @@ public final class MainActivity extends Activity {
                 } else {
                     target = ComposerMode.restored(drafts.getInt("mode:" + key, 0));
                 }
-                openDocumentDiscussion(target.label, "> " + selected.replace("\n", "\n> "), null);
+                openDocumentDiscussion(target.label, selected, null);
                 return true;
             }
 
@@ -3562,8 +3559,7 @@ public final class MainActivity extends Activity {
                 updateOlderMessagesButton(spec, discussion, threadTitle, hasMoreOlder);
                 if (!olderPage) {
                     updateApprovalStatus(data);
-                    stoppableRun = data.isNull("run_id") ? null : data.getString("run_id");
-                    stoppingRun = data.getBoolean("stop_requested") ? stoppableRun : null;
+                    updateRunControl(data);
                     renderPendingQuestion(data.optJSONObject("question"));
                     updateThreadState(data.getString("status"), data.optJSONObject("agent_activity"));
                 }
@@ -3587,6 +3583,15 @@ public final class MainActivity extends Activity {
                 showError(error, () -> requestThread(spec, discussion, title, olderPage));
             }
         }, () -> requestThread(spec, discussion, title, olderPage));
+    }
+
+    private void updateRunControl(JSONObject data) throws JSONException {
+        // A desktop predating Stop can still return a complete transcript and agent activity.
+        stoppableRun = stoppingRun = null;
+        if (!data.has("stop_requested")) return;
+        boolean requested = data.getBoolean("stop_requested");
+        stoppableRun = data.isNull("run_id") ? null : data.getString("run_id");
+        if (requested) stoppingRun = stoppableRun;
     }
 
     private static TranscriptPage threadPage(JSONObject data) throws JSONException {
@@ -4088,49 +4093,25 @@ public final class MainActivity extends Activity {
         composerView.setTextSize(16);
         composerView.setSingleLine(false);
         String draft = getPreferences(MODE_PRIVATE).getString(draftKey, "");
-        boolean samePendingTarget = discussion == null && draftKey.equals(pendingComposerTargetKey);
-        boolean hasPendingContext = samePendingTarget
-                && pendingComposerText != null && !pendingComposerText.trim().isEmpty();
-        boolean hasPendingDocument = samePendingTarget
-                && pendingComposerDocumentPath != null
-                && !pendingComposerDocumentPath.trim().isEmpty();
-        if (hasPendingContext) {
-            String context = pendingComposerText.trim();
-            if (draft.trim().isEmpty()) {
-                draft = context;
-            } else if (!draft.contains(context)) {
-                draft = draft.trim() + "\n\n" + context;
-            }
-        }
         String contextKey = documentContextKey(draftKey);
-        if (hasPendingDocument) {
-            getPreferences(MODE_PRIVATE).edit()
-                    .putString(contextKey, pendingComposerDocumentPath.trim()).apply();
-        }
-        if (samePendingTarget && (hasPendingContext || hasPendingDocument)) {
-            pendingComposerText = null;
-            pendingComposerDocumentPath = null;
-            pendingComposerTargetKey = null;
+        String passageKey = passageContextKey(draftKey);
+        composerPassage = discussion == null ? getPreferences(MODE_PRIVATE).getString(passageKey, null) : null;
+        if (composerPassage != null) {
+            LinearLayout preview = contextPreview(composerPassage, "Remove selected passage", () -> {
+                getPreferences(MODE_PRIVATE).edit().remove(passageKey).apply();
+                composerPassage = null;
+                clearComposerFailure();
+            });
+            composerDock.addView(preview, matchWrap());
         }
         composerDocumentPath = discussion == null
                 ? getPreferences(MODE_PRIVATE).getString(contextKey, null) : null;
         if (composerDocumentPath != null) {
-            composerContext = new LinearLayout(this);
-            composerContext.setGravity(Gravity.CENTER_VERTICAL);
-            TextView context = text("Agent context · " + composerDocumentPath, 13);
-            context.setPadding(dp(12), dp(4), dp(12), 0);
-            context.setMaxLines(2);
-            context.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            composerContext.addView(context, new LinearLayout.LayoutParams(0, -2, 1f));
-            PhoneIconButton remove = new PhoneIconButton(this, PhoneIconButton.Kind.CANCEL,
-                    "Remove document context", secondaryTextColor());
-            remove.setOnClickListener(v -> {
-                if (sending || composerInstance != composerGeneration) return;
+            composerContext = contextPreview("Agent context · " + composerDocumentPath, "Remove document context", () -> {
                 getPreferences(MODE_PRIVATE).edit().remove(contextKey).apply();
                 composerDocumentPath = null;
-                composerContext.setVisibility(View.GONE);
+                clearComposerFailure();
             });
-            composerContext.addView(remove, dp(48), dp(48));
             composerDock.addView(composerContext, matchWrap());
         }
         composerView.setText(draft);
@@ -4161,7 +4142,7 @@ public final class MainActivity extends Activity {
                 });
         modelButton.setOnClickListener(v -> refreshComposerOptions(spec, discussion, true));
         sendButton = new PhoneIconButton(
-                this, PhoneIconButton.Kind.SEND, "Send request", getColor(R.color.phone_surface));
+                this, PhoneIconButton.Kind.SEND, "Send", getColor(R.color.phone_surface));
         sendButton.setOnClickListener(v -> sendMessage(spec, discussion, composerView));
         microphoneButton = new PhoneIconButton(this, PhoneIconButton.Kind.DICTATE, "Dictate", secondaryTextColor());
         PhoneIconButton cancel = new PhoneIconButton(this, PhoneIconButton.Kind.CANCEL,
@@ -4193,6 +4174,26 @@ public final class MainActivity extends Activity {
         composerDock.addView(footer, matchWrap());
         updateComposerControls();
         refreshComposerOptions(spec, discussion, false, composerInstance);
+    }
+
+    private LinearLayout contextPreview(String value, String removeLabel, Runnable clear) {
+        long generation = composerGeneration;
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView context = text(value, 13);
+        context.setTextColor(secondaryTextColor());
+        context.setPaddingRelative(dp(12), dp(4), dp(8), dp(4));
+        context.setMaxLines(2);
+        context.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(context, new LinearLayout.LayoutParams(0, -2, 1f));
+        PhoneIconButton remove = new PhoneIconButton(this, PhoneIconButton.Kind.CANCEL, removeLabel, secondaryTextColor());
+        remove.setOnClickListener(v -> {
+            if (sending || generation != composerGeneration) return;
+            clear.run();
+            row.setVisibility(View.GONE);
+        });
+        row.addView(remove, dp(48), dp(48));
+        return row;
     }
 
     private Button inlineButton(int textColor) {
@@ -4332,9 +4333,14 @@ public final class MainActivity extends Activity {
         if (composerContext != null) {
             composerContext.setVisibility(chat || composerDocumentPath == null ? View.GONE : View.VISIBLE);
         }
-        messageModeButton.setText(composerMode.label);
+        messageModeButton.setText(switch (composerMode) {
+            case CHAT -> "Chat";
+            case ANSWER_ONLY -> "Ask";
+            case REQUEST_EDIT -> "Edit";
+        });
         messageModeButton.setContentDescription("Send to " + composerMode.label
                 + (composerMode == ComposerMode.ANSWER_ONLY ? ", answer only" : ""));
+        messageModeButton.setTooltipText(messageModeButton.getContentDescription());
         messageModeButton.setEnabled(!sending);
         composerView.setHint(chat ? "Write a message…" : "Message your agent…");
         modelPicker.setVisible(!chat);
@@ -4358,11 +4364,7 @@ public final class MainActivity extends Activity {
         if (composer == null || !canSend(composer.getText())) {
             return;
         }
-        String body = composer.getText().toString().trim();
-        if (body.isEmpty()) {
-            updateSendButton();
-            return;
-        }
+        String body = PhoneText.messageBody(composer.getText().toString().trim(), composerPassage);
         String messageError = PhoneText.messageError(body);
         if (messageError != null) {
             showComposerFailure(messageError);
@@ -4425,7 +4427,7 @@ public final class MainActivity extends Activity {
                 }
                 android.content.SharedPreferences.Editor cleanup = getPreferences(MODE_PRIVATE).edit()
                         .remove(key).remove(requestKey(key)).remove("payload:" + key)
-                        .remove(documentContextKey(key));
+                        .remove(documentContextKey(key)).remove(passageContextKey(key));
                 if (!attachments.isEmpty()) composerImages.clearAfterSend(cleanup);
                 if (operation != ComposerMode.CHAT || discussion == null) modelPicker.clearAfterSend(cleanup);
                 if (discussion == null) {
@@ -4487,7 +4489,7 @@ public final class MainActivity extends Activity {
     private void updateSendButton() {
         if (sendButton == null) return;
         sendButton.setEnabled(composerView != null && canSend(composerView.getText()));
-        sendButton.setContentDescription(sending ? "Sending message" : "Send request");
+        sendButton.setContentDescription(sending ? "Sending message" : "Send");
     }
 
     private boolean canSend(CharSequence draft) {
@@ -4920,6 +4922,7 @@ public final class MainActivity extends Activity {
         olderCursor = 0;
         composerView = null;
         composerDocumentPath = null;
+        composerPassage = null;
         composerContext = null;
         pendingSubmissions = 0;
         loadedDocumentRevision = null;
@@ -5147,15 +5150,26 @@ public final class MainActivity extends Activity {
         return "document-context:" + draftKey;
     }
 
-    private void openDocumentDiscussion(String title, String text, String documentPath) {
+    private String passageContextKey(String draftKey) {
+        return "passage-context:" + draftKey;
+    }
+
+    private void openDocumentDiscussion(String title, String passage, String documentPath) {
         readingLocation = captureWorkbenchLocation();
         discussionsLocation = null;
-        String context = text == null ? "" : text.trim();
-        String path = documentPath == null ? "" : documentPath.trim();
-        pendingComposerText = context.isEmpty() ? null : context;
-        pendingComposerDocumentPath = path.isEmpty() ? null : path;
-        pendingComposerTargetKey = pendingComposerText == null && pendingComposerDocumentPath == null
-                ? null : draftKey(currentSpecification, null);
+        String key = draftKey(currentSpecification, null);
+        android.content.SharedPreferences drafts = getPreferences(MODE_PRIVATE);
+        android.content.SharedPreferences.Editor edit = drafts.edit();
+        if (passage != null && !passage.trim().isEmpty()) {
+            String previous = drafts.getString(passageContextKey(key), null);
+            String selected = passage.trim();
+            if (previous != null && !previous.equals(selected)) selected = previous + "\n\n" + selected;
+            edit.putString(passageContextKey(key), selected);
+        }
+        if (documentPath != null && !documentPath.trim().isEmpty()) {
+            edit.putString(documentContextKey(key), documentPath.trim());
+        }
+        edit.apply();
         showThread(currentSpecification, null, title, null);
     }
 

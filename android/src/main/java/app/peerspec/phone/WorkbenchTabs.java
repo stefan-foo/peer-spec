@@ -55,7 +55,7 @@ final class WorkbenchTabs extends LinearLayout {
         tab.setContentDescription(label);
         tab.setTooltipText(label);
         tab.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        tab.setPadding(0, dp(12), 0, dp(12));
+        tab.setPadding(0, dp(14), 0, dp(14));
         tab.setImageResource(icon);
         tab.setImageTintList(ink);
 
@@ -70,7 +70,7 @@ final class WorkbenchTabs extends LinearLayout {
         context.getTheme().resolveAttribute(android.R.attr.colorControlHighlight, highlight, true);
         LayerDrawable background = new LayerDrawable(new Drawable[]{
                 new RippleDrawable(ColorStateList.valueOf(highlight.data), indicator, mask)});
-        background.setLayerSize(0, dp(64), dp(36));
+        background.setLayerSize(0, dp(56), dp(32));
         background.setLayerGravity(0, Gravity.CENTER);
         tab.setBackground(background);
         tab.setOnClickListener(view -> navigate.run());

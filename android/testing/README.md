@@ -66,7 +66,7 @@ response boundary. It checks table cells, links, standalone decoding, an inline
 thumbnail, external and foreign-specification image fallbacks, a stale revision and literal raw HTML.
 It does not simulate or claim the authenticated phone-to-PC connection.
 
-For the full flow, use an isolated desktop profile with Remote control bound to the host-only adapter at `192.168.56.1`. Choose **Turn on and pair** for the first phone or **Pair a phone** for an additional phone. Pass the public PC key fingerprint as 64 lowercase hex digits. The runner returns control to the driver to compare the codes and approve on Windows.
+For the full flow, use an isolated desktop profile with Remote control bound to the host-only adapter at `192.168.56.1`. Choose **Turn on and pair** or **Start remote control**. If access is already running and pairing has closed, choose **Pair a phone**. Pass the public PC key fingerprint as 64 lowercase hex digits. The runner returns control to the driver to compare the codes and approve on Windows.
 
 ```powershell
 adb -s emulator-5580 shell am instrument -e host 192.168.56.1 -e pin $publicPcPin app.peerspec.phone.fixture/.NearbyRunner

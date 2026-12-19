@@ -203,17 +203,14 @@ function checkComposerFooter() {
   const model = control(modelPickerButton);
   const microphone = control(button("Dictate"));
   const attach = control(button("Add attachment"));
-  const send = control(button("Send request"));
-  const centerY = (send.top + send.bottom) / 2;
-  const wrapped = model.bottom <= mode.top;
-  const modelInRow = model.right <= mode.left && model.top < centerY && model.bottom > centerY;
-  const fitsOneRow = attach.width + microphone.width + model.width + mode.width + send.width <= field.width - 2;
+  const send = control(button("Send"));
+  const wrapped = mode.bottom <= attach.top;
+  const sameRow = mode.top < send.bottom && mode.bottom > send.top && model.right <= attach.left;
   if (field.bottom > Math.min(mode.top, model.top, send.top, microphone.top)
-      || Math.abs(mode.right - send.left) > 1 || send.right > field.right || model.width < send.width
+      || mode.right > model.left || send.right > field.right || model.width < send.width
       || attach.right > microphone.left || attach.width < send.width || attach.height < send.height
-      || microphone.right > model.left || mode.top >= centerY || mode.bottom <= centerY
-      || (!modelInRow && !wrapped) || (fitsOneRow && wrapped)) {
-    throw new Error("The composer controls must fit on one row when there is space.");
+      || microphone.right > send.left || (!sameRow && !wrapped)) {
+    throw new Error("Keep mode and model together, separate from attachment, mic and Send.");
   }
 }
 
@@ -879,7 +876,7 @@ try {
   await tapDocumentAction("Discuss this document");
   await findNode("an empty document discussion draft", n => n.class === "android.widget.EditText"
     && !n.text.startsWith("About ") && !n.text.includes("requirements.md"));
-  await findNode("disabled send until there is a message", n => button("Send request")(n) && n.enabled === "false");
+  await findNode("disabled send until there is a message", n => button("Send")(n) && n.enabled === "false");
   await tap("the composer", n => n.class === "android.widget.EditText");
   typeFixtureText(requestText);
   if (!/\bmInputShown=true\b/.test(device("shell", "dumpsys", "input_method").toString())) {
@@ -910,7 +907,7 @@ try {
   await tap("the review model", reviewModel);
   await tap("high reasoning", button("high"));
   await tap("apply the conversation choice", button("Apply"));
-  await tap("Send request", button("Send request"));
+  await tap("Send request", button("Send"));
   // The fixture provider pauses for a command decision. Refuse it in the real desktop discussion.
   if (!nearby) await app.window.clickByName("Back", { role: "button" });
   await openFixtureDocument(app.window, "requirements.md", documentHeading);
@@ -937,7 +934,7 @@ try {
   device("shell", "input", "keyevent", "KEYCODE_BACK");
   await tap("the recipient", button("Send to Your agent"));
   await tap("turn on Answer only for the question", button("Answer only"));
-  await tap("Send request", button("Send request"));
+  await tap("Send request", button("Send"));
   await findNode("the agent’s question on Android", button("Which reader do you mean?"));
   writeFileSync(join(output, "agent-question.png"), device("exec-out", "screencap", "-p"));
   await tap("answer the agent on Android", node => node.class === "android.widget.RadioButton"
@@ -974,7 +971,7 @@ try {
   await tap("the Chat composer", n => n.class === "android.widget.EditText");
   typeFixtureText(note);
   device("shell", "input", "keyevent", "KEYCODE_BACK");
-  await tap("Send to Chat", button("Send request"));
+  await tap("Send to Chat", button("Send"));
   await findNode("the posted Chat message", button(note));
   await findNode("the saved attachment on the phone", node => node.text?.startsWith(uploaded.name + " · "));
   const page = await invoke(app.window, "message_page", { conversation_id: conversation.id, after: 0 });
@@ -989,7 +986,7 @@ try {
   await tap("Your agent", button("Your agent"));
   await findNode("the restored agent model selector", modelPickerButton);
   await findNode("the disabled send button after the draft clears",
-    n => button("Send request")(n) && n.enabled === "false");
+    n => button("Send")(n) && n.enabled === "false");
   const backToReader = boundsOf(await findNode("the return to document control", button("Back to document")));
   await findNode("the original conversation title after a reply", node => {
     if (node.text !== requestText) return false;

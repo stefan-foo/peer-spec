@@ -9,7 +9,7 @@ import android.os.SystemClock;
 import android.util.TypedValue;
 import android.widget.ImageButton;
 
-/** A 48dp platform button with a 24dp line icon. The computer icon can show live connection state. */
+/** A 48dp platform button with a 20dp line icon. The computer icon can show live connection state. */
 final class PhoneIconButton extends ImageButton {
     enum Kind { BACK, COMPUTER, ADD_COMPUTER, OUTLINE, DISCUSS, SEND, DICTATE, CANCEL, STOP, NEW_CHAT, FILE, FOLDER, CHEVRON, SEARCH, MORE, SCAN, REFRESH, THEME, LATEST, ATTACH, WORK }
 
@@ -51,7 +51,7 @@ final class PhoneIconButton extends ImageButton {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float unit = getResources().getDisplayMetrics().density;
+        float unit = getResources().getDisplayMetrics().density * (20f / 24f);
         int saved = canvas.save();
         canvas.translate((getWidth() - 24 * unit) / 2, (getHeight() - 24 * unit) / 2);
         canvas.scale(unit, unit);

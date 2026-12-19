@@ -16,7 +16,7 @@ record AgentWork(List<Item> items, boolean truncated) {
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
             String phase = row.isNull("phase") ? "" : row.getString("phase");
-            boolean stopping = row.getBoolean("stop_requested");
+            boolean stopping = row.has("stop_requested") && row.getBoolean("stop_requested");
             String state = stopping ? "Stopping…" : phaseLabel(phase);
             if (!row.isNull("question_run_id")) {
                 boolean current = row.getString("question_run_id").equals(row.opt("run_id"));
