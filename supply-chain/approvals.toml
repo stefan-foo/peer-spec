@@ -321,7 +321,7 @@ approval = "D27 standing approval; D29, 2026-10-05"
 [[dependency]]
 name = "vite"
 ecosystem = "npm"
-version = "8.3.5"
+version = "8.3.7"
 class = "build-only"
 license = "MIT"
 source = "registry.npmjs.org, desktop/package-lock.json"
