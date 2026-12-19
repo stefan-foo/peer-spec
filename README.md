@@ -1,46 +1,73 @@
 # PeerSpec
 
-PeerSpec is a desktop workbench for spec-driven development. Write requirements in your repository, try out a web design, and turn the decisions into implementation tasks. Bring a teammate or a coding agent into the discussion right where a question comes up.
+PeerSpec is a desktop app for writing and reviewing software specifications in your repository. Select a passage to discuss it with a teammate or ask a coding agent how the code works today.
 
-![A discussion pinned to a shipment requirement in the PeerSpec workbench](website/assets/workspace-overview-1260.webp)
+[Build and run](#build-and-run) · [Try it out](#try-it-out) · [Feature guide](docs/features/README.md) · [Extension SDK](sdk/plugins/README.md)
 
-## From a first draft to a plan
+[![PeerSpec showing a shipment requirement and the discussion pinned to it](website/assets/workspace-overview-1260.webp)](website/assets/workspace-overview.webp)
 
-Suppose a requirement says “Show the latest shipment status.” What happens if a scan from yesterday arrives after the package was delivered?
+## What counts as the latest shipment status?
 
-1. **Ask about the passage.** Select the line and ask your agent which timestamps the carrier sends. The [discussion](docs/features/discussions.md) stays with the passage as you revise it.
-2. **Agree on the rule.** [Invite a teammate](docs/features/collaboration.md) over your private network. You can match Git commits so both agents see the same code. An editor’s agent can propose a change for the host to review.
-3. **Try the design.** Open an [HTML prototype](docs/features/design.md), point to the status label, and ask for a revision. Compare versions side by side or inspect the HTML diff.
-4. **Write down the decision.** Capture the rule, edge cases, and implementation tasks in the specification files. Review the changes in Git and use your usual coding tools to implement the plan.
+“Show the latest shipment status” sounds clear until yesterday’s *In transit* scan arrives after today’s *Delivered* scan.
 
-Connect [ChatGPT through the Codex CLI, Claude Code, or OpenCode](docs/features/agent-and-proposals.md). Use your own skills, ask for an answer only, or let the agent edit your local specification and review what changed.
+Select that sentence and ask your agent which timestamps the carrier sends. A teammate can weigh in on what customers should see. Keep the [discussion](docs/features/discussions.md) on the passage and commit the revised rule alongside the code.
 
-The [Android companion](android/README.md) lets you read specifications and continue discussions over a private network. Your computer serves the files and runs the agent. See [pairing and revoking access](docs/features/phone-access.md).
-
-For a custom format, use the [extension SDK](sdk/plugins/README.md) and [examples](examples/plugins/) to build a viewer or a validator. For example, a decision table could flag a proposed rule that leaves a shipment state unhandled.
+> Order events by the carrier’s scan time. Include late scans in the shipment history. An older scan must never change *Delivered* back to *In transit*.
 
 ## Build and run
 
-On Windows, install PowerShell 7, Visual Studio Build Tools with MSVC x64 and CMake, Python 3.11.4 or later, Node.js, and the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). From the repository root, run
+Install [Rust 1.98.1](rust-toolchain.toml) via rustup and Node.js with npm (24.x recommended). Run the commands for your platform from the repository root to build a development version.
+
+### Windows x64
+
+Install PowerShell 7, Python 3.11.4 or later, and Visual Studio Build Tools with MSVC x64 and **C++ CMake tools for Windows**.
 
 ```powershell
 pwsh scripts/run-desktop.ps1
 ```
 
-The script prepares CEF and SQLite, builds PeerSpec, and opens it with disposable state under `%LOCALAPPDATA%\peerspec-demo-data`. Use `-DataDirectory` to choose another directory, `-BuildOnly` to skip launching, or `-SkipFrontend` to reuse an existing interface build.
+The script prepares Chromium (CEF) and SQLite, builds the app, and launches it with data in `%LOCALAPPDATA%\peerspec-demo-data`.
 
-For the Apple silicon build, Windows installer, and upgrade instructions, see [Installation and upgrade](docs/features/installation-and-upgrade.md). The [feature guide](docs/features/README.md) lists focused checks. The [specification index](.specs/README.md), [engineering guide](AGENTS.md), and [desktop scenarios](scripts/e2e/README.md) cover development and testing.
+### macOS 14 or later on Apple silicon
 
-To preview the [website](website/index.html), run `python -m http.server 8188 --bind 127.0.0.1 --directory website` and open [the local preview](http://127.0.0.1:8188/).
+Install the Xcode Command Line Tools and Python 3.11 or later. The build script runs Cargo offline, so fetch the locked Rust dependencies before the first build.
+
+```sh
+cargo fetch --locked --target aarch64-apple-darwin
+./scripts/run-desktop.sh
+```
+
+See [Installation and upgrade](docs/features/installation-and-upgrade.md) for build options, the Windows installer, and updates.
+
+## Try it out
+
+You can read and comment on PeerSpec’s own specifications without setting up an agent.
+
+1. Choose **Add project…**, select this repository’s root folder, and choose **Keep untrusted**.
+2. Open **SPEC-035** and select `requirements.md`. Find [the rule for Undo](.specs/SPEC-035-agent-access-and-tools/requirements.md#d5-edit-automatically-edits-in-place-with-undo).
+3. In **Read** mode, select a sentence and press **C** to start a discussion. Post a comment such as “What happens if I edit the same file before I click Undo?”
+
+For your own project, put a file such as `requirements.md` in `.specs/my-feature/` or `specs/my-feature/`. PeerSpec [discovers both locations](docs/features/projects-and-catalog.md) by default.
+
+**To use an agent**, install one of the supported tools (Codex CLI for ChatGPT, Claude Code, or OpenCode) and configure it in **Settings → Providers**. In a trusted project, select a passage and press **A**. Start your message with `/ask` for an answer only. An [edit request](docs/features/agent-and-proposals.md#in-place-edits-and-undo) can change local files directly.
+
+## More ways to review a spec
+
+- **[Review a design](docs/features/design.md).** Open an HTML prototype, point to a control, and ask for a change. Compare versions side by side.
+- **[Work with a teammate](docs/features/collaboration.md).** Share a spec over your private network. PeerSpec shows when you’re on different Git commits or have uncommitted changes.
+- **[Read on Android](android/README.md).** Pair a phone over Wi-Fi and continue a discussion. Your computer runs the agent. The Android app is in development.
+- **[Build a viewer](examples/plugins/hello-viewer/README.md).** The Hello viewer example renders each property in a `.hello.json` file as a card you can discuss.
 
 ## Where your data lives
 
-Specification files stay in the folders you choose. PeerSpec stores discussions, history, settings, and run data on your computer. When you use a cloud model, the agent can send prompts and relevant project content to its provider.
+Your specs stay in the folders you choose. PeerSpec keeps discussions, settings, and [local history](docs/features/settings-and-storage.md) on your computer. If you use a cloud model, your agent can send prompts and relevant project content to the provider.
 
-PeerSpec uses `--data-directory` when supplied, then `PEERSPEC_HOME`, then `~/.peerspec`. Only one instance can use a data directory at a time. Network shares are refused. **Start fresh** archives an incompatible store before creating a new one. See [Settings and storage](docs/features/settings-and-storage.md).
+## Development
+
+[Engineering guide](AGENTS.md) · [Specification index](.specs/README.md) · [Desktop test scenarios](scripts/e2e/README.md)
+
+To preview the [website](website/index.html), run `python -m http.server 8188 --bind 127.0.0.1 --directory website` from the repository root and open [the local preview](http://127.0.0.1:8188/).
 
 ## License
 
-The [PeerSpec license](LICENSE) applies to all first-party code and documentation. You can use, modify, and share PeerSpec under its terms, including within a company. You cannot charge others for PeerSpec or for a product or service whose value comes entirely or substantially from PeerSpec. This includes rebranding the app for resale or offering it as a paid hosted service.
-
-PeerSpec is source-available. The Apache License 2.0 and the Commons Clause form a single set of terms. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.
+PeerSpec is source-available under the [PeerSpec license](LICENSE). You can use, modify, and share it under those terms, including within a company. You cannot sell PeerSpec or charge for a product or service whose value comes entirely or substantially from PeerSpec. Dependencies retain their [third-party notices](THIRD_PARTY_NOTICES.md).
