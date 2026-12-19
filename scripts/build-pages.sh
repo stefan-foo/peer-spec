@@ -3,4 +3,4 @@
 set -eu
 python3 scripts/test-website.py
 node --test scripts/test-release-website.mjs
-python3 scripts/build-website.py --cloudflare-pages --host peerspec.buyintent.dev --output .build/pages
+python3 scripts/build-website.py --cloudflare-pages --host peerspec.byintent.dev --output .build/pages
