@@ -5,14 +5,16 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/.." && pwd)
 build_only=false
+profile=debug
 skip_frontend=false
 data_directory="${PEERSPEC_HOME:-$HOME/.peerspec}"
 usage() {
-  printf 'Usage: %s [--build-only] [--skip-frontend] [--data-directory PATH]\n' "$0"
+  printf 'Usage: %s [--build-only] [--release] [--skip-frontend] [--data-directory PATH]\n' "$0"
 }
 while test "$#" -gt 0; do
   case "$1" in
     --build-only) build_only=true; shift ;;
+    --release) profile=release; shift ;;
     --skip-frontend) skip_frontend=true; shift ;;
     --data-directory)
       if test "$#" -lt 2 || test -z "$2"; then
@@ -72,14 +74,21 @@ PEERSPEC_SQLITE_SOURCE_ID=$(awk -F= '$1 == "SQLITE_SOURCE_ID" { print substr($0,
 test -n "$PEERSPEC_SQLITE_SOURCE_ID" || { printf 'The reviewed SQLite build has no source ID.\n' >&2; exit 2; }
 export PEERSPEC_SQLITE_SOURCE_ID
 
-"$cargo_bin" build --locked --offline --target "$target" -p peer-spec-probe
+# The probe and the app must be packaged from the same profile.
+if test "$profile" = release; then
+  set --
+  "$cargo_bin" build --locked --offline --release --target "$target" -p peer-spec-probe
+else
+  set -- --debug
+  "$cargo_bin" build --locked --offline --target "$target" -p peer-spec-probe
+fi
 stage="$repo_root/.build/desktop-macos/stage"
 mkdir -p "$stage"
-cp "$CARGO_TARGET_DIR/$target/debug/peer-spec-probe" "$stage/peer-spec-probe-$target"
+cp "$CARGO_TARGET_DIR/$target/$profile/peer-spec-probe" "$stage/peer-spec-probe-$target"
 # Tauri's bundler includes and ad-hoc signs the probe beside the main executable.
 (cd crates/peer-spec-desktop && "$node_bin" "$repo_root/desktop/node_modules/@tauri-apps/cli/tauri.js" \
-  build --debug --bundles app --ci --target "$target" --config tauri.package-macos.conf.json -- --locked --offline)
-app="$CARGO_TARGET_DIR/$target/debug/bundle/macos/PeerSpec.app"
+  build "$@" --bundles app --ci --target "$target" --config tauri.package-macos.conf.json -- --locked --offline)
+app="$CARGO_TARGET_DIR/$target/$profile/bundle/macos/PeerSpec.app"
 test -x "$app/Contents/MacOS/peer-spec-desktop" || { printf 'Missing app executable: %s\n' "$app" >&2; exit 2; }
 test -x "$app/Contents/MacOS/peer-spec-probe" || { printf 'Missing bundled containment probe.\n' >&2; exit 2; }
 /usr/bin/codesign --verify --deep --strict "$app"

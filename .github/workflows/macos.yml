@@ -1,18 +1,18 @@
 # macOS continuous integration (SPEC-007 REQ-072.1, design section 9).
 # Runs the core and probe tests and the macOS build-script checks on Apple Silicon.
-# macos-14 provides the Apple Silicon runner used by the pinned macOS scripts.
 name: macOS
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   core:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -36,9 +36,9 @@ jobs:
           path: |
             ~/.cargo/registry
             .build
-          key: macos14-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt') }}
+          key: macos15-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'tools/sqlite-build/Cargo.lock', 'tools/sqlite-build/reviewed-options.txt', 'vendor/sqlite/SOURCE-MANIFEST.txt') }}
           restore-keys: |
-            macos14-
+            macos15-
 
       # The scripts build with --locked --offline, so every crate in the
       # workspace and tool lockfiles must already be in the Cargo registry cache.
@@ -52,7 +52,7 @@ jobs:
           python3 scripts/test-build-cache.py
           python3 scripts/test-macos-build-scripts.py
           python3 scripts/test-release-inventory.py
-          bash -n scripts/run-desktop.sh scripts/test-core.sh scripts/compile-sqlite.sh scripts/prepare-sqlite.sh
+          for script in scripts/{run-desktop,test-core,compile-sqlite,prepare-sqlite}.sh; do bash -n "$script"; done
 
       - name: Reviewed SQLite tool self-tests
         run: cargo test --locked --offline --manifest-path tools/sqlite-build/Cargo.toml

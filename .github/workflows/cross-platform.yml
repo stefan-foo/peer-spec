@@ -6,6 +6,7 @@ name: Cross-platform
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -114,27 +115,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The macOS target is type-checked on Linux; a type-check never links SQLite.
-          # The desktop crate's Apple dependencies compile C, which needs an Apple toolchain, so
-          # the cross type-check covers core and probe.
-          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-probe" }
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
-          - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
+          # Native dependencies need the Apple SDK even for a type check.
+          - { os: macos-15, target: aarch64-apple-darwin, packages: "-p peer-spec-core -p peer-spec-probe" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, packages: "--workspace" }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, packages: "--workspace" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - name: Point SQLite at an empty prefix for the type-check
-        if: matrix.stub_sqlite
-        run: |
-          mkdir -p "$RUNNER_TEMP/sqlite-stub/lib" "$RUNNER_TEMP/sqlite-stub/include"
-          {
-            echo "LIBSQLITE3_SYS_USE_PKG_CONFIG=1"
-            echo "SQLITE3_LIB_DIR=$RUNNER_TEMP/sqlite-stub/lib"
-            echo "SQLITE3_INCLUDE_DIR=$RUNNER_TEMP/sqlite-stub/include"
-            echo "SQLITE3_STATIC=1"
-            echo "PEERSPEC_SQLITE_SOURCE_ID=typecheck-only"
-          } >> "$GITHUB_ENV"
+      - name: Build the reviewed SQLite
+        shell: bash
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --repo . --format github-env >> "$GITHUB_ENV"
       - name: Clippy
         run: cargo clippy ${{ matrix.packages }} --locked --target ${{ matrix.target }} --all-targets -- -D warnings
 
@@ -143,7 +134,7 @@ jobs:
     # Non-blocking until T1.28 makes the core build and pass on Windows and Linux.
     continue-on-error: true
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
