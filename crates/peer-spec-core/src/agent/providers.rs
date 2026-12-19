@@ -18,11 +18,13 @@ pub(super) mod base64;
 mod check;
 pub(super) mod claude;
 pub(super) mod codex;
+pub(super) mod context_process;
 #[cfg(test)]
 pub(super) mod fake;
 pub(super) mod model_reads;
 pub(super) mod opencode;
 pub(super) mod program_identity;
+mod turn_folder;
 
 use super::sign_in::AccountAdapter;
 use super::{ApiKeySignIn, ProtectionCheck, ProviderProtection, SignInSupport};

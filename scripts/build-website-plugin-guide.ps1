@@ -26,7 +26,6 @@ $shell = Get-Content -Raw -LiteralPath (Join-Path $website 'plugins.html')
 $head = $shell.Substring(0, $shell.IndexOf('    <article class="plugin-overview">'))
 $head = $head -replace '<title>.*?</title>', '<title>Plugin authoring guide and API | PeerSpec</title>'
 $head = $head -replace '<meta name="description" content="[^"]*">', '<meta name="description" content="Port an existing workflow into PeerSpec. Build, package and install a viewer, connect agent tools and validate proposed edits through the plugin API.">'
-$head = $head.Replace('aria-current="page">Docs', 'aria-current="location">Docs')
 $head = $head.Replace(' aria-current="page">Plugins in PeerSpec', '>Plugins in PeerSpec')
 $referenceLink = '<a href="plugin-api.html">Authoring guide and API</a>'
 $sectionNav = @'

@@ -11,7 +11,7 @@
 use crate::WorkbenchError;
 use crate::agent::unavailable;
 use crate::platform;
-use sha2::{Digest, Sha256};
+use ring::digest::{Context, SHA256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,9 @@ fn file_stat(path: &Path) -> Result<FileStat, WorkbenchError> {
 
 fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
     let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
+    // Provider binaries can be hundreds of MiB. Keep the streaming SHA-256 check fast
+    // even in debug builds, where discovery waits for this identity before publishing.
+    let mut hasher = Context::new(&SHA256);
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
@@ -128,8 +130,35 @@ fn content_digest(path: &Path) -> Result<String, WorkbenchError> {
         hasher.update(&buffer[..read]);
     }
     Ok(hasher
-        .finalize()
+        .finish()
+        .as_ref()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_identity_covers_the_entire_binary_and_invalidates_after_replacement() {
+        let path = std::env::temp_dir().join(format!("provider-{}", uuid::Uuid::new_v4()));
+        let mut bytes = vec![0u8; 1024 * 1024 + 1];
+        bytes[1024 * 1024] = 1;
+        std::fs::write(&path, &bytes).unwrap();
+        let digests = ProgramDigests::default();
+        let first = digests.identity(&path, "fixture").unwrap();
+        assert_eq!(first.content, crate::files::digest(&bytes));
+        assert_eq!(digests.memoized(&path), Some(first.clone()));
+
+        std::fs::remove_file(&path).unwrap();
+        bytes[1024 * 1024] = 2;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(digests.memoized(&path).is_none());
+        let replaced = digests.identity(&path, "fixture").unwrap();
+        assert_ne!(first.content, replaced.content);
+        assert_eq!(replaced.content, crate::files::digest(&bytes));
+        std::fs::remove_file(path).unwrap();
+    }
 }

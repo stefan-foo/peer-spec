@@ -6,6 +6,7 @@ import type {
   ComposerState,
   ConversationSnapshot,
   Draft,
+  FollowUp,
   FollowUpRequest,
   Message,
   SubmitReceipt,
@@ -258,6 +259,80 @@ describe("Draft autosave", () => {
     await session.save();
 
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe("Replacing a saved draft", () => {
+  const followUp: FollowUp = {
+    id: "f1",
+    conversation_id: "c1",
+    position: 1,
+    body: "Please check the tests",
+    mode: "Ask",
+    choice: null,
+    created_at: "2026-10-06T10:00:00Z",
+    version: 1,
+    state: "Waiting",
+    attachments: [],
+    excerpt_replies: [],
+    viewer_contexts: [],
+  };
+
+  it("cannot undo an old refinement over a newer draft from another window", async () => {
+    const host = fakeApi();
+    host.api.refinePrompt = () => Promise.resolve("Refined");
+    host.api.saveDraft = (_id, revision, title, body) =>
+      Promise.resolve({ ...draft, revision: revision + 1, title, body });
+    const session = await readySession(host);
+    session.setProjection({ text: "Original", mentions: [] });
+    session.refine();
+    await vi.waitFor(() => expect(session.getSnapshot().refinement.kind).toBe("done"));
+    await session.save();
+
+    await session.reopen({ ...draft, revision: 4, body: "New saved text" });
+    session.undoRefinement();
+    expect(session.getProjection().text).toBe("New saved text");
+    expect(session.getSnapshot().unsaved).toBe(false);
+  });
+
+  it("holds edits until the returned follow-up is shown, then allows typing again", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    let acceptedEdit: boolean | undefined;
+    host.api.editFollowUp = () => {
+      acceptedEdit = session.setProjection({ text: "Would be lost", mentions: [] });
+      return Promise.resolve({ ...draft, revision: 2, body: followUp.body });
+    };
+
+    expect(await session.editFollowUp(followUp)).toBe(true);
+    expect(acceptedEdit).toBe(false);
+    expect(session.getProjection().text).toBe(followUp.body);
+    expect(session.setProjection({ text: "Edited", mentions: [] })).toBe(true);
+  });
+
+  it("restores editing if the desktop refuses the take-back", async () => {
+    const host = fakeApi();
+    host.api.editFollowUp = () => Promise.reject(failure("stale", "Already sent"));
+    const session = await readySession(host);
+    expect(await session.editFollowUp(followUp)).toBe(false);
+    expect(session.getSnapshot().failure).toContain("Already sent");
+    expect(session.setProjection({ text: "New draft", mentions: [] })).toBe(true);
+  });
+
+  it("cancels refinement of the text a follow-up is being appended to", async () => {
+    const host = fakeApi();
+    host.api.refinePrompt = () => Promise.resolve("Stale rewrite");
+    host.api.cancelOperation = vi.fn(() => Promise.resolve(null));
+    const session = await readySession(host);
+    await session.reopen({ ...draft, revision: 2, body: "Original" });
+    host.api.editFollowUp = () =>
+      Promise.resolve({ ...draft, revision: 3, body: `Original\n\n${followUp.body}` });
+    session.refine();
+
+    expect(await session.editFollowUp(followUp)).toBe(true);
+    expect(host.api.cancelOperation).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().refinement.kind).toBe("idle");
+    expect(session.getProjection().text).toBe(`Original\n\n${followUp.body}`);
   });
 });
 

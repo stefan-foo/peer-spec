@@ -1,7 +1,7 @@
 // Drive the installed debug APK and the Windows desktop app together on a disposable emulator.
 import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { randomInt, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -116,8 +116,29 @@ const button = (label) => (node) => [node.text, node["content-desc"]].some(value
 const modelPickerButton = node => node["content-desc"] === "Change model"
   || node["content-desc"]?.startsWith("Change model:");
 const workbenchTab = label => node => node.package === "app.peerspec.phone"
-  && node.class === "android.widget.Button" && button(label)(node);
+  && node.class === "android.widget.ImageButton" && node["content-desc"] === label && !node.text;
 const tapTab = label => tap(label + " tab", workbenchTab(label));
+
+// Use the real system picker on the disposable emulator. Delete the source before sending
+// so the test also checks that the draft has a private copy of the selected document.
+async function attachChatDocument() {
+  const name = "Note-" + randomUUID().slice(0, 8) + ".txt";
+  const content = Buffer.from("Keep the shared list read-only.\n");
+  const local = join(output, "phone-note.txt");
+  const source = "/sdcard/Download/" + name;
+  writeFileSync(local, content);
+  device("push", local, source);
+  try {
+    device("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + source);
+    await tap("add an attachment", button("Add attachment"));
+    await tap("upload a file", button("Upload file"));
+    await tap("the generated file in the system picker", button(name));
+    await findNode("the private file draft", node => node["content-desc"]?.startsWith("File 1 of 1, " + name));
+  } finally {
+    device("shell", "rm", source);
+  }
+  return { name, digest: createHash("sha256").update(content).digest("hex") };
+}
 
 async function tapDocumentAction(label) {
   const control = await findNode(label + " or document menu", n => button(label)(n) || button("Document actions")(n));
@@ -181,13 +202,15 @@ function checkComposerFooter() {
   const mode = control(n => n["content-desc"]?.startsWith("Send to "));
   const model = control(modelPickerButton);
   const microphone = control(button("Dictate"));
+  const attach = control(button("Add attachment"));
   const send = control(button("Send request"));
   const centerY = (send.top + send.bottom) / 2;
   const wrapped = model.bottom <= mode.top;
   const modelInRow = model.right <= mode.left && model.top < centerY && model.bottom > centerY;
-  const fitsOneRow = microphone.width + model.width + mode.width + send.width <= field.width - 2;
+  const fitsOneRow = attach.width + microphone.width + model.width + mode.width + send.width <= field.width - 2;
   if (field.bottom > Math.min(mode.top, model.top, send.top, microphone.top)
       || Math.abs(mode.right - send.left) > 1 || send.right > field.right || model.width < send.width
+      || attach.right > microphone.left || attach.width < send.width || attach.height < send.height
       || microphone.right > model.left || mode.top >= centerY || mode.bottom <= centerY
       || (!modelInRow && !wrapped) || (fitsOneRow && wrapped)) {
     throw new Error("The composer controls must fit on one row when there is space.");
@@ -833,6 +856,11 @@ try {
   if (screenNodes().some(n => /^Revision [a-f0-9]{6,}/i.test(n.text))) throw new Error("The reader exposes its internal revision.");
   writeFileSync(join(output, "reader.png"), device("exec-out", "screencap", "-p"));
   const readerText = n => n.class === "android.widget.TextView" && n.text.includes("Readers can collect books");
+  // The earlier deep link has already moved the document. UI Automator clips both ends
+  // of a tall TextView to its viewport, so measure from the actual top of the document.
+  const viewport = boundsOf(await findNode("the document viewport", n => n.class === "android.widget.ScrollView"));
+  const middle = String(Math.floor((viewport.left + viewport.right) / 2));
+  device("shell", "input", "swipe", middle, String(viewport.top + 30), middle, String(viewport.bottom - 30), "380");
   const readerStart = boundsOf(await findNode("the start of the document", readerText));
   await tapDocumentAction("Outline");
   await findNode("the sharing section", button("Sharing permissions"));
@@ -873,6 +901,7 @@ try {
     node => modelPickerButton(node) && node["content-desc"].includes("Default fixture"));
   checkComposerFooter();
   await tap("the recipient", button("Send to Your agent, answer only"));
+  await findNode("read-only command policy", button("Auto-approval off · PC"));
   await tap("turn off Answer only for the edit", button("Answer only"));
   await tap("the conversation model picker", modelPickerButton);
   const reviewModel = button("Review model");
@@ -887,7 +916,7 @@ try {
   await openFixtureDocument(app.window, "requirements.md", documentHeading);
   await openDiscussionRow(app.window, requestText);
   await app.window.waitForSelector(".agent-approval button:enabled", { timeout: 60_000 });
-  const waitingStatus = boundsOf(await findNode("the outstanding PC decision", n => /approve your agent.+request on your pc/i.test(n.text)));
+  const waitingStatus = boundsOf(await findNode("the outstanding PC decision", n => /review your agent.+request on your pc/i.test(n.text)));
   const transcript = boundsOf(await findNode("the transcript", n => n.class === "android.widget.ScrollView"));
   const replyBox = boundsOf(await findNode("the reply composer", n => n.class === "android.widget.EditText"));
   if (waitingStatus.top < transcript.bottom || waitingStatus.bottom > replyBox.top) {
@@ -896,6 +925,13 @@ try {
   await app.window.clickByName("Deny", { role: "button" });
   await findNode("the PC agent's reply", n => n.text.includes(editReply));
   if (readFileSync(fixtureFile, "utf8") !== updated) throw new Error("The PC did not save the requested refinement.");
+  await tap("the discussion actions", button("Conversation actions"));
+  await tap("review changes on the phone", button("Review changes"));
+  await tap("the edited file", button("requirements.md"));
+  await findNode("the retained change on the phone", n => n.text.includes("+" + refinement));
+  device("shell", "input", "keyevent", "KEYCODE_BACK");
+  await findNode("the list of changes", button("requirements.md"));
+  device("shell", "input", "keyevent", "KEYCODE_BACK");
   await tap("the reply composer", n => n.class === "android.widget.EditText");
   typeFixtureText(followUp);
   device("shell", "input", "keyevent", "KEYCODE_BACK");
@@ -934,11 +970,18 @@ try {
   if (!conversation) throw new Error("The fixture conversation was missing on the PC.");
   const snapshot = () => invoke(app.window, "conversation_snapshot", { conversation_id: conversation.id });
   const beforeChat = await snapshot();
+  const uploaded = await attachChatDocument();
   await tap("the Chat composer", n => n.class === "android.widget.EditText");
   typeFixtureText(note);
   device("shell", "input", "keyevent", "KEYCODE_BACK");
   await tap("Send to Chat", button("Send request"));
   await findNode("the posted Chat message", button(note));
+  await findNode("the saved attachment on the phone", node => node.text?.startsWith(uploaded.name + " · "));
+  const page = await invoke(app.window, "message_page", { conversation_id: conversation.id, after: 0 });
+  const files = page.messages.find(message => message.body === note)?.attachments;
+  if (files?.length !== 1 || files[0].name !== uploaded.name || files[0].digest !== uploaded.digest) {
+    throw new Error("The PC did not receive the original file name and bytes.");
+  }
   if ((await snapshot()).latest_run_id !== beforeChat.latest_run_id) {
     throw new Error("Posting to Chat started another agent run on the PC.");
   }

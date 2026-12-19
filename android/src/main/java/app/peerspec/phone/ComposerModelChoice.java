@@ -32,6 +32,15 @@ record ComposerModelChoice(String provider, String modelId, String effort) {
         return payload + "\ndocument:" + part(documentPath);
     }
 
+    /** Length-prefix variable fields so message text cannot be mistaken for document or image context. */
+    static String retryPayload(String mode, String body, ComposerModelChoice choice,
+            String documentPath, String attachmentIdentity) {
+        return "v2:" + part(mode) + part(body)
+                + (choice == null ? "-" : "+" + part(choice.provider) + part(choice.modelId) + part(choice.effort))
+                + (documentPath == null ? "-" : "+" + part(documentPath))
+                + (attachmentIdentity == null ? "-" : "+" + part(attachmentIdentity));
+    }
+
     private static String part(String value) {
         return value.length() + ":" + value;
     }

@@ -126,7 +126,7 @@ fn streamed_answer_case(stop: bool) {
             rpc,
             json!({}),
         )
-        .and_then(|output| finish(&worker_state, &run, &output));
+        .and_then(|(output, _)| finish(&worker_state, &run, &output));
         (run, outcome)
     });
 
@@ -322,7 +322,7 @@ executable_path = {:?}
             rpc,
             json!({"input": []}),
         )
-        .and_then(|completed| finish(&state, &run, &completed))
+        .and_then(|(completed, _)| finish(&state, &run, &completed))
     });
     let phase = Arc::new(WorkerPhase::default());
     app.agents.active.lock().unwrap().insert(
@@ -537,7 +537,8 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             "fixture-thread".into(),
             rpc,
             json!({}),
-        );
+        )
+        .map(|(answer, _)| answer);
         if let Ok(completed) = &outcome {
             let guard = state.writer().unwrap();
             let saved = persistence::load(&guard.store.connection, &run.run_id)
@@ -1200,7 +1201,7 @@ fn async_answers_queued_during_capacity_retry_continue_without_replaying_deliver
     let worker_run = run.clone();
     let worker = std::thread::spawn(move || {
         let mut run = worker_run;
-        let completed = drive_turn(
+        let (completed, _) = drive_turn(
             &state,
             &mut run,
             &capture,
@@ -1444,7 +1445,8 @@ fn capacity_retry_case(mode: &str) {
             thread.into(),
             rpc,
             params,
-        );
+        )
+        .map(|(answer, _)| answer);
         (run, outcome)
     });
     wait_for(|| {

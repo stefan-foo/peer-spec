@@ -27,6 +27,8 @@
     return node;
   }
 
+  const phoneActions = element("div", "passage-start");
+
   function iconButton(className, label, path) {
     const button = element("button", className);
     button.type = "button";
@@ -598,7 +600,7 @@
     ui.back.hidden = true;
     ui.thread.hidden = true;
     ui.list.hidden = false;
-    ui.list.replaceChildren();
+    ui.list.replaceChildren(phoneActions);
     let focusTarget = ui.title;
     for (const thread of [...threads].reverse()) {
       const row = element("button", "passage-thread-entry");
@@ -633,7 +635,7 @@
   }
 
   window.PeerSpecPassages = {
-    open, close, showList,
+    open, close, showList, phoneActions,
     get isOpen() { return Boolean(ui?.dialog.open); },
     get hasThreads() { return threads.size > 0; },
   };

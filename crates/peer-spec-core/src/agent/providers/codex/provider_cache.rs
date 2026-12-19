@@ -292,7 +292,7 @@ impl ProviderCache {
         ))
     }
 
-    fn executable_identity(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {
+    pub(super) fn executable_identity(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {
         self.digests.identity(path, "Codex")
     }
 
@@ -303,7 +303,7 @@ impl ProviderCache {
 }
 
 /// See the module documentation.
-fn configuration_digest(switches: &SessionSwitches) -> Result<String, WorkbenchError> {
+pub(super) fn configuration_digest(switches: &SessionSwitches) -> Result<String, WorkbenchError> {
     let value = serde_json::json!({
         "integrations": policy::integration_overrides(switches),
         "skill_roots": if switches.skills_enabled {

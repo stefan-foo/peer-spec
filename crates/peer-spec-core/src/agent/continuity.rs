@@ -350,35 +350,67 @@ pub(super) fn forkable(
         )
         .optional()?;
     match bound {
-        Some((context_id, thread_id)) if !unusable(connection, &context_id, None)? => {
+        Some((context_id, thread_id))
+            if !unusable(
+                connection,
+                Owner::Discussion(conversation_id),
+                &context_id,
+                None,
+            )? =>
+        {
             Ok(Some(thread_id))
         }
         _ => Ok(None),
     }
 }
 
+/// A resumable context belongs to one discussion or to a specification's shared worker.
+pub(super) enum Owner<'a> {
+    Discussion(&'a str),
+    Worker(&'a str),
+}
+
 /// Whether `context_id` cannot take the turn of `run_id` (Compact now: `None`, no run) and is
 /// replaced instead of refusing it: its bound session uses an obsolete containment policy,
 /// an uncertain delivery from an ended run fences it (that run will never acknowledge), or
-/// its provider refused the latest other run that worked in it
+/// its provider refused another run that worked in it
 /// ([`AgentRun::context_refused`]). A fence of a run still in progress, or of `run_id` itself, is
 /// not judged here: [`load`] refuses it.
 pub(super) fn unusable(
     connection: &Connection,
+    owner: Owner<'_>,
     context_id: &str,
     run_id: Option<&str>,
 ) -> Result<bool, WorkbenchError> {
+    // A revision or retry is inserted after jobs it runs before. Insertion order cannot
+    // establish which turn last used this context. A refusal retires the context ID, so
+    // check all its runs, scoped by the owner's index to avoid scanning unrelated history.
+    let (runs, owner_id) = match owner {
+        Owner::Discussion(id) => ("agent_runs r WHERE r.conversation_id=?4", id),
+        Owner::Worker(id) => (
+            "editing_jobs j JOIN agent_runs r ON r.id=j.id
+             WHERE j.specification_id=?4 AND j.mode='SingleWorker'",
+            id,
+        ),
+    };
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_continuity WHERE context_id=?1
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_continuity WHERE context_id=?1
                  AND provider_thread_id IS NOT NULL AND policy_version >= 1 AND policy_version < ?3)
              OR EXISTS(SELECT 1 FROM agent_continuity c JOIN agent_runs r ON r.id=c.pending_run_id
                  WHERE c.context_id=?1 AND c.pending_run_id IS NOT ?2
                      AND json_extract(r.snapshot,'$.status')
                          NOT IN ('Queued','Preparing','Running','WaitingForAnswers','Applying'))
-             OR COALESCE((SELECT COALESCE(json_extract(snapshot,'$.context_refused'),0)
-                 FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1 AND id IS NOT ?2
-                 ORDER BY ordinal DESC LIMIT 1),0)",
-        params![context_id, run_id, policy::CONTAINMENT_POLICY_VERSION],
+             OR EXISTS(SELECT 1 FROM {runs} AND r.id IS NOT ?2
+                 AND json_extract(r.snapshot,'$.context_id')=?1
+                 AND json_extract(r.snapshot,'$.context_refused')=1)"
+        ),
+        params![
+            context_id,
+            run_id,
+            policy::CONTAINMENT_POLICY_VERSION,
+            owner_id
+        ],
         |row| row.get(0),
     )?)
 }

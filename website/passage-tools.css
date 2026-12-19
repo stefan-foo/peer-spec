@@ -67,6 +67,21 @@
 @media (hover: none), (pointer: coarse) {
   .passage-dismiss { opacity: 1; transform: scale(1); }
 }
+/* Keep the tools in the page gutter until it can fit the horizontal toolbar. */
+@media (45rem <= width < 114rem) and (pointer: fine) {
+  [data-passage-controls] { right: calc(var(--gutter) / 2); translate: 50% 0; }
+  .passage-buttons { flex-direction: column; }
+  .passage-buttons button[data-passage-mode] { writing-mode: vertical-rl; min-width: 24px; padding: .54rem 0; }
+  .passage-buttons kbd { writing-mode: horizontal-tb; }
+  .passage-instruction, .passage-cue {
+    writing-mode: vertical-rl; white-space: nowrap; padding: 0; background: transparent;
+    bottom: calc(100% + 1.75rem); right: 50%; translate: 50% 0;
+  }
+  .passage-cue i { transform: translateX(-.3rem); }
+  [data-passage-controls] .passage-dismiss {
+    top: calc(3px - 2 * var(--radius)); right: calc(50% - var(--radius));
+  }
+}
 @media (pointer: coarse) {
   .passage-buttons button[data-passage-mode], #passage-balloon button[data-recipient] { min-height: 44px; }
 }
@@ -89,6 +104,8 @@
   body:has(#passage-balloon:not([hidden])) [data-passage-controls] { display: none; }
 }
 @media (max-width: 44.99rem), (pointer: coarse) and (orientation: landscape) and (max-width: 60rem) and (max-height: 30rem) {
+  [data-passage-controls]:not([data-picking]) { display: none; }
+  body:has([data-passage-controls]:not([data-picking])) .site-footer { padding-bottom: 1.1rem; }
   [data-passage-controls] {
     inset: auto 0 var(--phone-nav-height) 0;
     padding: 0 max(.5rem, env(safe-area-inset-right)) 0 max(.5rem, env(safe-area-inset-left));
@@ -98,5 +115,5 @@
   [data-passage-controls][data-picking] .passage-instruction {
     position: static; order: 1; width: auto; margin-inline-start: .4rem; background: transparent;
   }
-  html:has([data-passage-controls]:not([hidden])) { scroll-padding-bottom: calc(var(--phone-nav-height) + 45px); }
+  html:has([data-passage-controls][data-picking]) { scroll-padding-bottom: calc(var(--phone-nav-height) + 45px); }
 }

@@ -21,6 +21,7 @@ pub(in crate::agent) mod compaction;
 mod diagnostics;
 pub(in crate::agent) mod executable;
 pub(in crate::agent) mod limits;
+pub(in crate::agent) mod live;
 pub(in crate::agent) mod opening;
 pub(in crate::agent) mod output_items;
 pub(in crate::agent) mod policy;

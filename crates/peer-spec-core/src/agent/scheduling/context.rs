@@ -32,7 +32,12 @@ pub(crate) fn worker_context(
     let desired = serde_json::to_string(configuration)?;
     let (context,saved):(Option<String>,Option<String>)=state.store.connection.query_row("SELECT worker_context_id,worker_configuration FROM editing_specs WHERE specification_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let unusable = match &context {
-        Some(current) => continuity::unusable(&state.store.connection, current, Some(run_id))?,
+        Some(current) => continuity::unusable(
+            &state.store.connection,
+            continuity::Owner::Worker(&id),
+            current,
+            Some(run_id),
+        )?,
         None => false,
     };
     let saved_provider = saved

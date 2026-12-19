@@ -200,6 +200,7 @@
 #passage-drawer-send:disabled { background: #e3e6ea; color: #87919c; }
 #passage-drawer-send:enabled:hover { background: #1455a1; }
 .passage-thread-list { padding: .35rem .7rem; }
+.passage-start { display: none; }
 .passage-list-empty { padding: .65rem .4rem; color: #52606e; }
 .passage-thread-entry {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: .18rem; width: 100%; padding: .65rem .5rem;
@@ -233,6 +234,14 @@
   }
   #passage-drawer[data-passage-presentation="drawer"] .passage-drawer-surface { border: 0; box-shadow: none; }
   #passage-drawer .passage-thread-list { overflow-y: auto; overscroll-behavior: contain; }
+  .passage-start { display: flex; flex-wrap: wrap; gap: .75rem; padding: .75rem .4rem 1rem; }
+  .passage-start p { width: 100%; color: #52606e; }
+  .passage-start button {
+    min-height: 44px; padding: .45rem 1rem; border: 1px solid #b8c1cb; border-radius: 5px;
+    font: 600 .94rem var(--sans); background: white; color: var(--deep);
+  }
+  .passage-start button:active { background: #e2e7ec; }
+  .passage-list-empty, .passage-restore-tools { display: none; }
   #passage-drawer[data-passage-presentation="inline"] { max-height: calc(var(--drawer-space) - 16px); }
   #passage-drawer .page-controls {
     inset: calc(var(--passage-top, 0px) + var(--drawer-space)) 0 auto;

@@ -35,6 +35,7 @@ fn streams_attributes_usage_and_resumes_without_reposting_history() {
     };
     assert_eq!(observation.footprint_tokens, 42);
     assert_eq!(observation.session_cost.unwrap().amount, "0.01234");
+    let initialized = params_of(&provider, "initialize").len();
     let draft = provider
         .app
         .start_reply_draft(
@@ -63,6 +64,17 @@ fn streams_attributes_usage_and_resumes_without_reposting_history() {
         "{:?}",
         second.error
     );
+    assert_eq!(params_of(&provider, "initialize").len(), initialized);
+    assert!(params_of(&provider, "session/load").is_empty());
+    assert_eq!(params_of(&provider, "session/prompt").len(), 2);
+    provider
+        .app
+        .core
+        .opencode_processes()
+        .stop(&second.context_id);
+    follow_up(&provider, "Resume after the process has ended.");
+    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    assert_eq!(params_of(&provider, "initialize").len(), initialized + 1);
     assert!(
         provider
             .frames()
@@ -1448,7 +1460,13 @@ fn assert_peer_spec_server(server: &Value) {
 #[test]
 fn without_extensions_acp_sessions_carry_only_peer_specs_server() {
     let provider = FakeAgent::new(script(completed("OpenCode answer.")));
-    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    let first = answered(&provider);
+    assert_eq!(first.status, AgentRunStatus::Completed);
+    provider
+        .app
+        .core
+        .opencode_processes()
+        .stop(&first.context_id);
     follow_up(&provider, "Continue.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     let new = turn_sessions(&provider);
@@ -1502,7 +1520,13 @@ fn an_extension_gives_acp_sessions_its_server_and_note_once() {
         ".demo.yaml",
     );
     follow_up(&provider, "/flow:design Create a model.");
-    assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
+    let first = answered(&provider);
+    assert_eq!(first.status, AgentRunStatus::Completed);
+    provider
+        .app
+        .core
+        .opencode_processes()
+        .stop(&first.context_id);
     follow_up(&provider, "Continue.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
     let new = turn_sessions(&provider);
@@ -1570,22 +1594,22 @@ fn an_extension_command_restarts_the_acp_session_with_the_transcript() {
     assert!(prompts[1].contains("Design a model."), "{}", prompts[1]);
     follow_up(&provider, "Continue with the model.");
     assert_eq!(answered(&provider).status, AgentRunStatus::Completed);
-    assert_eq!(params_of(&provider, "session/load").len(), 1);
+    assert!(params_of(&provider, "session/load").is_empty());
+    assert_eq!(turn_sessions(&provider).len(), 2);
 }
 
 /// A message that begins with PeerSpec's `/design` or `/ask` reaches the agent with a lead-in
-/// first, so OpenCode never reads it as one of its own commands, and with the person's words. A
-/// turn starts the agent program once: readiness and models come from the program's identity and
-/// the turn's own session, not from a second discovery session per turn.
+/// first, so OpenCode never reads it as one of its own commands, and with the person's words.
+/// Both messages use one agent process without a separate discovery session.
 #[test]
-fn a_slash_message_reaches_the_model_and_a_turn_starts_one_agent_process() {
+fn slash_messages_reach_the_model_through_one_agent_process() {
     let provider = FakeAgent::new(script(completed("Designed.")));
+    let before = params_of(&provider, "initialize").len();
     for body in [
         "/design propose the look of the app",
         "/ask why is it slow?",
     ] {
         follow_up(&provider, body);
-        let before = params_of(&provider, "initialize").len();
         let run = answered(&provider);
         assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
         assert_eq!(

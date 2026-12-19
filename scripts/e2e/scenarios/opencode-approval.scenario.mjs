@@ -14,6 +14,7 @@ import {
   openCodeChunk,
   openCodeEnd,
   openCodePermission,
+  scriptFakeOpenCode,
 } from "./fake-provider.mjs";
 import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-project.mjs";
 import { fixtureSpecification, openDiscussionRow, TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
@@ -78,7 +79,7 @@ export async function run(app) {
   // Allow for this discussion: the second command of the turn runs without asking.
   // A core keeps one provider session per discussion, so this one opens another session id.
   const session = "oc-session-2";
-  await installFakeOpenCode(app, {
+  scriptFakeOpenCode(app, {
     session,
     prompt: [openCodeChunk("Checking twice.", session), openCodePermission("first", COMMAND, session)],
     rules: [

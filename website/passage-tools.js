@@ -36,6 +36,7 @@
   const hint = controls.querySelector(".passage-instruction");
   const modeButtons = [...controls.querySelectorAll("[data-passage-mode]")];
   const cue = controls.querySelector(".passage-cue");
+  const phoneWidth = window.PeerSpecNavigation.phoneWidth;
   history.hidden = false;
   const balloon = document.createElement("div");
   balloon.id = "passage-balloon";
@@ -178,7 +179,7 @@
 
   function open(range, recipient, kind = "selection") {
     const block = blockAt(range.startContainer);
-    const origin = modeFocus?.isConnected && !controls.hidden ? modeFocus : block;
+    const origin = modeFocus?.isConnected && !phoneWidth.matches && !controls.hidden ? modeFocus : block;
     modeFocus = null;
     const anchor = range.cloneRange();
     setMode(null);
@@ -195,15 +196,16 @@
       !node.closest(excluded) && !node.querySelector(readable) && node.getClientRects().length && node.textContent.trim());
   }
 
+  function cancelMode() {
+    setMode(null);
+    if (modeFocus) (phoneWidth.matches ? history : modeFocus).focus({preventScroll: true});
+    modeFocus = null;
+  }
+
   function toggleMode(recipient) {
     const selected = selectionRange() || tapped || (balloon.contains(document.activeElement) && offered);
     if (selected) return open(selected, recipient, selected === tapped ? "block" : "selection");
-    if (mode === recipient) {
-      setMode(null);
-      modeFocus?.focus({ preventScroll: true });
-      modeFocus = null;
-      return;
-    }
+    if (mode === recipient) return cancelMode();
     modeFocus = modeButtons.find(button => button.dataset.passageMode === recipient);
     setMode(recipient);
   }
@@ -214,16 +216,31 @@
     });
     button.addEventListener("click", () => toggleMode(button.dataset.passageMode));
   }
+  drawer.phoneActions.innerHTML = '<p>Choose a tool, then tap a passage to try the demo.</p>';
+  for (const recipient of Object.values(recipients)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.value = recipient;
+    button.textContent = recipient;
+    button.addEventListener("click", () => {
+      drawer.close();
+      setToolsDismissed(false);
+      toggleMode(recipient);
+      modeFocus?.focus({preventScroll: true});
+    });
+    drawer.phoneActions.append(button);
+  }
   controls.querySelector(".passage-dismiss").addEventListener("pointerdown", event => event.preventDefault());
   controls.querySelector(".passage-dismiss").addEventListener("click", () => {
     const focused = controls.contains(document.activeElement);
     modeFocus = null;
     cue.hidden = true;
-    setToolsDismissed(true);
+    if (phoneWidth.matches) setMode(null);
+    else setToolsDismissed(true);
     if (focused) history.focus({preventScroll: true});
   });
   history.addEventListener("click", () => {
-    if (window.PeerSpecNavigation.phoneWidth.matches && document.querySelector('#passage-drawer[open][data-passage-view="list"]')) {
+    if (phoneWidth.matches && document.querySelector('#passage-drawer[open][data-passage-view="list"]')) {
       drawer.close();
       history.focus({preventScroll: true});
       return;
@@ -315,10 +332,8 @@
         event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input,textarea,select,[contenteditable=true]")) return;
     const key = event.key;
     if (key === "Escape" && (mode || held || !balloon.hidden)) {
-      setMode(null);
+      cancelMode();
       dismissSelection();
-      modeFocus?.focus({ preventScroll: true });
-      modeFocus = null;
       return;
     }
     if (!balloon.hidden && key === "Tab" && !event.shiftKey && !balloon.contains(event.target)) {

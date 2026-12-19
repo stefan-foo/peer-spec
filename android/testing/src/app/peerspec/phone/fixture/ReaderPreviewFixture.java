@@ -104,7 +104,9 @@ final class ReaderPreviewFixture {
             staleRevision();
             navigationCancelsRead(false);
             navigationCancelsRead(true);
+            boolean returnedToSource = linkedDocumentHistory();
             markdownTableAndLinks(screenshots);
+            if (!returnedToSource) throw new IllegalStateException("Back lost the source document after switching tabs.");
             literalSource();
             passiveHtmlBoundary();
             passiveHtmlRendering();
@@ -199,6 +201,7 @@ final class ReaderPreviewFixture {
         AtomicReference<ImageSpan> span = new AtomicReference<>();
         onMain(() -> {
             TextView text = new TextView(app);
+            text.setTextColor(0xffe4e4e4);
             ((LinearLayout) field(app, "screen").get(app)).addView(text);
             Object doc = prepare.invoke(null, assetTag(sample.revision(), "Inline"), SPEC);
             List<?> jobs = bind(text, doc);
@@ -206,6 +209,10 @@ final class ReaderPreviewFixture {
                 throw new IllegalStateException("The local image did not become an inline region.");
             }
             span.set(singleSpan(text));
+            Object preview = span.get().getDrawable();
+            if (((android.graphics.Paint) field(preview, "paint").get(preview)).getColor() != text.getCurrentTextColor()) {
+                throw new IllegalStateException("Inline image fallback text ignored the reader appearance.");
+            }
             show.invoke(images, source(new AtomicInteger(), sample.revision()), jobs, 262_144);
         });
         awaitSpanState(span.get(), "image", "Valid inline thumbnail did not appear.");
@@ -266,6 +273,46 @@ final class ReaderPreviewFixture {
         });
     }
 
+    private boolean linkedDocumentHistory() throws Exception {
+        AtomicReference<Boolean> returned = new AtomicReference<>(false);
+        var worker = (java.util.concurrent.ThreadPoolExecutor) field(app, "network").get(app);
+        CountDownLatch release = new CountDownLatch(1);
+        worker.submit(() -> { release.await(); return null; });
+        try {
+            onMain(() -> {
+                Field saved = field(app, "saved");
+                Object original = saved.get(app);
+                var endpoint = saved.getType().getDeclaredConstructor(String.class, int.class, String.class);
+                endpoint.setAccessible(true);
+                try {
+                    saved.set(app, endpoint.newInstance("192.168.56.1", 37841, "ab".repeat(32)));
+                    Class<?> origin = field(app, "readerOrigin").getType();
+                    Field specification = origin.getField("SPECIFICATION");
+                    specification.setAccessible(true);
+                    accessible(app.getClass().getDeclaredMethod("showDocument", String.class, String.class,
+                            String.class, origin)).invoke(app, SPEC, "requirements.md", "Requirements",
+                                    specification.get(null));
+                    Class<?> link = app.getClassLoader().loadClass("app.peerspec.phone.ReaderLink");
+                    var target = link.getDeclaredConstructor(String.class, String.class, String.class);
+                    target.setAccessible(true);
+                    accessible(app.getClass().getDeclaredMethod("followReaderLink", link))
+                            .invoke(app, target.newInstance("tasks.md", "", null));
+                    accessible(app.getClass().getDeclaredMethod("selectDiscussions")).invoke(app);
+                    accessible(app.getClass().getDeclaredMethod("selectSpecifications")).invoke(app);
+                    ((View) field(app, "toolbarBack").get(app)).performClick();
+                    returned.set("requirements.md".equals(field(app, "currentDocument").get(app)));
+                } finally {
+                    clearScreen.invoke(app);
+                    saved.set(app, original);
+                }
+            });
+        } finally {
+            worker.getQueue().clear();
+            release.countDown();
+        }
+        return returned.get();
+    }
+
     private void markdownTableAndLinks(boolean screenshots) throws Exception {
         String table = "<table><thead><tr><th>Document</th><th>Destination</th><th>Review notes</th></tr></thead>"
                 + "<tbody><tr><td><a data-ps-doc=\"tasks.md\">Tasks</a></td>"
@@ -287,7 +334,7 @@ final class ReaderPreviewFixture {
             renderDocument.invoke(app, new JSONObject().put("revision", "markdown-fixture").put("html",
                     "<h1 id=\"h-0\">Review plan<span id=\"md-overview\"></span></h1>"
                     + "<p>Review the specification documents before closing the discussion.</p>" + table
-                    + "<p><a href=\"#md-review\">Jump to the review checklist</a></p>"
+                    + "<p><a href=\"#md-review\">Review checklist</a></p>"
                     + "<p>Read the proposal with the team.</p>".repeat(40)
                     + "<h2>Review checklist<span id=\"md-review\"></span></h2>"));
         });
@@ -312,13 +359,19 @@ final class ReaderPreviewFixture {
                 throw new IllegalStateException("Missing accessible reader toolbar actions.");
             }
             LinearLayout tabs = (LinearLayout) field(app, "workbenchTabs").get(app);
+            int visibleTabs = 0;
             for (int i = 0; i < tabs.getChildCount(); i++) {
-                TextView tab = (TextView) tabs.getChildAt(i);
-                if (tab.getLineCount() != 1 || tab.getContentDescription() == null
-                        || tab.getLayout().getEllipsisCount(0) != 0) {
-                    throw new IllegalStateException("The bottom navigation cut a destination label.");
+                View tab = tabs.getChildAt(i);
+                if (tab.getVisibility() == View.GONE) continue;
+                visibleTabs++;
+                int target = Math.round(48 * app.getResources().getDisplayMetrics().density);
+                if (!(tab instanceof android.widget.ImageButton icon) || icon.getDrawable() == null
+                        || tab.getContentDescription() == null || !tab.getContentDescription().equals(tab.getTooltipText())
+                        || tab.getHeight() < target || tab.getWidth() < target || !tab.isFocusable()) {
+                    throw new IllegalStateException("A navigation icon lost its label, focus or touch target.");
                 }
             }
+            if (visibleTabs != 2) throw new IllegalStateException("Expected two single-PC destinations.");
             android.widget.HorizontalScrollView scroll = (android.widget.HorizontalScrollView) reader.getChildAt(1);
             android.widget.TableLayout grid = (android.widget.TableLayout) scroll.getChildAt(0);
             android.widget.TableRow headers = (android.widget.TableRow) grid.getChildAt(0);
@@ -360,8 +413,9 @@ final class ReaderPreviewFixture {
             var back = content.getSpans(0, content.length(), android.text.style.ClickableSpan.class);
             if (back.length != 1) throw new IllegalStateException("Missing heading link after the table.");
             back[0].onClick(after);
-            if (((View) field(app, "screenScroll").get(app)).getScrollY() == 0) {
-                throw new IllegalStateException("The heading link did not scroll to its destination.");
+            View scroll = (View) field(app, "screenScroll").get(app);
+            if (scroll.canScrollVertically(1) || scroll.getScrollY() == 0) {
+                throw new IllegalStateException("The link selected earlier prose instead of the final heading.");
             }
         });
     }
@@ -511,7 +565,7 @@ final class ReaderPreviewFixture {
 
     private void navigationCancelsRead(boolean beforeAttachment) throws Exception {
         Method watchSocket = accessible(app.getClassLoader().loadClass("app.peerspec.phone.PhoneClient")
-                .getDeclaredMethod("watchSocket", Socket.class, CancellationSignal.class));
+                .getDeclaredMethod("watchSocket", Socket.class, CancellationSignal.class, int.class));
         CountDownLatch reading = new CountDownLatch(1), closed = new CountDownLatch(1), rendered = new CountDownLatch(1);
         CountDownLatch attach = new CountDownLatch(beforeAttachment ? 1 : 0);
         AtomicInteger staleCallbacks = new AtomicInteger();
@@ -519,13 +573,13 @@ final class ReaderPreviewFixture {
         try (Socket pending = new Socket() {
                  @Override public void close() throws IOException { super.close(); closed.countDown(); }
              }; Socket unrelated = new Socket()) {
-            ScheduledFuture<?> unrelatedDeadline = (ScheduledFuture<?>) watchSocket.invoke(null, unrelated, null);
+            ScheduledFuture<?> unrelatedDeadline = (ScheduledFuture<?>) watchSocket.invoke(null, unrelated, null, 30);
             try {
                 Object blocked = Proxy.newProxyInstance(app.getClassLoader(), new Class<?>[]{sourceType}, (p, m, args) -> {
                     CancellationSignal read = (CancellationSignal) args[3];
                     if (beforeAttachment) reading.countDown();
                     await(attach, "The replacement page did not open.");
-                    ScheduledFuture<?> deadline = (ScheduledFuture<?>) watchSocket.invoke(null, pending, read);
+                    ScheduledFuture<?> deadline = (ScheduledFuture<?>) watchSocket.invoke(null, pending, read, 30);
                     try {
                         reading.countDown();
                         await(closed, "The abandoned image socket stayed open.");

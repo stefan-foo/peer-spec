@@ -68,6 +68,11 @@ public final class NearbyRunner extends Instrumentation {
             }
             Context context = getTargetContext();
             String mode = args.getString("mode", "pair");
+            if ("photo-capture".equals(mode)) {
+                new PhotoCaptureFixture(this).run();
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if ("seed-recovery".equals(mode)) {
                 seedRecovery(context);
                 finish(Activity.RESULT_OK, result);
@@ -153,6 +158,31 @@ public final class NearbyRunner extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if ("thread-navigation".equals(mode)) {
+                assertThreadNavigation(app);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("chat-images".equals(mode)) {
+                new ImageFixture(this, app).run("true".equals(args.getString("screenshots")));
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("computer-store".equals(mode)) {
+                new ComputerStoreFixture(app).run();
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("switch-computer".equals(mode)) {
+                new SwitchComputerFixture(this, app).run("true".equals(args.getString("screenshots")));
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("work-review".equals(mode)) {
+                new WorkFixture(this, app).run("true".equals(args.getString("screenshots")));
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if ("connection-cancel".equals(mode)) {
                 assertConnectionCancellation(app);
                 finish(Activity.RESULT_OK, result);
@@ -173,9 +203,139 @@ public final class NearbyRunner extends Instrumentation {
             new CountDownLatch(1).await(15, TimeUnit.MINUTES);
             finish(Activity.RESULT_OK, result);
         } catch (Exception failure) {
-            result.putString("failure", failure.getClass().getSimpleName());
+            // Report test locations without exception messages, which may contain pairing data.
+            Throwable cause = failure;
+            while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+            result.putString("failure", cause.getClass().getSimpleName());
+            int frame = 0;
+            for (StackTraceElement site : cause.getStackTrace()) {
+                if (site.getClassName().startsWith("app.peerspec.phone.")) {
+                    result.putString("at" + frame++, site.getFileName() + ":" + site.getLineNumber());
+                    if (frame == 3) break;
+                }
+            }
             Log.e(TAG, "fixture-failed-" + failure.getClass().getSimpleName());
             finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+
+    private void assertThreadNavigation(Activity app) throws Exception {
+        var worker = (java.util.concurrent.ThreadPoolExecutor) field(app, "network").get(app);
+        CountDownLatch release = new CountDownLatch(1);
+        worker.submit(() -> { release.await(); return null; });
+        try {
+            ScrollView transcript = (ScrollView) field(app, "screenScroll").get(app);
+            onMain(() -> {
+                Field saved = field(app, "saved");
+                var endpoint = saved.getType().getDeclaredConstructor(String.class, int.class, String.class);
+                endpoint.setAccessible(true);
+                saved.set(app, endpoint.newInstance("192.168.56.1", 37841, "ab".repeat(32)));
+                Method thread = app.getClass().getDeclaredMethod("showThread", String.class, String.class,
+                        String.class, field(app, "threadListPosition").getType());
+                thread.setAccessible(true);
+                Method discuss = app.getClass().getDeclaredMethod("openDocumentDiscussion", String.class,
+                        String.class, String.class);
+                discuss.setAccessible(true);
+                field(app, "currentSpecification").set(app, "fixture-spec");
+                field(app, "currentDocument").set(app, "requirements.md");
+                discuss.invoke(app, "Discuss document", "Check this requirement", "requirements.md");
+                field(app, "currentDocument").set(app, null);
+                thread.invoke(app, "fixture-spec", null, "Start new chat", null);
+                if (!"requirements.md".equals(field(app, "composerDocumentPath").get(app))) {
+                    throw new IllegalStateException("Opening the draft from Discussions lost its document.");
+                }
+                thread.invoke(app, "fixture-spec", "fixture-chat", "Review changes", null);
+                JSONArray messages = new JSONArray();
+                for (int i = 1; i <= 28; i++) {
+                    messages.put(new JSONObject().put("ordinal", i).put("author", i % 2 == 1 ? "local-human" : "codex:test")
+                            .put("text", i % 2 == 1 ? "Which documents changed?" : "The requirements and the test plan."));
+                }
+                messages.getJSONObject(0).put("attachments", new JSONArray()
+                        .put(new JSONObject().put("name", "receipt.pdf").put("bytes", 42)));
+                Class<?> page = field(app, "latestPage").getType();
+                var snapshot = page.getDeclaredConstructor(long.class, Long.class, boolean.class);
+                snapshot.setAccessible(true);
+                Method render = app.getClass().getDeclaredMethod("renderMessages", JSONArray.class, page, boolean.class);
+                render.setAccessible(true);
+                render.invoke(app, messages, snapshot.newInstance(0L, 28L, false), false);
+                Method composer = app.getClass().getDeclaredMethod("renderComposer", String.class, String.class);
+                composer.setAccessible(true);
+                composer.invoke(app, "fixture-spec", "fixture-chat");
+                return null;
+            });
+            waitForIdleSync();
+            View jump = onMain(() -> {
+                transcript.scrollTo(0, 0);
+                return namedView(app, "Jump to latest message", true);
+            });
+            waitForIdleSync();
+            if ("true".equals(args.getString("screenshots"))) {
+                android.graphics.Bitmap image = getUiAutomation().takeScreenshot();
+                try (var output = new java.io.FileOutputStream(new java.io.File(app.getExternalCacheDir(), "thread.png"))) {
+                    image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output);
+                } finally { image.recycle(); }
+            }
+            onMain(() -> {
+                fullBounds(jump);
+                if (!transcript.canScrollVertically(1) || !jump.performClick() || transcript.canScrollVertically(1)
+                        || jump.isShown()) throw new IllegalStateException("Jump did not reach the latest message.");
+                transcript.scrollTo(0, 0);
+                if (!jump.isShown()) throw new IllegalStateException("Jump was unavailable after scrolling up.");
+                namedView(app, "receipt.pdf · " + android.text.format.Formatter.formatShortFileSize(app, 42), true);
+                assertApprovalStatus(app);
+                assertThreadLimit(app);
+                return null;
+            });
+        } finally {
+            worker.getQueue().clear();
+            release.countDown();
+        }
+    }
+
+    private void assertApprovalStatus(Activity app) throws Exception {
+        Method status = app.getClass().getDeclaredMethod("updateApprovalStatus", JSONObject.class);
+        status.setAccessible(true);
+        Field mode = field(app, "composerMode");
+        Method choose = app.getClass().getDeclaredMethod("chooseComposerMode", mode.getType(), String.class);
+        choose.setAccessible(true);
+        Field chat = mode.getType().getDeclaredField("CHAT");
+        Field agent = mode.getType().getDeclaredField("ANSWER_ONLY");
+        chat.setAccessible(true);
+        agent.setAccessible(true);
+        EditText draft = (EditText) field(app, "composerView").get(app);
+        View send = (View) field(app, "sendButton").get(app);
+        View notice = (View) field(app, "approvalNotice").get(app);
+        choose.invoke(app, agent.get(null), "approval-fixture");
+        draft.setText("Check the receipt.");
+        status.invoke(app, new JSONObject().put("commands_allowed", true));
+        if (send.isEnabled() || !notice.isShown()) throw new IllegalStateException("Auto-approval allowed a phone run.");
+        choose.invoke(app, chat.get(null), "approval-fixture");
+        if (!send.isEnabled() || notice.isShown()) throw new IllegalStateException("Auto-approval blocked Chat.");
+        choose.invoke(app, agent.get(null), "approval-fixture");
+        status.invoke(app, new JSONObject().put("commands_allowed", false));
+        if (!send.isEnabled() || notice.isShown() || !"Check the receipt.".contentEquals(draft.getText())) {
+            throw new IllegalStateException("PC policy refresh failed to restore the agent draft.");
+        }
+        draft.setText("");
+    }
+
+    private void assertThreadLimit(Activity app) throws Exception {
+        Method data = app.getClass().getDeclaredMethod("responseData", JSONObject.class);
+        Method show = app.getClass().getDeclaredMethod("showError", Exception.class, Runnable.class);
+        data.setAccessible(true);
+        show.setAccessible(true);
+        try {
+            data.invoke(app, new JSONObject().put("ok", false).put("error", "limit reached"));
+            throw new IllegalStateException("Accepted a rejected response");
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            if (!(error.getCause() instanceof java.io.IOException limit)) throw error;
+            show.invoke(app, limit, (Runnable) () -> { throw new AssertionError("Retried an oversized page"); });
+        }
+        namedView(app, "This exceeds the phone’s size limit. Open it on your PC.", false);
+        if (!"ONLINE".equals(field(app, "connectionState").get(app).toString())
+                || field(app, "reconnectCheck").get(app) != null
+                || ((android.view.ViewGroup) field(app, "statusActions").get(app)).getChildCount() != 1) {
+            throw new IllegalStateException("A message limit was treated as a network failure.");
         }
     }
 
@@ -186,7 +346,9 @@ public final class NearbyRunner extends Instrumentation {
         for (boolean systemBack : new boolean[]{false, true}) {
             runOnMainSync(() -> {
                 // Dispatch the second action in the same UI turn so a fast PC cannot finish first.
-                if (!namedView(app, "Connect to " + device, true).performClick()) throw new IllegalStateException("Saved PC is disabled.");
+                View connect = namedView(app, "Connect to " + device, true);
+                if (!connect.isEnabled()) throw new IllegalStateException("Saved PC is disabled.");
+                connect.performClick();
                 View progress = app.findViewById(progressId);
                 if (!(progress instanceof ProgressBar bar) || !bar.isShown() || !bar.isIndeterminate()) {
                     throw new IllegalStateException("Opening a saved PC did not show indeterminate progress.");
@@ -203,7 +365,7 @@ public final class NearbyRunner extends Instrumentation {
         }
     }
 
-    private static View namedView(Activity app, String label, boolean clickable) {
+    static View namedView(Activity app, String label, boolean clickable) {
         ArrayList<View> candidates = new ArrayList<>();
         app.getWindow().getDecorView().findViewsWithText(candidates, label,
                 View.FIND_VIEWS_WITH_TEXT | View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
@@ -219,15 +381,25 @@ public final class NearbyRunner extends Instrumentation {
 
     /** Exercise the actual composer layout with fixture speech states, independent of installed language packs. */
     private void assertDictationControls(Activity app) throws Exception {
-        Class<?> dictation = app.getClassLoader().loadClass("app.peerspec.phone.ComposerDictation");
-        Method request = dictation.getDeclaredMethod("recognitionRequest");
-        request.setAccessible(true);
-        Intent intent = (Intent) request.invoke(null);
-        if (intent.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, true)
-                || !android.speech.RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY.equals(
-                        intent.getStringExtra(android.speech.RecognizerIntent.EXTRA_ENABLE_FORMATTING))) {
-            throw new IllegalStateException("The speech request must ask for unmasked, formatted text");
+        var worker = (java.util.concurrent.ThreadPoolExecutor) field(app, "network").get(app);
+        CountDownLatch release = new CountDownLatch(1);
+        worker.submit(() -> { release.await(); return null; });
+        try {
+            onMain(() -> {
+                Field saved = field(app, "saved");
+                var endpoint = saved.getType().getDeclaredConstructor(String.class, int.class, String.class);
+                endpoint.setAccessible(true);
+                saved.set(app, endpoint.newInstance("192.168.56.1", 37841, "ab".repeat(32)));
+                return null;
+            });
+            checkRecordingFooter(app);
+        } finally {
+            worker.getQueue().clear();
+            release.countDown();
         }
+    }
+
+    private void checkRecordingFooter(Activity app) throws Exception {
         View mic = onMain(() -> {
             Class<?> position = app.getClassLoader().loadClass("app.peerspec.phone.MainActivity$DiscussionListPosition");
             Method showThread = app.getClass().getDeclaredMethod("showThread", String.class, String.class, String.class, position);
@@ -294,6 +466,63 @@ public final class NearbyRunner extends Instrumentation {
         idleState.setAccessible(true);
         Object idle = idleState.get(null);
         onMain(() -> { show.invoke(footer, idle); namedView(app, "Dictate", true); return null; });
+        waitForIdleSync();
+        checkDictationLanguages(app, mic);
+    }
+
+    private void checkDictationLanguages(Activity app, View mic) throws Exception {
+        Object dictation = onMain(() -> field(app, "dictation").get(app));
+        Method request = dictation.getClass().getDeclaredMethod("recognitionRequest");
+        request.setAccessible(true);
+        Intent intent = onMain(() -> (Intent) request.invoke(dictation));
+        if (intent.hasExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE)
+                || intent.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, true)
+                || !android.speech.RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY.equals(
+                        intent.getStringExtra(android.speech.RecognizerIntent.EXTRA_ENABLE_FORMATTING))) {
+            throw new IllegalStateException("Expected formatted device-language dictation.");
+        }
+        selectDictationLanguage(mic, "Serbian (srpski)");
+        onMain(() -> {
+            Intent serbian = (Intent) request.invoke(dictation);
+            if (!"sr-RS".equals(serbian.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))) {
+                throw new IllegalStateException("Serbian dictation must request sr-RS.");
+            }
+            // Exercise the real unavailable path without opening a microphone on a capable device.
+            if (!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
+                mic.performClick();
+                namedView(app, "On-device dictation is unavailable on this phone.", false);
+                if (field(app, "microphonePermissionOwner").get(app) != null) {
+                    throw new IllegalStateException("An unavailable recognizer requested microphone access.");
+                }
+            }
+            return null;
+        });
+        selectDictationLanguage(mic, "Device language");
+        Intent reset = onMain(() -> (Intent) request.invoke(dictation));
+        if (reset.hasExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE)) {
+            throw new IllegalStateException("Selecting device language kept the Serbian override.");
+        }
+    }
+
+    private void selectDictationLanguage(View mic, String language) throws Exception {
+        if (!onMain(mic::performLongClick)) throw new IllegalStateException("Missing microphone language menu.");
+        long deadline = SystemClock.elapsedRealtime() + 4_000;
+        do {
+            waitForIdleSync();
+            var root = getUiAutomation().getRootInActiveWindow();
+            if (root != null) {
+                for (var label : root.findAccessibilityNodeInfosByText(language)) {
+                    var row = label;
+                    while (row != null && !row.isClickable()) row = row.getParent();
+                    if (row != null && row.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
+                        waitForIdleSync();
+                        return;
+                    }
+                }
+            }
+            SystemClock.sleep(40);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new IllegalStateException("Missing dictation language " + language);
     }
 
     private void seedRecovery(Context context) {
@@ -470,6 +699,13 @@ public final class NearbyRunner extends Instrumentation {
         try {
             CountDownLatch laidOut = new CountDownLatch(1);
             onMain(() -> {
+                Field saved = field(app, "saved");
+                Constructor<?> endpoint = saved.getType().getDeclaredConstructor(String.class, int.class, String.class);
+                endpoint.setAccessible(true);
+                saved.set(app, endpoint.newInstance("192.168.56.1", 37841, "ab".repeat(32)));
+                field(app, "currentSpecification").set(app, "question-spec");
+                field(app, "currentDiscussion").set(app, "question-discussion");
+                field(app, "stoppableRun").set(app, "layout-run");
                 body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> laidOut.countDown());
                 render.invoke(app, question);
                 return null;
@@ -516,6 +752,35 @@ public final class NearbyRunner extends Instrumentation {
         }
     }
 
+    private void assertQuestionDraft(Activity app, JSONObject wire, Method render, View submit, String optionText)
+            throws Exception {
+        namedView(app, "Your agent has a question", false);
+        Object retained = app.onRetainNonConfigurationInstance();
+        var drafts = (java.util.Map<?, ?>) field(retained, "questionDrafts").get(retained);
+        EditText previous = (EditText) namedView(app, "Keep the wording.", false);
+        if (previous.isSaveEnabled() || !drafts.containsValue(field(app, "pendingQuestion").get(app))) {
+            throw new IllegalStateException("Rotation did not retain the answer in memory only.");
+        }
+        Method clear = app.getClass().getDeclaredMethod("clearScreen");
+        clear.setAccessible(true);
+        clear.invoke(app);
+        field(app, "currentDiscussion").set(app, "other-discussion");
+        render.invoke(app, wire);
+        if (submit.isEnabled() || ((RadioButton) namedView(app, optionText, false)).isChecked()) {
+            throw new IllegalStateException("Answers crossed discussion boundaries.");
+        }
+        clear.invoke(app);
+        field(app, "currentDiscussion").set(app, "question-discussion");
+        field(app, "stoppableRun").set(app, "newer-run");
+        render.invoke(app, wire);
+        previous.setText("Late input");
+        namedView(app, "Question from an earlier run", false);
+        namedView(app, "Keep the wording.", false);
+        if (!submit.isEnabled() || !((RadioButton) namedView(app, optionText, false)).isChecked()) {
+            throw new IllegalStateException("Navigation lost the answer draft.");
+        }
+    }
+
     /** Hold the transport queue and deliver replies explicitly to exercise slow and stale acknowledgments. */
     private void assertPendingAnswerDelivery(Activity app, JSONObject wire, Method render, LinearLayout body,
             View submit, String optionText) throws Exception {
@@ -525,12 +790,7 @@ public final class NearbyRunner extends Instrumentation {
         try {
             onMain(() -> {
                 field(app, "pollingActive").setBoolean(app, false);
-                Field saved = field(app, "saved");
-                Constructor<?> endpoint = saved.getType().getDeclaredConstructor(String.class, int.class, String.class);
-                endpoint.setAccessible(true);
-                saved.set(app, endpoint.newInstance("192.168.56.1", 37841, "ab".repeat(32)));
-                field(app, "currentSpecification").set(app, "question-spec");
-                field(app, "currentDiscussion").set(app, "question-discussion");
+                assertQuestionDraft(app, wire, render, submit, optionText);
                 Field pending = field(app, "pendingQuestion");
                 Object original = pending.get(app);
                 Method finish = app.getClass().getDeclaredMethod("finishQuestionSubmission", pending.getType(), String.class);
@@ -551,7 +811,8 @@ public final class NearbyRunner extends Instrumentation {
                 Object revised = pending.get(app);
                 finish.invoke(app, original, null);
                 finish.invoke(app, original, "Late failure");
-                if (pending.get(app) != revised || !namedView(app, optionText, false).isEnabled()) {
+                if (pending.get(app) != revised || !namedView(app, optionText, false).isEnabled() || submit.isEnabled()
+                        || !((java.util.Map<?, ?>) field(app, "questionDrafts").get(app)).isEmpty()) {
                     throw new IllegalStateException("An earlier reply changed the revised question.");
                 }
                 namedView(app, optionText, true).performClick();
@@ -559,7 +820,8 @@ public final class NearbyRunner extends Instrumentation {
                 answer.setText("Revised answer");
                 submit.performClick();
                 finish.invoke(app, revised, null);
-                if (pending.get(app) != null || body.getChildCount() != 0 || submit.isShown()) {
+                if (pending.get(app) != null || body.getChildCount() != 0 || submit.isShown()
+                        || !((java.util.Map<?, ?>) field(app, "questionDrafts").get(app)).isEmpty()) {
                     throw new IllegalStateException("Confirmed answers remained editable until the next poll.");
                 }
                 answer.setText("Late IME update");

@@ -32,8 +32,9 @@
         <a href="extensions.html" aria-current="page">Agents &amp; plugins</a>
       </div>
       <div class="nav-resources">
+        <a href="android.html">Android</a>
         <a href="research.html">Compare tools</a>
-        <a href="plugins.html">Docs</a>
+        <a href="docs.html">Docs</a>
         <a href="download.html" class="nav-download">Download</a>
       </div>
     </nav>
@@ -51,18 +52,18 @@
   <main id="main">
     <header class="page-lead wrap">
       <h1>Agents, skills and plugins</h1>
-      <p class="lede">Bring your own coding agent, your skills and the tools your team uses to work out requirements.</p>
+      <p class="lede">PeerSpec works with your existing coding agent. A skill gives the agent instructions for a recurring task. A plugin adds support for a file format or a check your team uses.</p>
     </header>
 
     <section class="feature-row wrap provider-study" id="providers" aria-labelledby="providers-title skills-title">
       <div class="feature-copy">
         <h2 id="providers-title">Agent providers</h2>
-        <p>Each contributor can connect their own agent through ChatGPT, OpenCode or Claude Code. The agent can check the repository and edit the specification. PeerSpec currently offers no subscriptions.</p>
+        <p>Each contributor installs their agent’s command-line tool separately and signs in with their own account. PeerSpec can <a href="docs.html#provider">connect to ChatGPT, Claude Code or OpenCode</a> to check the code and edit the specification. PeerSpec currently offers no subscriptions.</p>
         <figure class="capture provider-capture"><a href="assets/agent-connections.webp" aria-label="Enlarge provider settings"><img src="assets/agent-connections.webp" width="608" height="302" alt="ChatGPT enabled alongside Claude Code and OpenCode in provider settings."></a></figure>
       </div>
       <div class="feature-copy">
         <h2 id="skills-title">Use your own skills</h2>
-        <p>Skills are optional. Type <kbd>$</kbd> in a discussion to mention one of your agent’s skills.</p>
+        <p>Type <kbd>$</kbd> in a discussion to choose a skill. For instance, a review skill can tell your agent which parts of the code to check before suggesting a change.</p>
         <pre class="design-command"><code>$architecture-review Which handler retries a refund, and can a closed card reach it?</code></pre>
       </div>
     </section>

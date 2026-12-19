@@ -46,7 +46,7 @@ pub(in crate::agent) fn drive_turn(
     thread_id: String,
     start_id: u64,
     mut start_params: Value,
-) -> Result<output::FinalOutput, WorkbenchError> {
+) -> Result<(output::FinalOutput, Transport), WorkbenchError> {
     let may_retry = capacity_retry_available(state, run)?;
     run.status = AgentRunStatus::Running;
     let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
@@ -90,7 +90,7 @@ pub(in crate::agent) fn drive_turn(
     }
     session.work_steps.flush(state, &run.run_id)?;
     session.context_usage.flush(state, &run.run_id);
-    result
+    result.map(|answer| (answer, session.transport))
 }
 
 /// One automatic allowance belongs to the original action, including later manual admissions.
@@ -682,7 +682,6 @@ impl TurnSession {
         drop(guard);
         self.persisted();
         let completed = self.output.finish()?;
-        self.transport.terminate();
         Ok(Some(completed))
     }
 

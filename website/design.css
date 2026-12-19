@@ -17,6 +17,7 @@
 .prototype-mast { display: flex; align-items: center; min-height: 3rem; border-bottom: 1px solid var(--rule); }
 .prototype-mast .brand { font-size: 1rem; }
 .prototype-mast .brand img { width: 24px; height: 24px; }
+.prototype-hint { padding: .6rem 1rem; background: #edf0f1; color: var(--deep); font-size: .9rem; }
 .prototype-body {
   display: grid; grid-template-columns: minmax(0, .46fr) minmax(0, 1fr);
   gap: clamp(1.75rem, 4cqw, 4.2rem); padding-block: clamp(1.4rem, 4cqw, 2.6rem);

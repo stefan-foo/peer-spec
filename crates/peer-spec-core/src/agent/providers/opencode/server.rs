@@ -329,6 +329,13 @@ impl OpenCodeServers {
         Ok(lease)
     }
 
+    /// Share the version check's program identity with the ACP launch.
+    pub(super) fn program(&self, executable: &Path) -> Result<ProgramIdentity, WorkbenchError> {
+        self.digests.memoized(executable).ok_or_else(|| {
+            crate::agent::unavailable("OpenCode changed after its readiness check. Try again.")
+        })
+    }
+
     /// The version the program at `executable` reports, from `read` once per program identity.
     /// A failed read is not kept.
     pub(in crate::agent) fn version(

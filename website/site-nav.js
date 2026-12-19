@@ -4,8 +4,11 @@ const mast = siteMenu.parentElement;
 const pageControls = mast.querySelector(".page-controls");
 const homeLink = pageControls.querySelector(".phone-home");
 const discussionButton = pageControls.querySelector(".discussion-launcher");
-const compactWidth = window.matchMedia("(max-width: 66rem)");
+const compactWidth = window.matchMedia("(max-width: 72rem)");
 const phoneWidth = window.matchMedia("(max-width: 44.99rem), (pointer: coarse) and (orientation: landscape) and (max-width: 60rem) and (max-height: 30rem)");
+const menuHome = document.createElement("a");
+menuHome.href = homeLink.href;
+menuHome.textContent = "Home";
 
 homeLink.addEventListener("click", event => {
   if (!homeLink.hasAttribute("aria-current") || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -33,6 +36,8 @@ function fitMenu() {
   const compact = compactWidth.matches;
   const menuHadFocus = siteMenu.contains(document.activeElement);
   const controlHadFocus = pageControls.contains(document.activeElement) && document.activeElement;
+  if (compact && !homeLink.hasAttribute("aria-current")) siteMenu.querySelector(".nav-features").prepend(menuHome);
+  else menuHome.remove();
   if (pageControls.parentElement === mast) placePageControls();
   displayMenu(false);
   if (compact && menuHadFocus) menuButton.focus();

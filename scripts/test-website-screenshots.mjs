@@ -70,7 +70,10 @@ test("site screenshots and interactive design previews", async t => {
 
     async function point(selector) {
       return evaluate(`(() => {
-        const box = ${q(selector)}.getBoundingClientRect();
+        // The center of a wrapped link's bounding box can fall between its lines.
+        const boxes = [...${q(selector)}.getClientRects()].filter(box =>
+          box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth);
+        const box = boxes.sort((a, b) => b.width - a.width)[0];
         return {x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2,
           y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2};
       })()`);
@@ -298,6 +301,7 @@ test("site screenshots and interactive design previews", async t => {
       })()`);
       const bounds = await workspaceBounds();
       const origin = await open(workspace);
+      assert.match(await evaluate(q(workspace + " img") + ".currentSrc"), /workspace-overview[^/]*\.webp$/);
       assert.deepEqual(await workspaceBounds(), bounds, "Opening a screenshot keeps the page in place");
       assert.notEqual(await evaluate(q(workspace + " img") + ".currentSrc"), await evaluate(img + ".src"), "Open the full image from its thumbnail");
       await assertSize(false);
@@ -335,12 +339,52 @@ test("site screenshots and interactive design previews", async t => {
       await assertReturned(files, backgroundOrigin);
     });
 
+    await t.test("Docs opens the app guide, links to each task and enlarges real examples", async () => {
+      for (const width of [1440, 390]) {
+        touch = width === 390;
+        await send("Emulation.setDeviceMetricsOverride", {width, height: 844, deviceScaleFactor: 1, mobile: touch});
+        await send("Emulation.setTouchEmulationEnabled", {enabled: touch});
+        await navigate("index.html");
+        if (touch) await activate(await point(".menu-toggle"));
+        const docs = '#site-menu a[href="docs.html"]';
+        await until(() => evaluate(q(docs) + ".checkVisibility()"), "Docs is available in the main menu");
+        await activate(await point(docs));
+        await until(() => evaluate('location.pathname.endsWith("/docs.html") && document.readyState === "complete"'),
+          "Open the getting started guide");
+        assert.ok(await evaluate(`[...document.querySelectorAll("article section")].every(section =>
+          section.id && document.querySelector('.guide-index a[href="#' + section.id + '"]')?.checkVisibility())`),
+          "Every guide section has a visible shortcut");
+        assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Guide fits the window");
+        const review = '.guide-index a[href="#review"]';
+        await evaluate(q(review) + '.scrollIntoView({block: "center"})');
+        await activate(await point(review));
+        await until(() => evaluate('location.hash === "#review" && document.querySelector("#review:target h2").getBoundingClientRect().top < innerHeight / 2'),
+          "The review link lands on its heading");
+        const example = "#review figure a";
+        await until(() => evaluate(q(example + " img") + ".naturalWidth > 0"), "Review screenshot loads");
+        assert.equal(await evaluate(q(example + " img") + '.currentSrc.split("/").pop()'),
+          touch ? "guide-review-card.webp" : "guide-review-diff.webp");
+        const origin = await open(example, !touch);
+        await assertSize(false);
+        if (touch) await activate(await point(close));
+        else await press("Escape");
+        await assertReturned(example, origin);
+        const reference = '.guide-index a[href="plugin-api.html"]';
+        await evaluate(q(reference) + '.scrollIntoView({block: "center"})');
+        await activate(await point(reference));
+        await until(() => evaluate('location.pathname.endsWith("/plugin-api.html") && document.readyState === "complete"'),
+          "Keep the plugin reference accessible");
+        assert.ok(await evaluate(q('.guide-index a[href="docs.html"]') + ".checkVisibility()"));
+      }
+    });
+
     await t.test("mobile taps and pans an original, then opens a different responsive crop", async () => {
       touch = true;
       await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 780, deviceScaleFactor: 2, mobile: true});
       await send("Emulation.setTouchEmulationEnabled", {enabled: true});
       await navigate("index.html");
       const origin = await open(workspace);
+      assert.match(await evaluate(q(workspace + " img") + ".currentSrc"), /workspace-shipment-requirement\.webp$/);
       await activate(await point(zoom));
       await assertSize(true);
       const start = await evaluate(stage + ".scrollLeft");
@@ -355,6 +399,32 @@ test("site screenshots and interactive design previews", async t => {
       await assertSize(false);
       await activate({x: 195, y: 100});
       await assertReturned(workspace, origin);
+
+      const feature = '.feature-index a[href="android.html"]';
+      assert.equal(await evaluate(q('img[src*="android-guest-checkout"]')), null, "Keep the phone example off the homepage");
+      await evaluate(q(feature) + '.scrollIntoView({block: "center"})');
+      await activate(await point(feature));
+      await until(() => evaluate('location.pathname.endsWith("/android.html") && document.readyState === "complete"'),
+        "The homepage feature opens the Android page");
+      const android = 'main a[href="assets/android-guest-checkout.webp"]';
+      const phoneOrigin = await open(android);
+      assert.match(await evaluate(q(android + " img") + ".currentSrc"), /android-guest-checkout-detail\.webp$/);
+      assert.ok(await evaluate(`(() => {
+        const detail = ${q(android + " img")};
+        return detail.naturalWidth === Number(detail.getAttribute("width")) && detail.naturalHeight === Number(detail.getAttribute("height"));
+      })()`), "Reserve the correct space for the Android detail before it loads");
+      assert.deepEqual(await evaluate(`[${img}.naturalWidth, ${img}.naturalHeight]`), [1080, 2400], "Open the complete Android conversation");
+      await activate(await point(close));
+      await assertReturned(android, phoneOrigin);
+
+      const setup = 'main a[href="download.html#android"]';
+      await evaluate(q(setup) + '.scrollIntoView({block: "center"})');
+      await activate(await point(setup));
+      await until(() => evaluate('location.href.endsWith("/download.html#android") && document.querySelector("#android:target") !== null'),
+        "The pairing link opens Android setup on Download");
+      await send("Page.navigate", {url: new URL("#android", home).href});
+      await until(() => evaluate('location.pathname.endsWith("/android.html") && document.readyState === "complete"'),
+        "The old Android bookmark opens the dedicated page");
 
       await navigate("design.html#feedback-title");
       const review = 'main a[href="assets/homepage-design-request.webp"]';

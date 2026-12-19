@@ -11,7 +11,7 @@ User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one nav
 - [Settings and storage](settings-and-storage.md) — Appearance, the Settings page, reading and model settings, per-discussion choices, diagnostics, the data directory and storage maintenance.
 - [Extensions](extensions.md) — Installing, turning on and off and uninstalling extensions in Settings, the file viewers they add, program extensions (validators, agent tools and notes).
 - [Collaboration](collaboration.md) — The provider-independent capability switch and lifecycle, sharing a specification, joining one, people and roles, and attributed discussions.
-- [Remote control](phone-access.md) — Pair your Android phone over home Wi-Fi, read specifications and continue discussions using the agent on your PC.
+- [Remote control](phone-access.md) — Switch between paired PCs, discuss a passage with screenshots and review work on the selected PC from your Android phone.
 - [Installation and upgrade](installation-and-upgrade.md) — The Windows installer, installing a newer release over an existing one, and what uninstalling keeps.
 
 ## Validation commands

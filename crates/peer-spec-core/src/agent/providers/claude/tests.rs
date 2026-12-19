@@ -933,7 +933,7 @@ fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
         sent["message"]["content"][0],
         json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":crate::agent::providers::base64::encode(&shot)}})
     );
-    let folder = super::turn_folder::folder(claude.app.core.directory(), &run.context_id).unwrap();
+    let folder = super::turn_folder::folder(super::turn_folder::Provider::Claude, claude.app.core.directory(), &run.context_id).unwrap();
     let copy = folder
         .context
         .join("steering")

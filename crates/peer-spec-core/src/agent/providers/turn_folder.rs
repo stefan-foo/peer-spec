@@ -1,8 +1,7 @@
-//! The per-context folder of Claude Code turns (SPEC-026 D10): what a long-lived process is
-//! started with must outlive one run, so a Claude Code context gets stable paths instead of the
-//! run's own scratch and capture.
+//! A long-lived provider process needs a stable scratch and read-only turn folder.
+//! Keep them private to one provider and context. Each run retains its own evidence.
 //!
-//! Layout: `<data dir>/agent-workspaces/<context id>/claude-turn/`, beside the context's other
+//! Layout: `<data dir>/agent-workspaces/<context id>/<provider>-turn/`, beside the context's other
 //! workspaces:
 //!
 //! - `scratch/`: the turns' scratch (D3): `TMPDIR`/`TEMP`/`TMP`, an added folder and an `Edit`
@@ -10,10 +9,9 @@
 //!   reads it: it is never walked as part of a copy or a `new-specification` folder, so nothing
 //!   in it becomes part of a proposal.
 //! - `context/turn-context.json`: a copy of the current run's `turn-context.json`, written before
-//!   each turn from the run's capture, which stays the run's evidence and is not given to Claude
-//!   Code. The folder is added for reading only.
+//!   each turn from the run's capture. The folder is added for reading only.
 //! - `context/attachments/<run id>/`: a copy of the run's delivered attachments (the capture's
-//!   `attachments/` folder), so Claude Code's file tools can open the files the turn lists. A
+//!   `attachments/` folder), so the provider's file tools can open the files the turn lists. A
 //!   turn's copy stays with the context, because the session may open an earlier turn's file
 //!   later.
 //!
@@ -24,14 +22,17 @@ use crate::WorkbenchError;
 use crate::platform;
 use std::path::{Path, PathBuf};
 
-/// The folder's name inside the context's workspace folder.
-const FOLDER: &str = "claude-turn";
+/// Separate roots keep a provider switch from carrying over scratch files.
+pub(super) enum Provider {
+    Claude,
+    Codex,
+}
 /// The turn context file's name, in the capture and in `context/`.
 const TURN_CONTEXT: &str = "turn-context.json";
 /// The folder of delivered attachments, in the capture and in `context/`.
 const ATTACHMENTS: &str = "attachments";
 
-/// The stable paths of one context's Claude Code turns, canonical.
+/// The stable paths of one context's turns, canonical.
 pub(in crate::agent) struct TurnFolder {
     pub scratch: PathBuf,
     /// The folder added for reading that holds [`Self::turn_context`].
@@ -46,11 +47,16 @@ pub(in crate::agent) struct TurnFolder {
 /// without a turn's context (Compact now sends no turn).
 ///
 /// Errors: filesystem errors.
-pub(in crate::agent) fn folder(
+pub(super) fn folder(
+    provider: Provider,
     data_directory: &Path,
     context_id: &str,
 ) -> Result<TurnFolder, WorkbenchError> {
-    let root = crate::agent::workspace::context_directory(data_directory, context_id)?.join(FOLDER);
+    let name = match provider {
+        Provider::Claude => "claude-turn",
+        Provider::Codex => "codex-turn",
+    };
+    let root = crate::agent::workspace::context_directory(data_directory, context_id)?.join(name);
     let scratch = root.join("scratch");
     let context = root.join("context");
     std::fs::create_dir_all(&scratch)?;
@@ -69,12 +75,10 @@ pub(in crate::agent) fn folder(
 /// run's thread before the provider gets the turn.
 ///
 /// Errors: filesystem errors, and a capture without its turn context.
-pub(in crate::agent) fn prepare(
-    data_directory: &Path,
-    context_id: &str,
+pub(super) fn prepare(
+    mut folder: TurnFolder,
     capture: &Path,
 ) -> Result<TurnFolder, WorkbenchError> {
-    let mut folder = folder(data_directory, context_id)?;
     std::fs::copy(capture.join(TURN_CONTEXT), &folder.turn_context)?;
     let run = capture
         .parent()

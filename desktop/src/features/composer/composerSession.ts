@@ -308,6 +308,7 @@ export interface ComposerSnapshot {
   stopFailure: string | null;
   /** A stop request is in flight; the run's own state then settles it. */
   stopping: boolean;
+  /** Sending or taking a message back owns the draft until the core's new revision is shown. */
   posting: boolean;
   /** A submission whose outcome is not known is retained, so the next send can only replay it. */
   submissionPending: boolean;
@@ -400,7 +401,6 @@ export class ComposerSession {
   private cancelAutosave: (() => void) | null = null;
   private replaced = false;
   private frozen: FrozenSubmission | null = null;
-  private submitting = false;
   private stateRead: { promise: Promise<void>; again: boolean } | null = null;
   /** Turning the allowance off is unsaved: a state read before the save must not turn it back on. */
   private allowanceTurnedOff = false;
@@ -541,7 +541,7 @@ export class ComposerSession {
       head.revision > this.current.draft.revision &&
       !this.replaced &&
       !this.hasUnsaved() &&
-      !this.submitting &&
+      !this.current.posting &&
       !this.current.submissionPending &&
       this.current.pendingAttachments.length === 0 &&
       this.refinementOperation === null;
@@ -558,6 +558,8 @@ export class ComposerSession {
       loaded: true,
       unsaved: false,
       saveFailure: null,
+      refinement: { kind: "idle" },
+      refinementFailure: null,
       screenCanvas: null,
       to: preferences.to,
       model: preferences.model,
@@ -1188,8 +1190,7 @@ export class ComposerSession {
    * settled; the outcome is in the snapshot.
    */
   async submit(kind: SendKind = "default"): Promise<void> {
-    if (this.replaced || this.submitting || this.current.pendingAttachments.length > 0) return;
-    this.submitting = true;
+    if (this.replaced || this.current.posting || this.current.pendingAttachments.length > 0) return;
     this.cancelRunningRefinement();
     this.patch({
       posting: true,
@@ -1223,7 +1224,6 @@ export class ComposerSession {
       await this.submitFrozen();
     } finally {
       if (this.frozen?.identity === null) this.frozen = null;
-      this.submitting = false;
       this.patch({ posting: false, submissionPending: this.frozen !== null });
       this.scheduleSave();
     }
@@ -1445,27 +1445,10 @@ export class ComposerSession {
    * composer). The text is saved first, because the core appends to the saved revision. Returns
    * whether the follow-up was taken back; a refusal is shown as the composer's failure.
    */
-  async editFollowUp(followUp: FollowUp): Promise<boolean> {
-    if (this.current.posting || this.submitting) return false;
-    await this.save();
-    if (this.hasUnsaved()) {
-      this.patch({ failure: "The follow-up was not taken back: the draft could not be saved." });
-      return false;
-    }
-    try {
-      const head = await this.deps.api.editFollowUp(
-        followUp.id,
-        followUp.version,
-        this.draftId,
-        this.current.draft.revision,
-      );
-      await this.adoptHead(head);
-      this.patch({ failure: null });
-      return true;
-    } catch (error: unknown) {
-      this.patch({ failure: `The follow-up could not be edited: ${failureWording(error)}` });
-      return false;
-    }
+  editFollowUp(followUp: FollowUp): Promise<boolean> {
+    return this.takeBack("follow-up", (revision) =>
+      this.deps.api.editFollowUp(followUp.id, followUp.version, this.draftId, revision),
+    );
   }
 
   /**
@@ -1474,26 +1457,34 @@ export class ComposerSession {
    * first, as for {@link editFollowUp}. Returns whether the request was taken back; a refusal is
    * shown as the composer's failure.
    */
-  async takeBackQueued(job: EditingJob): Promise<boolean> {
-    if (this.current.posting || this.submitting) return false;
-    await this.save();
-    if (this.hasUnsaved()) {
-      this.patch({ failure: "The request was not taken back: the draft could not be saved." });
-      return false;
-    }
+  takeBackQueued(job: EditingJob): Promise<boolean> {
+    return this.takeBack("request", (revision) =>
+      this.deps.api.takeBackQueuedEdit(job.job_id, job.version, this.draftId, revision),
+    );
+  }
+
+  /** Keep the input read-only while the core appends to the saved text and we project its reply. */
+  private async takeBack(
+    kind: "follow-up" | "request",
+    withdraw: (revision: number) => Promise<Draft>,
+  ): Promise<boolean> {
+    if (this.replaced || this.current.posting || this.current.submissionPending) return false;
+    this.patch({ posting: true });
     try {
-      const head = await this.deps.api.takeBackQueuedEdit(
-        job.job_id,
-        job.version,
-        this.draftId,
-        this.current.draft.revision,
-      );
-      await this.adoptHead(head);
+      if (this.refinementOperation !== null) this.cancelRefinement();
+      await this.save();
+      if (this.hasUnsaved()) {
+        this.patch({ failure: `The ${kind} was not taken back: the draft could not be saved.` });
+        return false;
+      }
+      await this.adoptHead(await withdraw(this.current.draft.revision));
       this.patch({ failure: null });
       return true;
     } catch (error: unknown) {
-      this.patch({ failure: `The request could not be edited: ${failureWording(error)}` });
+      this.patch({ failure: `The ${kind} could not be edited: ${failureWording(error)}` });
       return false;
+    } finally {
+      this.patch({ posting: false });
     }
   }
 
@@ -1502,7 +1493,13 @@ export class ComposerSession {
     this.repairTitle = null;
     const projection = await this.projectSource(head.body);
     this.edits += 1;
-    this.patch({ draft: head, projection, unsaved: false });
+    this.patch({
+      draft: head,
+      projection,
+      unsaved: false,
+      refinement: { kind: "idle" },
+      refinementFailure: null,
+    });
   }
 
   /** A committed submission: the cleared draft, then whoever shows the discussion refreshes it. */

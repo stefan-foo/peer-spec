@@ -314,13 +314,22 @@ export const openCodeEnd = { emit: { id: 5, result: { stopReason: "end_turn" } }
  * one slash-named model and a mode selector that echo what is set) and saves it as the app's OpenCode,
  * `enabled` or off. `prompt` are the steps that answer `session/prompt` (without them the turn ends at
  * once); `rules` come before the standard ones, for replies to the agent's own requests
- * (`{ reply: true, id, when, steps }`). `session` is the id of the session it opens (a core keeps one provider session per conversation, so a scenario that starts a second discussion with another script names another; the steps name it too). `asDefault` also makes its model the Settings default. Installing again replaces the script of the next process.
+ * (`{ reply: true, id, when, steps }`). `session` is the id of the session it opens. `asDefault`
+ * also makes its model the Settings default. Use scriptFakeOpenCode for another discussion.
  */
-export async function installFakeOpenCode(app, { prompt = [openCodeChunk("OpenCode answer."), openCodeEnd], rules = [], enabled = true, asDefault = false, session = OPENCODE_SESSION } = {}) {
+export async function installFakeOpenCode(app, { enabled = true, asDefault = false, ...script } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(targetDirectory(), "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new StepFailure("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "opencode.exe");
   copyFileSync(fake, executable);
+  scriptFakeOpenCode(app, script);
+  await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled, executable_path: executable } });
+  if (asDefault) await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE_CHOICE.model, reasoning_effort: OPENCODE_CHOICE.reasoning_effort } });
+  return executable;
+}
+
+/** Script the next ACP process without overwriting a running discussion's executable. */
+export function scriptFakeOpenCode(app, { prompt = [openCodeChunk("OpenCode answer."), openCodeEnd], rules = [], session = OPENCODE_SESSION }) {
   const catalog = { sessionId: session, configOptions: [
     { id: "model", type: "select", currentValue: "anthropic/claude-sonnet-4-6", options: [{ value: "anthropic/claude-sonnet-4-6", name: "Anthropic / Claude Sonnet" }] },
     { id: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
@@ -333,9 +342,6 @@ export async function installFakeOpenCode(app, { prompt = [openCodeChunk("OpenCo
     { method: "session/set_config_option", steps: [{ respond: { configOptions: [{ id: "${/params/configId}", currentValue: "${/params/value}" }] } }] },
     { method: "session/prompt", steps: prompt },
   ] }));
-  await invoke(app.window, "save_provider_program", { provider: "opencode", program: { enabled, executable_path: executable } });
-  if (asDefault) await invoke(app.window, "configure_agent", { defaults: { model: OPENCODE_CHOICE.model, reasoning_effort: OPENCODE_CHOICE.reasoning_effort } });
-  return executable;
 }
 
 /** The choice of the fake OpenCode 2.x server's one model, for `ask`. */
