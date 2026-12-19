@@ -177,11 +177,11 @@ pub enum LimitsFailureKind {
     NotInstalled,
     /// The provider could not start, rejected a request or did not answer in time.
     ProviderFailed,
-    /// The provider answered in a shape Peer Spec does not read.
+    /// The provider answered in a shape PeerSpec does not read.
     Malformed,
 }
 
-/// The latest refresh's failure. `detail` is bounded and redacted and is built from Peer Spec's
+/// The latest refresh's failure. `detail` is bounded and redacted and is built from PeerSpec's
 /// own messages, never from a response body, so it holds no credential, token or e-mail.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -371,7 +371,7 @@ impl ProviderLimitsStore {
         let mut entries = recover_lock(&self.entries);
         if self.closed.load(Ordering::Relaxed) {
             return Err(WorkbenchError::Closed(
-                "Peer Spec is closing; account limits were not refreshed.".into(),
+                "PeerSpec is closing; account limits were not refreshed.".into(),
             ));
         }
         let entry = entries.entry(provider).or_default();
@@ -589,7 +589,7 @@ impl Workbench {
         cancellation.check()?;
         if provider.usage().refresh_limits != UsageActionSupport::Available {
             return Err(WorkbenchError::InvalidInput(format!(
-                "{} limits are reported only during your own runs; Peer Spec does not read them separately.",
+                "{} limits are reported only during your own runs; PeerSpec does not read them separately.",
                 provider.display_name()
             )));
         }
@@ -631,7 +631,7 @@ impl Workbench {
                 if !settings.codex.enabled {
                     return Ok(failure(
                         LimitsFailureKind::Disabled,
-                        "Codex is turned off in Settings.",
+                        "ChatGPT is turned off in Settings.",
                     ));
                 }
                 let executable = match persistence::codex_executable(&settings.codex) {

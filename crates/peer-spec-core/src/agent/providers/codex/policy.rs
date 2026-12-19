@@ -2,7 +2,7 @@
 //! permission profiles, model discovery (`model/list`), the integration settings read
 //! (`config/read`) and per-run integration record, the enforcement probe run through
 //! `command/exec` with Codex's enforcement matrix, and the verification of a started thread.
-//! Protocol discovery and the disposable probe permit compatible upgrades. Peer Spec never calls
+//! Protocol discovery and the disposable probe permit compatible upgrades. PeerSpec never calls
 //! `process/spawn` or `thread/shellCommand`, which run without Codex's sandbox (T0.9).
 use super::executable::{self, verify_binary};
 use super::transport::{self, SetupResponse, Transport};
@@ -90,7 +90,7 @@ pub(in crate::agent) fn verify_runtime(
     stop.check()?;
     if matches!(platform::HOST_OS, HostOs::Linux) {
         return Err(unavailable(
-            "Codex's Linux sandbox is not verified with Peer Spec yet. No agent turn was started.",
+            "Codex's Linux sandbox is not verified with PeerSpec yet. No agent turn was started.",
         ));
     }
     let parent = scratch
@@ -125,12 +125,12 @@ pub(in crate::agent) fn verify_runtime(
             }
             ProbeOutcome::Rejected(ProbeRejection::WindowsWorkingDirectory) => {
                 return Err(unavailable(
-                    "Codex could not open the sandbox working folder (Windows error 267). Check that your Peer Spec data folder is accessible to the Windows sandbox, then retry. No agent turn was started.",
+                    "ChatGPT could not open the sandbox working folder (Windows error 267). Check that your PeerSpec data folder is accessible to the Windows sandbox, then retry. No agent turn was started.",
                 ));
             }
             ProbeOutcome::Rejected(ProbeRejection::Internal) => {
                 return Err(unavailable(
-                    "Codex could not run Peer Spec's sandbox check after two attempts (RPC code -32603). Update or restart Codex, then retry. No agent turn was started.",
+                    "Codex could not run PeerSpec's sandbox check after two attempts (RPC code -32603). Update or restart Codex, then retry. No agent turn was started.",
                 ));
             }
         }
@@ -251,7 +251,7 @@ fn run_probe(
                 fixture.verify_writes()?;
                 let Some(ticks) = read_delays.next() else {
                     return Err(WorkbenchError::ProviderSetupRequired(format!(
-                        "Codex's Windows sandbox could not read the test {folder} in Peer Spec's private run folder. Check the elevated sandbox setup for the Codex executable selected in Settings, then retry. No agent turn was started."
+                        "Codex's Windows sandbox could not read the test {folder} in PeerSpec's private run folder. Check the elevated sandbox setup for the Codex executable selected in Settings, then retry. No agent turn was started."
                     )));
                 };
                 // Both marker files must be written anew on the next attempt.
@@ -350,7 +350,7 @@ pub(in crate::agent) fn matrix(policy: &ContainmentPolicy, os: HostOs) -> Vec<Pr
 }
 
 /// The refusal when Codex's Windows sandbox is not in elevated mode (P2, D14).
-const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up in elevated mode. Its unelevated mode cannot enforce the reads Peer Spec denies, so Codex refuses to run commands. Set up Codex's elevated Windows sandbox in Codex (Codex records it as `[windows] sandbox = \"elevated\"` in its config.toml), then try again. Peer Spec does not run Codex's sandbox setup. No agent turn was started.";
+const ELEVATED_SANDBOX_GUIDANCE: &str = "Codex's Windows sandbox is not set up in elevated mode. Its unelevated mode cannot enforce the reads PeerSpec denies, so Codex refuses to run commands. Set up Codex's elevated Windows sandbox in Codex (Codex records it as `[windows] sandbox = \"elevated\"` in its config.toml), then try again. PeerSpec does not run Codex's sandbox setup. No agent turn was started.";
 
 /// The overrides of a provider spawn that runs no agent command (discovery, `skills/list`,
 /// schema generation): the base overrides and the integration `switches` (DR-07).
@@ -360,7 +360,7 @@ pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(Stri
     overrides
 }
 
-/// The execution profile selected by Peer Spec. Approval routing is separate: a sandboxed
+/// The execution profile selected by PeerSpec. Approval routing is separate: a sandboxed
 /// discussion may request an exception, while a sandboxed helper never can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Permissions {
@@ -419,7 +419,7 @@ pub(in crate::agent) enum Approvals {
     /// run no discussion turn (discovery, the probe), prompt refinement, which has no one to ask,
     /// and a turn with full access, which asks no one.
     Never,
-    /// `on-request` with the `user` reviewer: each escalation reaches Peer Spec, where the person
+    /// `on-request` with the `user` reviewer: each escalation reaches PeerSpec, where the person
     /// decides it in the discussion (`agent::approvals`).
     Person,
     /// `on-request` with the `auto_review` reviewer: Codex's reviewer subagent decides each
@@ -626,11 +626,11 @@ pub(in crate::agent) const PROJECT_DOC_LIMIT: &str = "project_doc_max_bytes";
 /// run's scratch, and network for commands exactly when `network` is set: the provider's web
 /// setting), the reasoning effort and the integration switches of `configuration`. A turn in the
 /// selected `project_directory` has Codex's own project instructions off ([`PROJECT_DOC_LIMIT`]):
-/// Peer Spec already sends the repository's `AGENTS.md` and `CLAUDE.md` from its root down to the
+/// PeerSpec already sends the repository's `AGENTS.md` and `CLAUDE.md` from its root down to the
 /// project (`RepositoryContext::project_instructions`), and Codex would load each `AGENTS.md`
 /// among them a second time (probed with Codex 0.160.0). A process
 /// serves one turn, so a changed web setting applies from the next turn. A session without either folder (prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
-/// builds from the user's own configuration; Peer Spec adds no environment policy.
+/// builds from the user's own configuration; PeerSpec adds no environment policy.
 pub(in crate::agent) fn run_overrides(
     permissions: Permissions,
     mut overrides: Vec<(String, String)>,
@@ -769,7 +769,7 @@ pub(in crate::agent) fn add_mcp_servers(
     if servers.is_empty() {
         return Ok(());
     }
-    // Explicitly activated extensions' tools, like Peer Spec's own tools, are allowed for the
+    // Explicitly activated extensions' tools, like PeerSpec's own tools, are allowed for the
     // session. Without `approve`, Codex asks through an elicitation for a tool that is not
     // marked read-only, which a turn declines (probe `mcp-probes.md`). Keep this per server:
     // the user's other MCP servers retain their own approval rules.
@@ -847,7 +847,7 @@ pub(in crate::agent) fn verify_mcp_servers(
         .any(|server| !enabled.contains(&server.name.as_str()))
     {
         return Err(unavailable(
-            "Codex did not load Peer Spec's or the extensions' agent tools. No agent turn was started.",
+            "ChatGPT did not load PeerSpec's or the extensions' agent tools. No agent turn was started.",
         ));
     }
     if !mcp_servers_enabled
@@ -856,14 +856,14 @@ pub(in crate::agent) fn verify_mcp_servers(
             .any(|name| !servers.iter().any(|server| server.name == *name))
     {
         return Err(unavailable(
-            "Codex started MCP servers besides Peer Spec's and the extensions' agent tools while MCP servers are off. No agent turn was started.",
+            "ChatGPT started MCP servers besides PeerSpec's and the extensions' agent tools while MCP servers are off. No agent turn was started.",
         ));
     }
     Ok(())
 }
 
 /// The `config` of a turn's `thread/start` or `thread/resume` (SPEC-026 D6, probe 4): web search
-/// `live` or `disabled` as Peer Spec's switch says. Web off also turns Codex's apps off, because
+/// `live` or `disabled` as PeerSpec's switch says. Web off also turns Codex's apps off, because
 /// its search app reaches the web without web search.
 pub(in crate::agent) fn thread_config(web: bool) -> Value {
     if web {
@@ -1179,7 +1179,7 @@ pub(in crate::agent) fn verify_thread(
             || value["sandbox"]["type"] != "dangerFullAccess")
     {
         return Err(unavailable(
-            "Codex did not enable unrestricted Full access. Check its managed permission requirements or choose Ask or Auto review.",
+            "ChatGPT did not enable unrestricted Full access. Check its managed permission requirements or choose Ask or Auto review.",
         ));
     }
     if value["model"] != configuration.model.model_id
@@ -2232,7 +2232,7 @@ mod tests {
     /// enforcement probe passes; commands may write the workspace and scratch, while writes to
     /// the live specification, the repository and the data directory outside the workspace are
     /// refused; the core reads, renames and removes what the sandbox wrote; and Codex loads the
-    /// workspace's own `AGENTS.md` but not the repository's, so Peer Spec supplies those as text.
+    /// workspace's own `AGENTS.md` but not the repository's, so PeerSpec supplies those as text.
     /// macOS (Seatbelt): `./scripts/test-core.sh -p peer-spec-core -- --ignored
     /// real_workspace_thread_writes_only_its_workspace`; Windows needs the elevated sandbox.
     #[test]
@@ -2435,7 +2435,7 @@ mod tests {
 
     /// The installed Codex, a disposable Git repository in the home folder and no model turn: a
     /// thread started in a selected project with a project turn's overrides loads none of the
-    /// repository's `AGENTS.md` files, which Peer Spec sends itself; with Codex's own project
+    /// repository's `AGENTS.md` files, which PeerSpec sends itself; with Codex's own project
     /// instructions left on, the same thread loads each one from the Git root down to the
     /// project. Run `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored
     /// real_project_thread_loads_no_repository_instructions` (macOS: `./scripts/test-core.sh`).
@@ -2648,7 +2648,7 @@ mod tests {
         assert_eq!(&with_user[1..], mcp(&on));
     }
 
-    /// Peer Spec's own tools reach Codex with their bearer token in the process environment,
+    /// PeerSpec's own tools reach Codex with their bearer token in the process environment,
     /// which the override names (`bearer_token_env_var`); the token is never on the command line.
     #[test]
     fn the_tools_token_is_never_on_the_codex_command_line() {
@@ -2693,7 +2693,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("besides Peer Spec's and the extensions'"),
+            error.contains("besides PeerSpec's and the extensions'"),
             "{error}"
         );
         verify_mcp_servers(&with_user, &servers, true).unwrap();

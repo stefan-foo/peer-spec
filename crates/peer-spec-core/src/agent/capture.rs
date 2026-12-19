@@ -75,7 +75,7 @@ pub(super) struct Capture {
     /// approval requests never take the discussion's allowed commands
     /// (`approvals::automatic_decision`).
     pub another_persons_request: bool,
-    /// Peer Spec's own tools (`agent::tools`, SPEC-035 D7), offered to a specification
+    /// PeerSpec's own tools (`agent::tools`, SPEC-035 D7), offered to a specification
     /// discussion's turn when its worker starts it; `None` for every other turn.
     pub peer_spec_tools: Option<McpServer>,
     /// What the context holds once this turn is acknowledged, set when
@@ -611,7 +611,7 @@ impl CapturedMessage {
         self.actor == crate::conversations::Actor::LocalHuman.to_stored()
     }
 
-    /// Whether Peer Spec itself wrote the message (the removed look-again pass, SPEC-024
+    /// Whether PeerSpec itself wrote the message (the removed look-again pass, SPEC-024
     /// REQ-185; stored messages keep their author).
     fn is_peer_spec(&self) -> bool {
         self.actor == crate::conversations::Actor::PeerSpec.to_stored()
@@ -619,7 +619,7 @@ impl CapturedMessage {
 
     /// Whether the message is an answer of the owner's own agent, which its context already
     /// holds (SPEC-026 D8). An answer whose owner was not recorded is not, nor an answer of an
-    /// ask beside the turn, which another context wrote, nor a message of Peer Spec.
+    /// ask beside the turn, which another context wrote, nor a message of PeerSpec.
     fn is_own_answer(&self) -> bool {
         !self.is_human()
             && !self.is_peer_spec()
@@ -651,8 +651,8 @@ impl CapturedPerson {
     }
 }
 
-/// Peer Spec as the author of a message or a request, as the agent reads it.
-const PEER_SPEC_AUTHOR: &str = "Peer Spec (the app)";
+/// PeerSpec as the author of a message or a request, as the agent reads it.
+const PEER_SPEC_AUTHOR: &str = "PeerSpec (the app)";
 
 /// A person as the agent reads them: the owner as "your user", by name when they chose one
 /// (`owner_name`).
@@ -746,7 +746,7 @@ fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
 /// addressed (`addressed_to`; `None`: the discussion) and who wrote in `messages`, in the order of
 /// their first message. Older captures without identities do not identify any present person.
 /// An automatic fix (`automatic_fix`, SPEC-031 §4a) is a turn of `trigger` whose request is Peer
-/// Spec's, so it is from Peer Spec.
+/// Spec's, so it is from PeerSpec.
 fn turn_people(
     owner_name: Option<&str>,
     addressed_to: Option<&CapturedPerson>,
@@ -1217,6 +1217,28 @@ fn legacy_access(access: Option<&CapturedAccess>, legacy_automatic_approval: boo
     }
 }
 impl FrozenInput {
+    /// Reasserts the phone boundary when dispatching a retained queued input. The original
+    /// capture may predate the phone policy, but its posted trigger receipt remains authoritative.
+    /// Preserve the historical specification write policy while capping provider permissions at
+    /// Ask so direct edits retain their existing acceptance boundary.
+    pub(super) fn force_phone_approval(&mut self) {
+        let specification_changes = match self.manifest.access {
+            Some(CapturedAccess::Current {
+                specification_changes,
+                ..
+            }) => specification_changes,
+            Some(CapturedAccess::Level(super::LegacyAccessLevel::ReviewChanges)) => {
+                Some(CapturedWritePolicy::Review)
+            }
+            Some(CapturedAccess::Level(_)) | None => None,
+        };
+        self.manifest.access = Some(CapturedAccess::Current {
+            mode: super::AgentMode::Ask,
+            specification_changes,
+        });
+        self.manifest.legacy_automatic_approval = false;
+    }
+
     /// The chat and authorship authority for a visual tool of this frozen turn.
     /// Never derives scope from the tool arguments or a current mutable discussion.
     pub(super) fn visual_tool_context(
@@ -2096,6 +2118,7 @@ pub(super) fn freeze(
         action_request,
         admission,
         true,
+        false,
     )
 }
 
@@ -2120,6 +2143,8 @@ struct OwnerInput {
 ///
 /// `in_discussion_context` is false for an ask beside the discussion's turn (`asks`), whose own
 /// new context has received nothing: its request is always the triggering message.
+/// `force_ask` is true only for the admitted phone boundary and overrides provider/discussion
+/// mode resolution before it validates the provider's approval mode.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn freeze_prepared(
     state: &WriterSection<'_>,
@@ -2130,7 +2155,16 @@ pub(super) fn freeze_prepared(
     action_request: (AgentActionIntent, &str),
     admission: Result<AdmissionContext, WorkbenchError>,
     in_discussion_context: bool,
+    force_ask: bool,
 ) -> Result<FrozenInput, WorkbenchError> {
+    // A retry or recovery may receive a fresh run id. Bind its policy to the immutable posted
+    // message receipt so a phone-origin request cannot acquire a desktop discussion's standing
+    // command approval on a later admission.
+    let force_ask = force_ask
+        || super::approvals::is_phone_origin_for_message(
+            &state.store.connection,
+            action_request.1,
+        )?;
     let conversation =
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
     let owner = conversation.owner()?;
@@ -2295,18 +2329,22 @@ pub(super) fn freeze_prepared(
     // request asks: their message may not run commands on this device unasked. That cap comes
     // first, so only the owner's own turn is refused for an auto review the model's provider
     // does not offer.
-    let settings = super::persistence::settings(&state.store)?;
-    let preferences = crate::conversations::preferences::for_conversation(
-        &state.store.connection,
-        conversation_id,
-    )?;
-    let provider = configuration.model.provider;
-    let access = if another_persons_request {
-        settings
-            .resolved(&preferences, provider)
-            .for_another_persons_request()
+    let access = if force_ask {
+        Access::new(super::AgentMode::Ask)
     } else {
-        settings.access(&preferences, provider)?
+        let settings = super::persistence::settings(&state.store)?;
+        let preferences = crate::conversations::preferences::for_conversation(
+            &state.store.connection,
+            conversation_id,
+        )?;
+        let provider = configuration.model.provider;
+        if another_persons_request {
+            settings
+                .resolved(&preferences, provider)
+                .for_another_persons_request()
+        } else {
+            settings.access(&preferences, provider)?
+        }
     };
     Ok(FrozenInput {
         submitted_at: Some(state.store.connection.query_row(
@@ -2462,7 +2500,7 @@ fn project_input(
 
 /// The refusal of a new turn in a removed (closed) project.
 fn reopen_project() -> WorkbenchError {
-    WorkbenchError::Conflict("Reopen this project before starting a new Codex turn.".into())
+    WorkbenchError::Conflict("Reopen this project before starting a new ChatGPT turn.".into())
 }
 
 /// Writes the run's capture (application-owned inputs: creation, refinement and review-comment
@@ -2507,7 +2545,7 @@ pub(super) fn build(
         }
         if storage_directory.starts_with(project) {
             return Err(WorkbenchError::Unavailable(
-                "Move Peer Spec’s data directory outside this project before starting its agent."
+                "Move PeerSpec’s data directory outside this project before starting its agent."
                     .into(),
             ));
         }
@@ -2702,7 +2740,7 @@ const MESSAGE_LEAD_IN: &str = "The person's message:";
 /// read a leading `/word` as one of their own commands (OpenCode over ACP then ends the turn
 /// without calling the model), so a prompt that starts with one (the person's `/design` or
 /// `/ask`, or any other slash) gets [`MESSAGE_LEAD_IN`] first. The person's words follow
-/// unchanged: Peer Spec's own command words stay, since the turn context and the design guide
+/// unchanged: PeerSpec's own command words stay, since the turn context and the design guide
 /// refer to them. Used for every turn's capture and for steered messages (`steering`).
 pub(super) fn provider_prompt(prompt: String) -> String {
     if prompt.trim_start().starts_with('/') {
@@ -2754,7 +2792,7 @@ pub(super) struct SessionPlace<'a> {
     /// The access the session's turn runs with. Full access is part of a context's
     /// boundary: turning it on or off replaces the provider's context, replaying the discussion.
     pub access: Access,
-    /// Peer Spec's own tools server of a specification discussion's context (SPEC-035 D7).
+    /// PeerSpec's own tools server of a specification discussion's context (SPEC-035 D7).
     pub peer_spec_tools: Option<&'a McpServer>,
 }
 
@@ -2774,7 +2812,7 @@ impl<'a> SessionPlace<'a> {
             .or(self.new_specification)
     }
 
-    /// The MCP servers of a session here: Peer Spec's own tools when offered (SPEC-035 D7), then
+    /// The MCP servers of a session here: PeerSpec's own tools when offered (SPEC-035 D7), then
     /// the extensions' servers rooted in its working directory (SPEC-031 §5); empty in a session
     /// that has neither.
     pub(super) fn mcp_servers(&self) -> Result<Vec<McpServer>, WorkbenchError> {
@@ -3953,6 +3991,56 @@ mod prompt_tests {
         );
     }
 
+    /// Remote phone admissions bypass a Full or auto-review default and freeze Ask before the
+    /// provider validates its approval mode, so approval cannot widen while the request is in
+    /// flight.
+    #[test]
+    fn phone_admission_override_is_always_ask() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        app.save_default_access(Access::FULL).unwrap();
+        let full = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &configuration,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        assert_eq!(full.identity().access(), Access::FULL);
+        let forced = {
+            let state = app.writer().unwrap();
+            let admission = AdmissionContext::prepare(state.core(), &fixture.conversation_id);
+            freeze_prepared(
+                &state,
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (AgentActionIntent::RequestEdit, &selected.id),
+                admission,
+                true,
+                true,
+            )
+            .unwrap()
+        };
+        assert_eq!(forced.identity().access(), Access::ASK);
+    }
+
     #[test]
     fn automatic_edit_approval_is_frozen_at_admission_and_informs_provider_context() {
         let fixture = ProposalFixture::new();
@@ -5125,8 +5213,8 @@ Later.
         };
         let (person_from, person_rest) = people(&person);
         let (fix_from, fix_rest) = people(&fix);
-        assert_ne!(person_from, "From Peer Spec (the app)");
-        assert_eq!(fix_from, "From Peer Spec (the app)");
+        assert_ne!(person_from, "From PeerSpec (the app)");
+        assert_eq!(fix_from, "From PeerSpec (the app)");
         assert_eq!(fix_rest, person_rest);
     }
 
@@ -5802,7 +5890,7 @@ Later.
         assert!(turn.prompt.contains(body));
     }
 
-    /// Peer Spec's own command words and any other leading slash get a lead-in, so no provider
+    /// PeerSpec's own command words and any other leading slash get a lead-in, so no provider
     /// reads the prompt as one of its commands; the person's words follow unchanged.
     #[test]
     fn a_prompt_never_starts_with_a_slash_and_keeps_the_persons_words() {

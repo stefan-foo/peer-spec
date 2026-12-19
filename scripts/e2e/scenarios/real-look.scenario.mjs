@@ -1,7 +1,7 @@
 // Real agents calling `look_at_design` (opt-in; runs only when named; paid model calls): in a
 // specification with a design, each installed provider is asked to look at the screen once and
 // describe it; the turn's work line must list "Image returned" with the stored picture of the
-// agent's copy. Proves the app's own launch of each provider reaches Peer Spec's tool server
+// agent's copy. Proves the app's own launch of each provider reaches PeerSpec's tool server
 // (SPEC-035 D7), which the fake providers do not. Run deliberately with `node scripts/e2e/run.mjs real-look`.
 // PEER_SPEC_E2E_REAL_PROVIDERS (default "claude,codex") picks the providers; PEER_SPEC_REAL_CLAUDE /
 // PEER_SPEC_REAL_CODEX override the executables and PEER_SPEC_REAL_CODEX_MODEL names Codex's model.

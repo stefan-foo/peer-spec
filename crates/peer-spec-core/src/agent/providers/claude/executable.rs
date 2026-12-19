@@ -165,7 +165,7 @@ pub(in crate::agent) fn refusal(state: &InstallState) -> WorkbenchError {
             "Claude Code is not signed in. Sign in through Claude Code itself (run claude auth login in a terminal), then try again. No agent turn was started.".to_owned()
         }
         InstallState::TooOld { minimum } => format!(
-            "This Claude Code is older than {minimum}, the oldest version Peer Spec supports. Update Claude Code, then try again. No agent turn was started."
+            "This Claude Code is older than {minimum}, the oldest version PeerSpec supports. Update Claude Code, then try again. No agent turn was started."
         ),
         InstallState::Unavailable { reason } => {
             format!("Claude Code could not be checked: {reason} No agent turn was started.")
@@ -191,7 +191,7 @@ fn check(
             InstallState::TooOld {
                 minimum: MINIMUM_VERSION.into(),
             },
-            not_read("this version is older than Peer Spec supports"),
+            not_read("this version is older than PeerSpec supports"),
         ));
     }
     // `auth status` exits 1 when signed out and still reports its JSON.
@@ -227,7 +227,7 @@ pub(in crate::agent) fn at_least(version: &str, minimum: &str) -> bool {
     matches!((check::version_parts(version), check::version_parts(minimum)), (Some(v), Some(m)) if v >= m)
 }
 
-/// The fields of `claude auth status` Peer Spec reads; every other field (the account's e-mail,
+/// The fields of `claude auth status` PeerSpec reads; every other field (the account's e-mail,
 /// organisation and folders) is skipped by the decoder and never held.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

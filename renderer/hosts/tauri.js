@@ -24,11 +24,11 @@
   const protocol = window.peerSpecProtocol;
   const origins = window.peerSpecTauriOrigins;
   if (!protocol || !protocol.frame || !protocol.hostMessages || !origins || typeof origins.asset !== "string") {
-    console.error("Peer Spec Tauri host: host-definitions.js did not define the renderer protocol and origins.");
+    console.error("PeerSpec Tauri host: host-definitions.js did not define the renderer protocol and origins.");
     return;
   }
   if (window.peerSpecHost) {
-    console.error("Peer Spec Tauri host: window.peerSpecHost is already defined.");
+    console.error("PeerSpec Tauri host: window.peerSpecHost is already defined.");
     return;
   }
 
@@ -47,14 +47,14 @@
 
   function send(kind, fields) {
     if (window.parent === window || typeof parentOrigin !== "string" || parentOrigin === "null") {
-      console.error(`Peer Spec Tauri host: no application window to send "${kind}" to.`);
+      console.error(`PeerSpec Tauri host: no application window to send "${kind}" to.`);
       return false;
     }
     try {
       window.parent.postMessage({ [versionKey]: protocol.protocolVersion, kind, ...fields }, parentOrigin);
       return true;
     } catch (error) {
-      console.error(`Peer Spec Tauri host: "${kind}" could not be sent: ${String(error && error.message ? error.message : error)}`);
+      console.error(`PeerSpec Tauri host: "${kind}" could not be sent: ${String(error && error.message ? error.message : error)}`);
       return false;
     }
   }
@@ -106,7 +106,7 @@
     const call = event.data;
     if (!call || typeof call !== "object" || call[versionKey] !== protocol.protocolVersion || call.kind !== "call"
         || !Number.isSafeInteger(call.id) || call.id < 0) {
-      console.error("Peer Spec Tauri host: a message from the application window is not a call envelope; it was ignored.");
+      console.error("PeerSpec Tauri host: a message from the application window is not a call envelope; it was ignored.");
       return;
     }
     const id = call.id;

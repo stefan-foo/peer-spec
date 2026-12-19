@@ -4,7 +4,7 @@
 //! - every open, removal and rename source refuses names that would leave the single-component
 //!   contract: separators (a backslash is a path separator to NT) and `:` (alternate data stream
 //!   syntax, which would open a hidden stream of the file);
-//! - every name Peer Spec creates additionally refuses names that other Windows programs cannot
+//! - every name PeerSpec creates additionally refuses names that other Windows programs cannot
 //!   open: reserved device names (`CON`, `NUL`, `COM1`, … with any extension), trailing dots or
 //!   spaces, the characters `<>"|?*` and control characters.
 //!

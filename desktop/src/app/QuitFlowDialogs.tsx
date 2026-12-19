@@ -96,7 +96,7 @@ export function QuitFlowDialogs() {
       // Quitting with nothing in flight is immediate; after a warning, stopping can take a while.
       return stage.warned ? (
         <ModalDialog
-          title={stage.purpose === "update" ? "Installing the update" : "Quitting Peer Spec"}
+          title={stage.purpose === "update" ? "Installing the update" : "Quitting PeerSpec"}
           onCancel={() => undefined}
           busy
           className="quit-dialog"
@@ -140,7 +140,7 @@ export function QuitFlowDialogs() {
         >
           <div className="dialog-form">
             <p className="dialog-note">
-              Keep Peer Spec open to retry saving.{" "}
+              Keep PeerSpec open to retry saving.{" "}
               {stage.purpose === "update" ? "Updating now" : "Quitting now"} discards unsaved changes.
             </p>
             <div className="dialog-actions">

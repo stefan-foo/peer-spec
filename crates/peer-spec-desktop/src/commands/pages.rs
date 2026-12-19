@@ -62,7 +62,14 @@ pub async fn print_design(
     let workbench = workbench(&launched)?;
     let label = crate::app_windows::new_page_window_label();
     let (file_name, page) = design_page(&workbench, &window, &view_id, &label)?;
-    let printed = print(app, capture.inner().clone(), label.clone(), &file_name, page).await;
+    let printed = print(
+        app,
+        capture.inner().clone(),
+        label.clone(),
+        &file_name,
+        page,
+    )
+    .await;
     if printed.is_err() {
         workbench.end_design_views_of_window(&label);
     }

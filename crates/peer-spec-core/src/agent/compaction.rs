@@ -114,7 +114,7 @@ impl CompactUnavailableReason {
                 WorkbenchError::Conflict("Your agent is already compacting its context.".into())
             }
             Self::ProviderCannotCompact { provider } => unavailable(&format!(
-                "{} cannot compact its context in Peer Spec.",
+                "{} cannot compact its context in PeerSpec.",
                 provider.display_name()
             )),
             Self::ContextCannotContinue => unavailable(
@@ -515,7 +515,7 @@ impl Workbench {
         // Compact resumes only compatible tools. A changed set needs a normal turn first,
         // which can restart the provider and replay the captured discussion.
         let extensions = capture::extensions_for_conversation(&self.core, conversation_id)?;
-        // A specification discussion's context has Peer Spec's own tools in every session, so
+        // A specification discussion's context has PeerSpec's own tools in every session, so
         // its compaction keeps the same servers (and Claude Code keeps its process).
         let peer_spec_tools = match &owner {
             DiscussionOwner::Specification { .. } => Some(

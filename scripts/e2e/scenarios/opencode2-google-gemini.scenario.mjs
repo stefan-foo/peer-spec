@@ -54,7 +54,7 @@ export async function run(app) {
   await copyCommand(window, "opencode auth login google");
   await window.waitForText("Google AI Studio");
   if (await window.evaluate(`document.querySelector(${JSON.stringify(`${DETAILS} input[type=password]`)}) !== null`)) {
-    throw new StepFailure("The OpenCode setup opened a key field inside Peer Spec.");
+    throw new StepFailure("The OpenCode setup opened a key field inside PeerSpec.");
   }
   await window.screenshot("01-google-setup");
 

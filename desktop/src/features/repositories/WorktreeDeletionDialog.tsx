@@ -34,7 +34,7 @@ export function WorktreeDeletionDialog({
             {target.root}
           </p>
           <p className="dialog-note">
-            Its Git branch and Peer Spec discussion history will be kept. The project will close.
+            Its Git branch and PeerSpec discussion history will be kept. The project will close.
           </p>
         </div>
         <div className="dialog-actions">

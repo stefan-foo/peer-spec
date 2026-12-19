@@ -180,6 +180,7 @@ export function ProjectPage({
           onPosted={onStarted}
         />
         <SpecificationList
+          key={project.id}
           specifications={project.specifications}
           marks={marks.marks}
           onOpen={onOpenSpecification}

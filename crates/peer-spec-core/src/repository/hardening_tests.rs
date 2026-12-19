@@ -90,7 +90,7 @@ impl Hostile {
         std::fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\n\tname = Peer Spec\n\temail = test@example.invalid\n[commit]\n\tgpgsign = false\n\
+                "[user]\n\tname = PeerSpec\n\temail = test@example.invalid\n[commit]\n\tgpgsign = false\n\
                  [filter \"global\"]\n\tclean = \"echo global-clean >> '{markers}'; cat\"\n\
                  \tsmudge = \"echo global-smudge >> '{markers}'; cat\"\n"
             ),
@@ -247,7 +247,7 @@ impl Drop for Hostile {
     }
 }
 
-/// Git without Peer Spec's policy, as a control. Returns Git's diagnostics on failure.
+/// Git without PeerSpec's policy, as a control. Returns Git's diagnostics on failure.
 fn unguarded(root: &Path, args: &[&str]) -> Result<(), String> {
     let output = Command::new("git")
         .arg("-C")

@@ -54,7 +54,7 @@ pub async fn postpone_update<R: Runtime>(
     Ok(updates.postpone(&app))
 }
 
-/// Saves whether Peer Spec checks for updates by itself (D8) on the mutation lane, then
+/// Saves whether PeerSpec checks for updates by itself (D8) on the mutation lane, then
 /// announces the saved value.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn set_automatic_update_checks<R: Runtime>(

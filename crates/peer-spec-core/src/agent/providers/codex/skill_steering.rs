@@ -62,7 +62,7 @@ impl Preparation {
                     if super::opening::selected_image_input(&models, &configuration.model)
                         == InputSupport::Unsupported
                     {
-                        return Err(images_unreadable("The selected Codex model"));
+                        return Err(images_unreadable("The selected ChatGPT model"));
                     }
                 }
                 if images || (!prepared.inputs.is_empty() && !protocol_verified) {

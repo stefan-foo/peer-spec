@@ -88,7 +88,7 @@ export async function run(app) {
 
   // A file the reader cannot preview says so and offers the native app and the file manager.
   await chooseDocument(window, "assets/a b.pdf");
-  await window.waitForText("Peer Spec can’t preview this file.");
+  await window.waitForText("PeerSpec can’t preview this file.");
   const actions = await window.evaluate(`[...document.querySelectorAll(".native-app-actions button")].map((button) => ({ label: button.textContent, disabled: button.disabled }))`);
   const expectedActions = [
     { label: "Open in native app", disabled: false },

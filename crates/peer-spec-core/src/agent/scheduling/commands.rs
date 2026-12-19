@@ -220,6 +220,7 @@ impl Workbench {
             context: admission,
             choice,
             correction,
+            force_ask,
         } = preparation;
         if let Some(run) = persistence::load(tx, run_id)? {
             let identity = capture::identity(state, &run)?;
@@ -373,6 +374,7 @@ impl Workbench {
             (intent, trigger_id),
             admission,
             true,
+            force_ask,
         )?;
         if revises.is_some() {
             frozen.require_revision_review();
@@ -404,7 +406,13 @@ impl Workbench {
             .optional()?
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let run = insert_queued_run(
-            tx, run_id, conversation_id, id, message_version, context_id, &frozen,
+            tx,
+            run_id,
+            conversation_id,
+            id,
+            message_version,
+            context_id,
+            &frozen,
         )?;
         tx.execute(
             "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
@@ -611,7 +619,17 @@ impl Workbench {
             "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
             params![new_id, input, crate::files::digest(input.as_bytes())],
         )?;
-        tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id,supersedes_job_id) VALUES(?1,?2,?3,?4,(SELECT generation FROM editing_specs WHERE specification_id=?2),?5,?6,?7,?8,?9)",params![new_id,spec,conversation,encoded(&mode)?,ordinal,input,crate::files::digest(input.as_bytes()),requires,id])?;
+        // A replacement of a pending revision must still run ahead of the same review.
+        tx.execute(
+            "INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,
+                input,digest,requires_job_id,supersedes_job_id)
+             VALUES(?1,?2,?3,?4,(SELECT generation FROM editing_specs WHERE specification_id=?2),
+                ?5,?6,?7,?8,COALESCE((SELECT w.id FROM editing_jobs j
+                    JOIN editing_jobs w ON w.id=j.supersedes_job_id
+                    WHERE j.id=?9 AND w.state='WaitingForReview'),?9))",
+            params![new_id, spec, conversation, encoded(&mode)?, ordinal, input,
+                crate::files::digest(input.as_bytes()), requires, id],
+        )?;
         tx.execute(
             "UPDATE editing_jobs SET state='Skipped',session_stop_until=NULL,version=version+1,diagnostic=?2 WHERE id=?1",
             params![id, superseded],
@@ -782,6 +800,31 @@ impl Workbench {
         };
         self.wake_editing_queue(&specification_id)?;
         Ok(draft)
+    }
+
+    /// Requeue a refused turn at its existing position while the dispatcher still
+    /// owns settlement. The failed run keeps its history and the queue stays active.
+    pub(super) fn retry_refused_job(
+        state: &WriterSection<'_>,
+        tx: &rusqlite::Connection,
+        job: &EditingJob,
+    ) -> Result<String, WorkbenchError> {
+        let new_id = uuid::Uuid::new_v4().to_string();
+        Self::resubmit(
+            state,
+            tx,
+            Resubmission {
+                id: &job.job_id,
+                version: job.version,
+                queue_revision: None,
+                new_id: &new_id,
+                instruction: None,
+                requires: job.requires_job_id.as_deref(),
+                superseded: "Retried in a new session",
+            },
+        )?;
+        crate::agent::retries::record_automatic_retry(tx, &new_id, &job.job_id)?;
+        Ok(new_id)
     }
 
     /// Runs a request that ended without a result again (Retry): a failed, stopped or

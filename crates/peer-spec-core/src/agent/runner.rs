@@ -241,6 +241,7 @@ fn turn(
 ) -> Result<output::FinalOutput, WorkbenchError> {
     capture.verify_project_directory()?;
     let provider = configuration.model.provider;
+    provider.require_available().map_err(setup_failure)?;
     if provider.compact_context() == Capability::Unavailable && capture.compact_requested()? {
         return Err(unavailable(&format!(
             "{} cannot compact its context. The editing job was not submitted; choose Fresh context.",

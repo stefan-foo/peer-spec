@@ -613,7 +613,7 @@ fn document_notices(app: &Workbench, after: u64) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Peer Spec's own writes while an in-place turn runs (the person's own change and an accepted
+/// PeerSpec's own writes while an in-place turn runs (the person's own change and an accepted
 /// suggestion) are not the agent's: its turn change holds only what the agent wrote, its Undo
 /// keeps them, and the turn's end announces the agent's documents at once.
 #[test]
@@ -771,7 +771,7 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
     });
 }
 
-/// After Peer Spec's write the snapshot takes the written text, not what the agent wrote over it
+/// After PeerSpec's write the snapshot takes the written text, not what the agent wrote over it
 /// right after: the agent's rewrite is the turn's change. A failed write leaves the snapshot.
 #[test]
 fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over_it() {
@@ -942,7 +942,7 @@ fn canonical(path: &Path) -> std::path::PathBuf {
 }
 
 /// Files of the project outside the specification that changed during an in-place turn are
-/// listed on the run without Undo; crowded folders and Peer Spec's data folder (here inside the
+/// listed on the run without Undo; crowded folders and PeerSpec's data folder (here inside the
 /// project) are left out, and the turn change still covers the specification only.
 #[test]
 fn files_changed_outside_the_specification_are_listed_on_the_run() {

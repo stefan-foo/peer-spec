@@ -1,4 +1,4 @@
-//! Immutable image observations and explicit receipts from Peer Spec's own visual tools.
+//! Immutable image observations and explicit receipts from PeerSpec's own visual tools.
 //! The host supplies pixels; the core validates and retains the exact returned bytes. The
 //! existing `agent_looks` table names a source path or app surface in its legacy `screen_path`.
 use crate::design::look::LookedPicture;
@@ -115,7 +115,7 @@ pub(crate) fn with_receipt([first, second]: [Value; 2], number: i64) -> Value {
 }
 
 /// Reads only the bounded typed receipt, never raw image data or general tool output. Call
-/// this only for a provider item already identified as a Peer Spec visual tool.
+/// this only for a provider item already identified as a PeerSpec visual tool.
 pub(crate) fn receipt(value: &Value) -> Option<String> {
     fn number(value: &Value, depth: u8) -> Option<i64> {
         if depth > 5 {

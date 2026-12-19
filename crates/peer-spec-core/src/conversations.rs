@@ -598,7 +598,140 @@ impl Workbench {
         owner: &DiscussionOwner,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
-        self.new_chat_draft(owner, draft_id, None)
+        self.new_chat_draft(owner, draft_id, None, true)
+    }
+
+    /// Builds a phone's isolated draft inside the submission transaction. A denied submission
+    /// rolls back both the draft and its message; no phone draft is published before admission.
+    pub(crate) fn build_phone_draft(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &rusqlite::Connection,
+        specification_id: &str,
+        conversation_id: Option<&str>,
+        draft_id: &str,
+        body: &str,
+        selected: Option<&crate::preferences::InlineChatDefaults>,
+    ) -> Result<(String, i64), WorkbenchError> {
+        valid_id(draft_id)?;
+        let owner = DiscussionOwner::specification(specification_id);
+        owner.require_available(transaction)?;
+        deletion::require_draft_identity(transaction, draft_id)?;
+        let conversation = conversation_id
+            .map(|id| required_conversation(transaction, id))
+            .transpose()?;
+        if conversation.as_ref().is_some_and(|conversation| {
+            conversation.specification_id.as_deref() != Some(specification_id)
+        }) {
+            return Err(WorkbenchError::Unavailable(
+                "The discussion is not in this specification.".into(),
+            ));
+        }
+        if let (Some(conversation_id), Some(selected)) = (conversation_id, selected) {
+            let mut choices = preferences::for_conversation(transaction, conversation_id)?;
+            if choices.model.as_ref() != Some(selected) {
+                choices.model = Some(selected.clone());
+                transaction.execute(
+                    "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
+                    params![conversation_id, choices.encoded()?],
+                )?;
+            }
+        }
+        let durable = load_draft(transaction, draft_id)?;
+        let transient = state.transient_drafts.get(draft_id);
+        if transient.is_some_and(|live| {
+            durable.as_ref().map(|draft| draft.revision) != live.durable_revision
+        }) {
+            return Err(conflict("The draft changed. Reload it before sending."));
+        }
+        let existing = transient.map(|live| &live.draft).or(durable.as_ref());
+        if let Some(draft) = existing {
+            if draft.specification_id.as_deref() != Some(specification_id)
+                || draft.conversation_id.as_deref() != conversation_id
+                || draft.scope != DiscussionScope::Global
+            {
+                return Err(conflict(
+                    "This phone draft identity belongs to another discussion.",
+                ));
+            }
+            let title = conversation
+                .as_ref()
+                .map(|conversation| conversation.title.as_str());
+            if draft_has_unsubmitted_content(draft, title, body) {
+                return Err(conflict(
+                    "Finish or clear the existing draft on the computer before sending from a phone.",
+                ));
+            }
+            if conversation_id.is_none() && let Some(selected) = selected {
+                let mut choices = draft.composer_preferences.clone();
+                choices.model = Some(selected.clone());
+                if durable.is_some() {
+                    transaction.execute(
+                        "UPDATE drafts SET composer_preferences=?2 WHERE id=?1",
+                        params![draft_id, choices.encoded()?],
+                    )?;
+                }
+            }
+            if transient.is_none() && draft.body == body {
+                return Ok((draft_id.to_owned(), draft.revision));
+            }
+            let revision = next_version(draft.revision)?;
+            if let Some(live) = transient {
+                let mut live = live.clone();
+                if conversation_id.is_none() {
+                    if let Some(selected) = selected {
+                        live.draft.composer_preferences.model = Some(selected.clone());
+                    }
+                }
+                drafts::publish_transient(transaction, &live, None, revision, &draft.title, body)?;
+            } else {
+                transaction.execute(
+                    "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
+                    params![draft_id, revision, draft.title, body],
+                )?;
+                transaction.execute(
+                    "UPDATE drafts SET revision=?2 WHERE id=?1",
+                    params![draft_id, revision],
+                )?;
+            }
+            return Ok((draft_id.to_owned(), revision));
+        }
+        let mut draft = Draft {
+            composer_preferences: ComposerPreferences::default(),
+            scope: DiscussionScope::Global,
+            visibility: conversation
+                .as_ref()
+                .map_or(DiscussionVisibility::Everyone, |conversation| {
+                    conversation.visibility
+                }),
+            id: draft_id.to_owned(),
+            specification_id: Some(specification_id.to_owned()),
+            project_id: None,
+            conversation_id: conversation_id.map(str::to_owned),
+            revision: 1,
+            title: conversation
+                .as_ref()
+                .map_or_else(String::new, |conversation| conversation.title.clone()),
+            body: String::new(),
+            attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
+            side_chat_parent: None,
+        };
+        draft.composer_preferences = match conversation_id {
+            Some(id) => preferences::for_conversation(transaction, id)?,
+            None => self.new_draft_preferences(transaction, &draft)?,
+        };
+        if let Some(selected) = selected {
+            draft.composer_preferences.model = Some(selected.clone());
+        }
+        let live = TransientDraft {
+            draft,
+            inline: None,
+            durable_revision: None,
+        };
+        drafts::publish_transient(transaction, &live, None, 2, &live.draft.title, body)?;
+        Ok((draft_id.to_owned(), 2))
     }
 
     /// Publishes the viewer's private context with its own draft, so it is never mistaken for
@@ -609,7 +742,7 @@ impl Workbench {
         draft_id: &str,
         context: &crate::plugins::ask_context::ViewerRequestContext,
     ) -> Result<Draft, WorkbenchError> {
-        self.new_chat_draft(owner, draft_id, Some(context))
+        self.new_chat_draft(owner, draft_id, Some(context), false)
     }
 
     fn new_chat_draft(
@@ -617,6 +750,7 @@ impl Workbench {
         owner: &DiscussionOwner,
         draft_id: &str,
         viewer: Option<&crate::plugins::ask_context::ViewerRequestContext>,
+        reuse_latest: bool,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         let mut state = self.writer()?;
@@ -643,7 +777,8 @@ impl Workbench {
             return Ok(existing.draft.clone());
         }
         let (specification_id, project_id) = owner.columns();
-        if viewer.is_none()
+        if reuse_latest
+            && viewer.is_none()
             && let Some(specification_id) = specification_id
             && let Some(existing) = drafts::latest_global_composer(&state, specification_id)?
         {
@@ -943,6 +1078,22 @@ impl Workbench {
         publish_changed(&state, &submission.conversation_id)?;
         Ok(submission)
     }
+}
+
+/// Protects desktop-authored draft content the phone request cannot represent.
+pub(crate) fn draft_has_unsubmitted_content(
+    draft: &Draft,
+    conversation_title: Option<&str>,
+    phone_text: &str,
+) -> bool {
+    (!draft.body.trim().is_empty() && draft.body != phone_text)
+        || !draft.attachments.is_empty()
+        || !draft.excerpt_replies.is_empty()
+        || !draft.viewer_contexts.is_empty()
+        || match conversation_title {
+            Some(title) => draft.title != title,
+            None => !draft.title.trim().is_empty(),
+        }
 }
 
 /// Posts `draft_revision` of `draft_id` as a new human message inside the caller's open

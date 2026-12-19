@@ -17,7 +17,7 @@ class InstallPreflightTests(unittest.TestCase):
         self.installer = self.root / 'not-an-installer.exe'
         self.installer.write_bytes(b'never execute this fixture')
         self.checksum = hashlib.sha256(self.installer.read_bytes()).hexdigest()
-        self.destination = self.root / 'Peer Spec'
+        self.destination = self.root / 'PeerSpec'
         self.destination.mkdir()
         (self.destination / 'peer-spec-desktop.exe').write_bytes(b'existing installation')
 
@@ -39,7 +39,7 @@ class InstallPreflightTests(unittest.TestCase):
 
     def test_missing_installation_is_not_created(self):
         absent = self.root / 'absent'
-        self.assertIn('not an existing Peer Spec installation', self.run_install(destination=absent))
+        self.assertIn('not an existing PeerSpec installation', self.run_install(destination=absent))
         self.assertFalse(absent.exists())
 
     def test_package_without_its_approved_hash_is_refused(self):

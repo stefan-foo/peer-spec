@@ -49,7 +49,7 @@ export async function run(app) {
   let { window } = app;
   await openProviderSettings(window);
   // Both providers are listed the same way.
-  for (const [index, provider] of ["Codex", "Claude Code"].entries()) {
+  for (const [index, provider] of ["ChatGPT", "Claude Code"].entries()) {
     await window.waitUntil(`the ${provider} row`, () =>
       window.evaluate(`document.querySelector(".provider-layout [role=option]:nth-child(${String(index + 1)})")?.textContent.startsWith(${JSON.stringify(provider)}) === true`),
     );
@@ -69,8 +69,8 @@ export async function run(app) {
   await expectChecked(window, "Use Claude Code", true);
 
   // Codex is optional too.
-  await window.click(SWITCH("Use Codex"));
-  await window.waitUntil("Codex to show as off", async () => (await checked(window, "Use Codex")) === "false");
+  await window.click(SWITCH("Use ChatGPT"));
+  await window.waitUntil("ChatGPT to show as off", async () => (await checked(window, "Use ChatGPT")) === "false");
   await window.waitUntil("the check to finish", () =>
     window.evaluate(`!document.body.textContent.includes("Checking…")`),
   { timeout: 60_000 });
@@ -83,7 +83,7 @@ export async function run(app) {
   await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
   await openProviderSettings(window);
   await expectChecked(window, "Use Claude Code", true);
-  await expectChecked(window, "Use Codex", false);
+  await expectChecked(window, "Use ChatGPT", false);
   await closeSettings(window);
 
   // The View menu's Read and Source. The Home row leads with a house icon (prototype `ic("home")`).

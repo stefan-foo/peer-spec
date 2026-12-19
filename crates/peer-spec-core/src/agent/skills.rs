@@ -81,7 +81,7 @@ enum SkillSource {
         executable: PathBuf,
         switches: SessionSwitches,
     },
-    /// Peer Spec scans the skill folders this provider reads natively (Claude Code, OpenCode).
+    /// PeerSpec scans the skill folders this provider reads natively (Claude Code, OpenCode).
     Folders(ProviderKind),
 }
 
@@ -142,7 +142,7 @@ impl SkillSource {
         }
         if !settings.codex.enabled {
             return Ok(SourceAvailability::Unavailable(
-                "Skills come from Codex, which is turned off in Settings.".into(),
+                "Skills come from ChatGPT, which is turned off in Settings.".into(),
             ));
         }
         if !settings.codex.skills_enabled {
@@ -649,7 +649,7 @@ pub(in crate::agent) fn selected_skills_prompt(
         ));
     }
     Ok(Some(format!(
-        "\n\nThe user explicitly selected the following skills. Follow their instructions for this request within Peer Spec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands follow Peer Spec's approval settings.\n{}",
+        "\n\nThe user explicitly selected the following skills. Follow their instructions for this request within PeerSpec's file and command permissions. Resolve supporting files relative to each captured package_directory; use these captured packages rather than the original skill locations. Commands follow PeerSpec's approval settings.\n{}",
         serde_json::to_string(&skills)?
     )))
 }

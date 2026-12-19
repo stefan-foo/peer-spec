@@ -22,9 +22,9 @@ pub(super) const AGENT: &str = "peer-spec";
 /// The Basic username of every OpenCode server (`packages/server/src/auth.ts`).
 pub(super) const USERNAME: &str = "opencode";
 
-/// The tools Peer Spec decides one request at a time; anything else is denied by `*`, including
+/// The tools PeerSpec decides one request at a time; anything else is denied by `*`, including
 /// subagents (no child sessions), OpenCode's own skill tool, todo lists and MCP tools. The
-/// question tool is allowed: it only shows Peer Spec's question form.
+/// question tool is allowed: it only shows PeerSpec's question form.
 const ASKED: [&str; 8] = [
     "read",
     "glob",
@@ -37,7 +37,7 @@ const ASKED: [&str; 8] = [
 ];
 
 /// The ordered permission rules (the last matching rule wins): deny everything, then ask for
-/// the tools Peer Spec decides, then allow questions. Sessions carry the same rules, so neither a
+/// the tools PeerSpec decides, then allow questions. Sessions carry the same rules, so neither a
 /// built-in agent default nor a saved project rule set in configuration can loosen them.
 pub(super) fn rules() -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
@@ -55,7 +55,7 @@ fn configuration() -> Value {
     json!({"$schema":"https://opencode.ai/config.json", "update":"disable", "share":"disabled",
         "lsp":false, "formatter":false, "snapshots":false, "mcp":{}, "plugins":[], "skills":[],
         "instructions":[], "permissions":rules(), "default_agent":AGENT,
-        "agents":{(AGENT):{"mode":"primary","description":"Peer Spec's controlled authoring session","permissions":rules()}}})
+        "agents":{(AGENT):{"mode":"primary","description":"PeerSpec's controlled authoring session","permissions":rules()}}})
 }
 
 /// The command that starts a server of `executable` with its configuration in `directory`

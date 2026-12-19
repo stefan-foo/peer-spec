@@ -1,4 +1,4 @@
-//! Peer Spec's reusable workbench: catalog, exact files, persistence and document presentation.
+//! PeerSpec's reusable workbench: catalog, exact files, persistence and document presentation.
 //! Native clients own view state. Serialized commands own all durable/catalog state in this crate.
 pub mod agent;
 pub mod anchors;
@@ -33,6 +33,7 @@ mod options_block;
 mod own_changes;
 pub mod peer_tokens;
 pub mod people;
+pub mod phone_access;
 mod platform;
 pub mod plugins;
 pub mod preferences;
@@ -126,7 +127,7 @@ pub(crate) use workbench_state::{CoreState, WriterSection};
 
 /// Interface name recorded by [`Workbench::new`], the explicit-directory entry used by core tests
 /// and tools that do not name themselves.
-const CORE_INTERFACE: &str = "Peer Spec core";
+const CORE_INTERFACE: &str = "PeerSpec core";
 
 /// A local workbench: one serialized SQLite writer, a read pool and the published catalog used for
 /// filtering, shared with its agent workers and queue dispatchers (see [`CoreState`]).
@@ -761,6 +762,17 @@ impl Workbench {
         relative_path: &str,
         cancellation: &Cancellation,
     ) -> Result<AssetData, WorkbenchError> {
+        self.read_asset_with_limit(specification_id, relative_path, files::ASSET_LIMIT, cancellation)
+    }
+
+    /// Applies a caller's smaller transfer budget before allocating or reading the file.
+    pub(crate) fn read_asset_with_limit(
+        &self,
+        specification_id: &str,
+        relative_path: &str,
+        limit: u64,
+        cancellation: &Cancellation,
+    ) -> Result<AssetData, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
         let path = spec_path::SpecPath::parse(relative_path)?;
@@ -772,8 +784,9 @@ impl Workbench {
         let mime = files::mime(relative_path).ok_or_else(|| {
             WorkbenchError::InvalidInput("This asset format is not supported.".into())
         })?;
-        let bytes =
-            files::read_verified_with_cancellation(&root, &path, files::ASSET_LIMIT, cancellation)?;
+        let bytes = files::read_verified_with_cancellation(
+            &root, &path, limit.min(files::ASSET_LIMIT), cancellation,
+        )?;
         cancellation.check()?;
         Ok(AssetData {
             revision: files::digest(&bytes),

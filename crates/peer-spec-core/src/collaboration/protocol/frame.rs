@@ -245,9 +245,7 @@ impl FrameLimits {
             | (
                 ConnectionPath::Objects,
                 Error | Heartbeat | ObjectRequest | ObjectReply | ObjectUpload | UploadReply,
-            ) => {
-                Some(self.control_payload)
-            }
+            ) => Some(self.control_payload),
             (ConnectionPath::Objects, ObjectChunk) => Some(CHUNK_MAX_PAYLOAD),
             _ => None,
         }

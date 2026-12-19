@@ -14,6 +14,7 @@ import { AgentPage } from "./AgentPage";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { dictationSearchTerms } from "./DictationSettings";
 import { GeneralSettings } from "./GeneralSettings";
+import { PhoneSettings, phoneSearchTerms, type PhoneAddressDraft } from "./PhoneSettings";
 import { ModelsPage, modelsPageSearchTerms } from "./ModelsPage";
 import { ProvidersPage, providersSearchTerms } from "./ProvidersPage";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
@@ -25,6 +26,9 @@ const chrome = windowChromeFor(currentPlatform);
 
 /** What a section needs from the application. */
 interface SectionContext {
+  phoneAddresses: PhoneAddressDraft;
+  changePhoneAddresses: (addresses: PhoneAddressDraft) => void;
+  onPhonePairing?: (() => void) | undefined;
   appearance: AppearanceModel;
   host: HostState;
   /** Shows the Providers page with that provider selected. */
@@ -73,6 +77,14 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Your name",
     ],
     content: ({ appearance }) => <GeneralSettings appearance={appearance} />,
+  },
+  {
+    id: "remote-control",
+    title: "Remote control",
+    names: phoneSearchTerms,
+    content: ({ onPhonePairing, phoneAddresses, changePhoneAddresses }) => (
+      <PhoneSettings addresses={phoneAddresses} changeAddresses={changePhoneAddresses} onPairing={onPhonePairing} />
+    ),
   },
   {
     id: "providers",
@@ -131,7 +143,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Check now",
       "Check for updates automatically",
       "Install and restart",
-      "What Peer Spec connects to",
+      "What PeerSpec connects to",
       "Network",
     ],
     content: ({ host }) => <AboutSettings host={host} />,
@@ -147,6 +159,7 @@ function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
 
 /** Props of {@link SettingsView}. */
 export interface SettingsViewProps {
+  onPhonePairing?: (() => void) | undefined;
   appearance: AppearanceModel;
   host: HostState;
   onClose: () => void;
@@ -160,10 +173,11 @@ export interface SettingsViewProps {
  * Escape first clears a search. The search lists the sections
  * whose title or settings match and hides the rows of a section that do not.
  */
-export function SettingsView({ appearance, host, onClose }: SettingsViewProps): ReactElement {
+export function SettingsView({ appearance, host, onClose, onPhonePairing }: SettingsViewProps): ReactElement {
   const titleId = useId();
   const viewRef = useRef<HTMLDivElement>(null);
   const [pageId, setPageId] = useState("general");
+  const [phoneAddresses, changePhoneAddresses] = useState<PhoneAddressDraft>({ computer: "", phone: "" });
   const [search, setSearch] = useState("");
   const [providerRequest, setProviderRequest] = useState<ProviderRequest | undefined>(undefined);
   const query = normalizedQuery(search);
@@ -279,7 +293,15 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             section.id === current?.id ? (
               <div key={section.id} className="settings-page">
                 <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
-                  {section.content({ appearance, host, openProvider, providerRequest })}
+                  {section.content({
+                    appearance,
+                    host,
+                    openProvider,
+                    providerRequest,
+                    onPhonePairing,
+                    phoneAddresses,
+                    changePhoneAddresses,
+                  })}
                 </SettingsSearchContext>
               </div>
             ) : null,

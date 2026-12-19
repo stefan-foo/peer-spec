@@ -28,7 +28,7 @@ export function UpdateDialog({
   const notes = updateNotes(update);
   return (
     <ModalDialog
-      title={`Peer Spec ${update.version} is available`}
+      title={`PeerSpec ${update.version} is available`}
       onCancel={onClose}
       className="update-dialog"
     >

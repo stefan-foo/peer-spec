@@ -63,7 +63,7 @@ interface WorktreeCheckoutDialogProps {
 }
 
 const detail =
-  "The preview lists the specifications committed on the chosen branch. Peer Spec creates the new worktree folder in its data directory and leaves your current branch and local edits in place. Choose only the specifications you want in the navigator. If a branch is already checked out, open that worktree, create a new branch from it, or make a detached copy.";
+  "The preview lists the specifications committed on the chosen branch. PeerSpec creates the new worktree folder in its data directory and leaves your current branch and local edits in place. Choose only the specifications you want in the navigator. If a branch is already checked out, open that worktree, create a new branch from it, or make a detached copy.";
 
 /**
  * New Git worktree / Open Git worktree (the native checkout sheet): the source branch, how the

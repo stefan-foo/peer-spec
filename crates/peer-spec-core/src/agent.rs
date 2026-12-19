@@ -108,6 +108,23 @@ pub use providers::{
 pub(crate) use questions::AWAITING_ANSWER;
 pub(crate) use requests::steerable_after_ordinal;
 pub use requests::{AgentRequestReceipt, PersonAgent, RecipientUnavailable, SteerWithMessage};
+
+/// Returns the stable, domain-separated draft identity reserved for a phone submission.
+///
+/// The phone API and the agent approval boundary both use this value to bind a durable receipt
+/// to the request ID that created it. Keeping the derivation here prevents either boundary from
+/// accepting a look-alike phone receipt with an independently chosen draft ID.
+pub(crate) fn phone_draft_id(request_id: &str) -> String {
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(b"peer-spec-phone-draft\0");
+    context.update(request_id.as_bytes());
+    let digest = context.finish();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest.as_ref()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
 pub(crate) use run_summaries::{
     ACTIVE_RUN, DISCUSSION_TURN, WORKER_RUN, discussion_turn_id, failure_dismissed,
     is_discussion_turn, latest_personal_run_failed, personal_run_ids, upgrade_to_34,
@@ -490,6 +507,9 @@ struct TurnPreparation {
     choice: Result<choice::PreparedChoice, WorkbenchError>,
     /// Set for an automatic fix (`corrections`), applied to the frozen input at admission.
     correction: Option<corrections::Correction>,
+    /// Phone-originated turns must freeze the provider approval mode as Ask, regardless of the
+    /// mutable provider default or discussion override read during preparation.
+    force_ask: bool,
 }
 impl TurnPreparation {
     fn prepare(
@@ -506,7 +526,14 @@ impl TurnPreparation {
             context,
             choice,
             correction: None,
+            force_ask: false,
         }
+    }
+
+    /// Caps a prepared turn at the existing Ask admission policy for the phone boundary.
+    fn force_ask(mut self) -> Self {
+        self.force_ask = true;
+        self
     }
 }
 
@@ -617,7 +644,7 @@ impl Workbench {
         let directory = self.agent_setup_directory()?;
         let providers = self.discover_providers(
             read,
-            ProviderKind::all().iter().copied(),
+            ProviderKind::offered(),
             &settings,
             &directory,
             cancellation,
@@ -726,10 +753,7 @@ impl Workbench {
         if !needs_setup {
             return Ok(checked);
         }
-        let others = ProviderKind::all()
-            .iter()
-            .copied()
-            .filter(|other| *other != provider);
+        let others = ProviderKind::offered().filter(|other| *other != provider);
         let found = self.discover_providers(read, others, &settings, &directory, cancellation)?;
         cancellation.check()?;
         let setup = latest.record(read, found, configuration, self.core.changes());
@@ -764,6 +788,7 @@ impl Workbench {
         freshness: Freshness,
         cancellation: &Cancellation,
     ) -> Result<(ProviderStatus, Vec<AgentModel>), WorkbenchError> {
+        provider.require_available()?;
         match provider {
             ProviderKind::Codex => self.discover_codex(read, settings, directory, cancellation),
             ProviderKind::ClaudeCode => self.core.claude_models().for_status(
@@ -861,7 +886,7 @@ impl Workbench {
                         InstallState::NotInstalled
                     },
                     SignInState::Unknown {
-                        reason: "Codex did not start, so its sign-in was not read.".into(),
+                        reason: "ChatGPT did not start, so its sign-in was not read.".into(),
                     },
                 );
                 (status, Vec::new())
@@ -876,6 +901,7 @@ impl Workbench {
     /// refused before that provider starts.
     pub fn configure_agent(&self, defaults: InlineChatDefaults) -> Result<(), WorkbenchError> {
         defaults.validate()?;
+        defaults.model.provider.require_available()?;
         let read = self.agents.latest_discovery.next_read();
         let settings = persistence::settings_at(self.core.directory())?;
         match defaults.model.provider {
@@ -973,6 +999,7 @@ impl Workbench {
         provider: ProviderKind,
         program: ProviderProgram,
     ) -> Result<ProviderProgram, WorkbenchError> {
+        provider.require_available()?;
         if let Some(path) = &program.executable_path
             && (path.len() > 4096 || !Path::new(path).is_absolute())
         {
@@ -1003,6 +1030,7 @@ impl Workbench {
         provider: ProviderKind,
         enabled: bool,
     ) -> Result<(), WorkbenchError> {
+        provider.require_available()?;
         let state = self.writer()?;
         persistence::save_web_access(&state.store, provider, enabled)?;
         state.publish_settings_changed(SettingsArea::Agent)
@@ -1025,6 +1053,7 @@ impl Workbench {
         provider: ProviderKind,
         mode: AgentMode,
     ) -> Result<(), WorkbenchError> {
+        provider.require_available()?;
         let state = self.writer()?;
         persistence::save_mode(&state.store, provider, mode)?;
         state.publish_settings_changed(SettingsArea::Agent)
@@ -1359,6 +1388,9 @@ impl Workbench {
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
+                if approvals::is_phone_origin_for_message(&*transaction, action_request.1)? {
+                    input.force_phone_approval();
+                }
                 if !editing_worker {
                     input.refresh_queued_session(state)?;
                     ended_context = end_unusable_context(
@@ -1376,6 +1408,7 @@ impl Workbench {
                     context,
                     choice,
                     correction,
+                    force_ask,
                 }),
             ) => {
                 let saved = crate::conversations::preferences::for_conversation(
@@ -1403,6 +1436,7 @@ impl Workbench {
                     action_request,
                     context,
                     !side_ask,
+                    force_ask,
                 )?;
                 frozen.correct(correction);
                 frozen
@@ -1539,10 +1573,15 @@ impl Workbench {
             question_request: None,
             capture: AgentCaptureState::Pending,
         };
-        transaction.execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
-            params![run_id, conversation_id, serde_json::to_string(&run)?],
-        )?;
+        if queued_dispatch {
+            // Preserve the queued run's retry origin and allowance through admission.
+            persistence::save(transaction, &run)?;
+        } else {
+            transaction.execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![run_id, conversation_id, serde_json::to_string(&run)?],
+            )?;
+        }
         run_summaries::turn_changed(transaction, conversation_id)?;
         // After the run row exists: the record names the run that holds it.
         if workspace_owner.is_some() {
@@ -1693,7 +1732,7 @@ impl Workbench {
             Ok(worker) => worker,
             Err(error) => {
                 run.status = AgentRunStatus::Failed;
-                run.error = Some(format!("The Codex worker could not start: {error}"));
+                run.error = Some(format!("The ChatGPT worker could not start: {error}"));
                 {
                     let state = self.writer()?;
                     persistence::save(&state.store.connection, &run)?;
@@ -2328,7 +2367,7 @@ fn prepare_run(
         )?;
         let mut capture = capture;
         // The turn's provider session gets the extensions active now (SPEC-031 §5) and, in a
-        // specification discussion, Peer Spec's own tools (SPEC-035 D7).
+        // specification discussion, PeerSpec's own tools (SPEC-035 D7).
         capture.extensions = capture.read_extensions(&state)?;
         capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
         // A project discussion's folder starts every turn from its Pending creation (D2).

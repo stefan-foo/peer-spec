@@ -118,6 +118,21 @@ impl Fixture {
         bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         let pin = KeyPin::from(bytes);
+        self.app()
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![
+                    self.specification_id,
+                    pin.to_string(),
+                    "Ana",
+                    stored_role(role)
+                ],
+            )
+            .unwrap();
         self.active().authority.set_access(
             pin,
             Some(Access {
@@ -561,6 +576,182 @@ fn roles_decide_which_commands_a_member_may_submit() {
 }
 
 #[test]
+fn persisted_role_changes_block_commands_with_a_stale_cached_role() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let share = fixture.active();
+    let before = fixture.records().len();
+
+    // Model the interval after the access transaction commits and before its cache is updated.
+    fixture
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE share_access SET role=?3 WHERE specification_id=?1 AND pin=?2",
+            rusqlite::params![
+                fixture.specification_id,
+                editor.pin.to_string(),
+                stored_role(MemberRole::Commenter)
+            ],
+        )
+        .unwrap();
+    assert_eq!(share.authority.role(&editor.pin), Some(MemberRole::Editor));
+    let edit = fixture.agent_edit(
+        &conversation,
+        &[("README.md", b"# Shared\n", "# Changed\n")],
+    );
+    assert_eq!(
+        failure(&fixture.run(&editor, &edit)),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM proposals"), 0);
+
+    fixture
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "DELETE FROM share_access WHERE specification_id=?1 AND pin=?2",
+            rusqlite::params![fixture.specification_id, editor.pin.to_string()],
+        )
+        .unwrap();
+    let post = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": new_id(), "body": "After revoke",
+               "excerpt_replies": []}),
+    );
+    assert_eq!(
+        failure(&fixture.run(&editor, &post)),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(fixture.records().len(), before);
+}
+
+#[test]
+fn ended_or_replaced_share_refuses_queued_member_mutations() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let share = fixture.active();
+    let before = fixture.records().len();
+    fixture
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE shares SET state='ended' WHERE specification_id=?1",
+            [&fixture.specification_id],
+        )
+        .unwrap();
+
+    let post = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": new_id(), "body": "After stop",
+               "excerpt_replies": []}),
+    );
+    assert_eq!(share.authority.role(&editor.pin), Some(MemberRole::Editor));
+    assert_eq!(
+        failure(&fixture.run(&editor, &post)),
+        Some(ErrorCategory::RoleDenied)
+    );
+    let edit = fixture.agent_edit(
+        &conversation,
+        &[("README.md", b"# Shared\n", "# Changed\n")],
+    );
+    assert_eq!(
+        failure(&fixture.run(&editor, &edit)),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM proposals"), 0);
+    assert_eq!(fixture.records().len(), before);
+
+    fixture
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE shares SET state='active',epoch=?2 WHERE specification_id=?1",
+            rusqlite::params![fixture.specification_id, uuid::Uuid::new_v4().to_string()],
+        )
+        .unwrap();
+    let second = fixture.command(
+        CommandKind::PostMessage,
+        json!({"conversation": conversation, "message": new_id(), "body": "Old epoch",
+               "excerpt_replies": []}),
+    );
+    assert_eq!(
+        failure(&fixture.run(&editor, &second)),
+        Some(ErrorCategory::RoleDenied)
+    );
+    assert_eq!(fixture.records().len(), before);
+}
+
+#[test]
+fn failed_access_changes_restore_only_the_persisted_role() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let viewer = fixture.member(MemberRole::Viewer);
+    let editor = fixture.member(MemberRole::Editor);
+    fixture
+        .app()
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_role_change BEFORE UPDATE ON share_access
+             BEGIN SELECT RAISE(ABORT, 'refused for the test'); END;",
+        )
+        .unwrap();
+
+    // A grant waits for its commit; a failed write cannot raise the cached role.
+    assert!(
+        fixture
+            .app()
+            .set_share_access(
+                &fixture.specification_id,
+                &viewer.pin.to_string(),
+                Some(MemberRole::Editor),
+            )
+            .is_err()
+    );
+    assert_eq!(
+        fixture.active().authority.role(&viewer.pin),
+        Some(MemberRole::Viewer)
+    );
+
+    // A downgrade fences data access early, then restores only the role verified on disk.
+    assert!(
+        fixture
+            .app()
+            .set_share_access(
+                &fixture.specification_id,
+                &editor.pin.to_string(),
+                Some(MemberRole::Viewer),
+            )
+            .is_err()
+    );
+    assert_eq!(
+        fixture.active().authority.role(&editor.pin),
+        Some(MemberRole::Editor)
+    );
+}
+
+#[test]
 fn host_posts_are_disclosed_once_and_guest_posts_are_not_repeated() {
     let fixture = Fixture::new();
     let conversation = fixture.post_discussion("Opening");
@@ -636,6 +827,70 @@ fn stopping_ends_the_session_and_resume_is_refused_afterwards() {
 }
 
 #[test]
+fn stopping_an_already_ended_share_closes_both_listeners_with_a_retained_handle() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    let spec = &fixture.specification_id;
+    let share = fixture.active();
+    // Recreate a retry after the durable terminal record but before network teardown.
+    let through = app.record_share_end(spec, Some(&share)).unwrap().unwrap();
+    app.stop_sharing(spec).unwrap();
+    assert!(app.core.shares.live(spec).is_none());
+    assert!(
+        share
+            .authority
+            .events_after(Some(through), 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_share_listeners_closed(&share);
+}
+
+#[test]
+fn failed_end_record_closes_the_host_and_can_be_retried_offline() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let app = fixture.app();
+    let spec = &fixture.specification_id;
+    let share = fixture.active();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_end BEFORE UPDATE OF state ON shares WHEN NEW.state='ended'
+             BEGIN SELECT RAISE(ABORT, 'end record unavailable'); END;",
+        )
+        .unwrap();
+    assert!(app.stop_sharing(spec).is_err());
+    assert!(app.core.shares.live(spec).is_none());
+    assert_share_listeners_closed(&share);
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute_batch("DROP TRIGGER refuse_end")
+        .unwrap();
+    app.stop_sharing(spec).unwrap();
+    assert_eq!(
+        app.share_status(spec).unwrap().unwrap().state,
+        ShareState::Ended
+    );
+}
+
+fn assert_share_listeners_closed(share: &ActiveShare) {
+    for address in share
+        .host
+        .enrollment_addresses()
+        .iter()
+        .chain(share.host.data_addresses())
+    {
+        std::net::TcpListener::bind(address).expect("Stop released the loopback listener");
+    }
+}
+
+#[test]
 fn sharing_needs_the_collaboration_capability() {
     let fixture = Fixture::new();
     fixture.app().set_collaboration_enabled(false).unwrap();
@@ -673,8 +928,7 @@ fn an_admission_whose_access_cannot_be_stored_is_undone() {
         std::thread::spawn(move || {
             let known_hosts = Mutex::new(KnownHosts::new());
             let name = DisplayName::new("Ana").unwrap();
-            // Admitted, then removed again: whatever the guest saw, it is not a member.
-            let _outcome = guest::join(
+            guest::join(
                 &guest,
                 JoinRequest {
                     identity: &identity,
@@ -685,7 +939,8 @@ fn an_admission_whose_access_cannot_be_stored_is_undone() {
                 &known_hosts,
                 &mut |_code| {},
                 &AtomicBool::new(false),
-            );
+            )
+            .is_err()
         })
     };
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -729,10 +984,22 @@ fn an_admission_whose_access_cannot_be_stored_is_undone() {
     );
     assert_eq!(share.authority.role(&pin), None);
     assert!(share.host.members().iter().all(|member| member.pin != pin));
+    while let Some(event) = share.host.wait_event(Duration::ZERO) {
+        assert!(
+            !matches!(event, super::super::host::HostEvent::Admitted { pin: admitted, .. } if admitted == pin),
+            "a failed durable write exposed an admission to the host"
+        );
+    }
     let device = fixture.app().core.shares.device(fixture.app()).unwrap();
     assert!(lock(&device.known_people).get(&pin).is_none());
     assert_eq!(fixture.count("SELECT count(*) FROM share_access"), 0);
-    joining.join().unwrap();
+    // A failed write leaves the request pending for retry. End it explicitly so the guest
+    // thread need not wait for the pairing lifetime to expire.
+    share.host.decline(request).unwrap();
+    assert!(
+        joining.join().unwrap(),
+        "the guest was admitted before storage failed"
+    );
 }
 
 // ---- Editor agent edits (D12) ----
@@ -1443,7 +1710,8 @@ fn a_new_discussion_starts_on_your_agent_alone_and_on_chat_while_shared() {
     let new_recipient = || {
         let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
         let preview = app.preview_draft_deletion(&draft.id).unwrap();
-        app.delete_draft(&draft.id, &preview.revision_token).unwrap();
+        app.delete_draft(&draft.id, &preview.revision_token)
+            .unwrap();
         draft.composer_preferences.to
     };
     assert_eq!(new_recipient(), ComposerRecipient::OwnAgent);
@@ -2522,4 +2790,34 @@ fn excerpt_share_a_guests_side_chat_is_linked_on_the_host() {
         .side_chats;
     assert_eq!(linked.len(), 1);
     assert_eq!(linked[0].conversation_id, side);
+}
+
+#[test]
+fn unreadable_share_policy_requires_recovery() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(
+        "CREATE TABLE shares AS SELECT 'test' AS specification_id,
+         '00000000-0000-4000-8000-000000000001' AS session,
+         '00000000-0000-4000-8000-000000000002' AS epoch,
+         'people' AS general_access, 0 AS auto_apply, 'secured' AS join_mode,
+         1234 AS enrollment_port, 1235 AS data_port, 'paused' AS state, 0 AS disclosed_after_ordinal;",
+    ).unwrap();
+    assert!(StoredShare::load(&connection, "test").unwrap().is_some());
+    for (access, auto_apply, join_mode, state) in [
+        ("unknown", 0, "secured", "paused"),
+        ("people", 2, "secured", "paused"),
+        ("people", 0, "unknown", "paused"),
+        ("people", 0, "secured", "unknown"),
+    ] {
+        connection
+            .execute(
+                "UPDATE shares SET general_access=?1, auto_apply=?2, join_mode=?3, state=?4",
+                rusqlite::params![access, auto_apply, join_mode, state],
+            )
+            .unwrap();
+        assert!(matches!(
+            StoredShare::load(&connection, "test"),
+            Err(WorkbenchError::RecoveryRequired(_))
+        ));
+    }
 }

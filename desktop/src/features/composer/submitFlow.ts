@@ -67,9 +67,9 @@ export function failureWording(error: unknown): string {
     case "outcome_unknown":
       return `It is not known whether this finished. Check the current state before trying again. ${message}`;
     case "not_admitted":
-      return "Peer Spec is busy right now. Try again in a moment.";
+      return "PeerSpec is busy right now. Try again in a moment.";
     case "closed":
-      return "Peer Spec has closed its data folder. Restart Peer Spec to continue.";
+      return "PeerSpec has closed its data folder. Restart PeerSpec to continue.";
     default:
       return message;
   }

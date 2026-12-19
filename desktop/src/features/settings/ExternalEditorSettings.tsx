@@ -13,7 +13,7 @@ import { SettingsSection } from "./SettingsSection";
 const info = {
   title: "About the editor",
   details:
-    "Open in editor in the View menu, and a clicked file citation, start the program you choose here with the file. Without a choice, the system opens each file with the application it associates with that type. A file Peer Spec cannot preview always offers Open in native app, which uses that association. This choice is saved immediately and starts nothing.",
+    "Open in editor in the View menu, and a clicked file citation, start the program you choose here with the file. Without a choice, the system opens each file with the application it associates with that type. A file PeerSpec cannot preview always offers Open in native app, which uses that association. This choice is saved immediately and starts nothing.",
 };
 
 /**

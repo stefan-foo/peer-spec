@@ -890,12 +890,20 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
     const early = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: { runId: "run-1", work: workLineModel("Preparing", null, 0) },
     });
-    expect(early).toContain("Starting…");
+    expect(early).toContain("Preparing agent session…");
     expect(early).not.toContain("Cooking…");
     expect(early).not.toContain("discussion-work-clock");
     expect(markup).toBe(
-      early.replace("Starting…", "Cooking…").replace("The agent is starting", "The agent is cooking"),
+      early
+        .replace("Preparing agent session…", "Cooking…")
+        .replace("Preparing agent session", "The agent is cooking"),
     );
+    const named = transcriptMarkup([], new Map(), new Map(), false, {
+      working: { runId: "run-1", work: workLineModel("Preparing", null, 0, "", null, null, null, "claude") },
+    });
+    expect(named).toContain('class="discussion-work-label">Preparing Claude Code session…</span>');
+    expect(named).toContain('role="status">Preparing Claude Code session</span>');
+    expect(named).not.toContain("discussion-work-clock");
     // An automatic fix of a validator's problems says so instead of cooking (SPEC-031 D44).
     const fixing = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: {

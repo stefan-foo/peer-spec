@@ -14,7 +14,7 @@ const webAccessInfo: Readonly<Record<WebAccessProvider, { title: string; details
   codex: {
     title: "About web access",
     details:
-      "Allow web search and network access for sandboxed commands. Off also disables Codex apps. Commands outside the sandbox can still use the network.",
+      "Allow web search and network access for sandboxed commands. Turning this off also disables apps configured in the Codex CLI. Commands outside the sandbox can still use the network.",
   },
   claude: {
     title: "About web access",

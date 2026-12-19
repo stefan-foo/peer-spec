@@ -1,5 +1,5 @@
 //! Single instance per data directory (D25, REQ-073.4). A second launch for a data directory that
-//! another Peer Spec process already uses hands over to that process, which focuses its window,
+//! another PeerSpec process already uses hands over to that process, which focuses its window,
 //! and exits; a launch for a different data directory starts normally. Only a launch of the same
 //! build hands over: a different build (another executable, or the same one rebuilt) would
 //! otherwise quietly show the running build's window, so it starts on its own and the core's

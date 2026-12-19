@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Who computed a place's accessible role and name: the probe, from the element's markup.
-const ACCESSIBILITY_SOURCE: &str = "Peer Spec";
+const ACCESSIBILITY_SOURCE: &str = "PeerSpec";
 /// What a close-up of a place shows, as the agent reads it (SPEC-034 D8; a pointed element's
 /// close-up shows its component).
 const CLOSE_UP_SHOWS: &str =
@@ -100,7 +100,7 @@ pub enum PictureRole {
     /// Taken when the person sent the request: the screen as they saw it.
     Request,
     /// Taken by the removed look-again pass (SPEC-024 REQ-185, removed by SPEC-035 D6) of the
-    /// agent's copy after its change. No new message gets one; Peer Spec messages stored before
+    /// agent's copy after its change. No new message gets one; PeerSpec messages stored before
     /// keep theirs.
     LookAgain,
 }

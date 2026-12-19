@@ -28,8 +28,7 @@ pub(crate) const WORKING_JOB: &str = "j.state IN('Queued','Running')";
 
 /// An Ask that would use the discussion's personal session, but was queued for capacity.
 /// The editing job is aliased `j`.
-pub(super) const PERSONAL_CAPACITY_ASK: &str =
-    "j.mode='ParallelSessions' AND COALESCE(json_extract(j.input,'$.manifest.action.intent')='Answer',0)";
+pub(super) const PERSONAL_CAPACITY_ASK: &str = "j.mode='ParallelSessions' AND COALESCE(json_extract(j.input,'$.manifest.action.intent')='Answer',0)";
 
 /// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
 pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Cancelled','RecoveryRequired','NeedsClarification')";
@@ -312,7 +311,9 @@ fn annotate_jobs(
     }
     // A Parallel job can wait for a provider slot without joining the reorderable edit queue.
     let mut next_position = waiting.len() as u64 + 1;
-    for job in jobs.iter_mut().filter(|job| job.mode == EditingMode::ParallelSessions && job.state == EditingJobState::Queued) {
+    for job in jobs.iter_mut().filter(|job| {
+        job.mode == EditingMode::ParallelSessions && job.state == EditingJobState::Queued
+    }) {
         job.queue_position = Some(next_position);
         next_position += 1;
     }

@@ -147,7 +147,7 @@ export type AgentInputEntry = {
 };
 
 /**
- *  Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
+ *  Who supplied a context entry: PeerSpec, or user data the agent must treat as untrusted
  *  (discussion messages, references and source fragments).
  */
 export type AgentInputEntryKind = "Application" | "Untrusted";
@@ -184,8 +184,8 @@ export type AgentIntegrations = {
  *  allows). Each provider has a default mode (`[provider.*] mode` in `settings.toml`, default
  *  [`Self::Ask`]); a discussion may override it (`ComposerPreferences::mode`).
  * 
- *  At every mode the agent reads anywhere except the credential paths and Peer Spec's store, and
- *  Peer Spec's own and the extensions' tools never ask.
+ *  At every mode the agent reads anywhere except the credential paths and PeerSpec's store, and
+ *  PeerSpec's own and the extensions' tools never ask.
  */
 export type AgentMode = 
 /**
@@ -200,7 +200,7 @@ export type AgentMode =
  */
 "auto_review" | 
 /**
- *  Nobody is asked: Peer Spec allows what reaches it, and an action the provider's sandbox
+ *  Nobody is asked: PeerSpec allows what reaches it, and an action the provider's sandbox
  *  blocks fails with the agent told. Specification changes are always applied directly.
  */
 "full_access";
@@ -510,11 +510,11 @@ export type AnchorResolution = ({ Attached: AnchorAttachment }) & { Unattached?:
 
 /**
  *  How a person signs in to a provider with an API key, so usage bills their own API account
- *  (REQ-135.4). The provider's own program stores the key; Peer Spec never keeps it.
+ *  (REQ-135.4). The provider's own program stores the key; PeerSpec never keeps it.
  */
 export type ApiKeySignIn = 
 /**
- *  The person pastes a key and Peer Spec passes it once to the program's own key login, which
+ *  The person pastes a key and PeerSpec passes it once to the program's own key login, which
  *  stores it (Codex: `account/login/start` with `apiKey`, `Workbench::sign_in_with_api_key`).
  */
 "InApp" | 
@@ -1376,7 +1376,7 @@ export type ComposerPreferences = {
 	 */
 	commands_allowed?: boolean,
 	/**
-	 *  Consent to capture the main Peer Spec window for this chat. Independent of provider
+	 *  Consent to capture the main PeerSpec window for this chat. Independent of provider
 	 *  Full access; only an app-view approval may grant it, and the composer may revoke it.
 	 */
 	app_screenshots_allowed?: boolean,
@@ -1841,7 +1841,7 @@ export type CustomPropertyKind =
  *  this record, decides ownership, so a record may be stale or absent while another process holds it.
  */
 export type DataDirectoryHolder = {
-	/**  The interface that opened the directory, for example "Peer Spec Desktop". */
+	/**  The interface that opened the directory, for example "PeerSpec Desktop". */
 	interface: string,
 	process_id: number,
 	/**  UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`. */
@@ -3623,7 +3623,7 @@ export type InstallState =
  *  unread or unrecognised sign-in never produces this verdict.
  */
 "NotSignedIn" | 
-/**  Older than the oldest version this Peer Spec supports. */
+/**  Older than the oldest version this PeerSpec supports. */
 ({ TooOld: {
 	minimum: string,
 } }) & { Unavailable?: never } | 
@@ -3823,7 +3823,7 @@ export type LimitWindowSlot = "Primary" | "Secondary" |
 "Reported";
 
 /**
- *  The latest refresh's failure. `detail` is bounded and redacted and is built from Peer Spec's
+ *  The latest refresh's failure. `detail` is bounded and redacted and is built from PeerSpec's
  *  own messages, never from a response body, so it holds no credential, token or e-mail.
  */
 export type LimitsFailure = {
@@ -3839,7 +3839,7 @@ export type LimitsFailureKind =
 "Disabled" | "NotInstalled" | 
 /**  The provider could not start, rejected a request or did not answer in time. */
 "ProviderFailed" | 
-/**  The provider answered in a shape Peer Spec does not read. */
+/**  The provider answered in a shape PeerSpec does not read. */
 "Malformed";
 
 /**  Why a refresh was asked for. */
@@ -4005,7 +4005,7 @@ export type LookedPicture = {
 	/**  `image/png` or `image/jpeg`. */
 	media_type: string,
 	bytes: number,
-	/**  The screen's relative path or the named Peer Spec surface in the image. */
+	/**  The screen's relative path or the named PeerSpec surface in the image. */
 	screen_path: string,
 	width: number,
 	height: number,
@@ -4187,7 +4187,7 @@ export type ModelSource =
 /**  Read from the installed program. */
 "Program" | 
 /**
- *  Peer Spec's curated list, because the program's own list could not be read; `reason` is
+ *  PeerSpec's curated list, because the program's own list could not be read; `reason` is
  *  the failure, for the provider's details.
  */
 { Curated: {
@@ -4332,6 +4332,13 @@ export type OwnChangeReceipt = {
 	revision: string,
 };
 
+/**  A device admitted to this installation. */
+export type PairedPhone = {
+	pin: string,
+	name: string,
+	phone_address: string | null,
+};
+
 /**
  *  One step of a picked element's own path from the root: its tag, `id` and classes as the
  *  frame reported them.
@@ -4380,6 +4387,14 @@ export type PendingJoinCount = {
 	specification_id: string,
 	/**  At least one. */
 	pending: number,
+};
+
+/**  A pending device waiting for the person to approve it on the computer. */
+export type PendingPhone = {
+	pin: string,
+	name: string,
+	comparison_code: string | null,
+	attempt_id: string | null,
 };
 
 /**  A present person's agent turn as interfaces read it. */
@@ -4474,6 +4489,24 @@ export type PersonTyping = {
 	discussion: string,
 };
 
+/**  Current state of the explicit phone-access capability. */
+export type PhoneAccessState = "Stopped" | "Running";
+
+/**  A snapshot suitable for the desktop settings page. */
+export type PhoneAccessStatus = {
+	state: PhoneAccessState,
+	remembered_network?: boolean,
+	/**  The discovery daemon announced the phone endpoint on the selected interface at startup. */
+	advertising?: boolean,
+	address: string | null,
+	phone_address: string | null,
+	port: number | null,
+	host_pin: string | null,
+	pairing_open: boolean,
+	pending: PendingPhone[],
+	paired: PairedPhone[],
+};
+
 /**
  *  Why a design message carries a picture (`design_pictures.role`); also what the transcript
  *  reads with each picture (`requests::MessageDesignPicture`).
@@ -4483,7 +4516,7 @@ export type PictureRole =
 "Request" | 
 /**
  *  Taken by the removed look-again pass (SPEC-024 REQ-185, removed by SPEC-035 D6) of the
- *  agent's copy after its change. No new message gets one; Peer Spec messages stored before
+ *  agent's copy after its change. No new message gets one; PeerSpec messages stored before
  *  keep theirs.
  */
 "LookAgain";
@@ -5134,10 +5167,10 @@ export type ProviderProgram = {
  *  provider and the OS without starting anything; it claims only protection the core enforces.
  */
 export type ProviderProtection = 
-/**  The provider runs without command tools in Peer Spec. */
+/**  The provider runs without command tools in PeerSpec. */
 "NoCommands" | 
 /**
- *  Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
+ *  Commands run in the provider's own OS sandbox, which PeerSpec requires: a turn whose
  *  sandbox is unavailable is refused.
  */
 { Sandboxed: {
@@ -5149,7 +5182,7 @@ export type ProviderProtection =
  */
 "Unconfined" | 
 /**
- *  Peer Spec refuses this provider's turns on this OS because its sandbox is not verified
+ *  PeerSpec refuses this provider's turns on this OS because its sandbox is not verified
  *  here (Codex on Linux).
  */
 "Unsupported";
@@ -5172,7 +5205,7 @@ export type ProviderState =
 } }) & { Read?: never };
 
 /**
- *  What Peer Spec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
+ *  What PeerSpec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
  *  for every provider, so an interface decides by these fields, not by the provider's name.
  *  Reading it starts the provider's checks only while the provider is turned on; only the sign-in
  *  state and method are read, never a credential or the account's address.
@@ -5197,7 +5230,7 @@ export type ProviderStatus = {
 	protection: ProviderProtection,
 	/**
 	 *  Where the models this status's discovery listed came from (SPEC-021 REQ-140.2): Codex
-	 *  lists only what its program advertises; Claude Code falls back to Peer Spec's curated list
+	 *  lists only what its program advertises; Claude Code falls back to PeerSpec's curated list
 	 *  when its program's list cannot be read, and says why.
 	 */
 	model_source: ModelSource,
@@ -5836,18 +5869,18 @@ export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Comm
  */
 "Commentary" | 
 /**
- *  An image requested through Peer Spec's own tools. The returned image, if explicitly
+ *  An image requested through PeerSpec's own tools. The returned image, if explicitly
  *  reported, is joined when the steps are read.
  */
 "ViewedImage" | "Truncated" | 
 /**
- *  What Peer Spec observed about the turn itself, such as a provider refusing a feature it
+ *  What PeerSpec observed about the turn itself, such as a provider refusing a feature it
  *  asked for; the label is the notice.
  */
 "Notice";
 
 /**
- *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
+ *  Whether the provider's own sandbox is set up for PeerSpec's policy (D14). PeerSpec never
  *  runs that setup.
  */
 export type SandboxState = 
@@ -6279,13 +6312,13 @@ export type SignInMethod =
 ({ CloudProvider: {
 	name: string,
 } }) & { Other?: never; Subscription?: never } | 
-/**  A method Peer Spec does not recognise, with the program's own label shown verbatim. */
+/**  A method PeerSpec does not recognise, with the program's own label shown verbatim. */
 ({ Other: {
 	label: string,
 } }) & { CloudProvider?: never; Subscription?: never };
 
 /**
- *  What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
+ *  What a provider's own program reports about its sign-in (SPEC-021 D3, D8). PeerSpec never
  *  reads or holds the stored credential.
  */
 export type SignInState = 
@@ -6311,7 +6344,7 @@ export type SignInState =
 /**  How a person signs in to a provider, so an interface needs no provider names (REQ-139.1). */
 export type SignInSupport = {
 	/**
-	 *  Peer Spec can start the program's own sign-in and sign-out (Codex's app-server login,
+	 *  PeerSpec can start the program's own sign-in and sign-out (Codex's app-server login,
 	 *  REQ-135.2).
 	 */
 	in_app: boolean,
@@ -6589,7 +6622,7 @@ export type StoreRefusal =
 ({ NeedsFreshStart: {
 	path: string,
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never; SqliteMismatch?: never } | 
-/**  The directory holds other files and no Peer Spec data; its files are never archived or changed. */
+/**  The directory holds other files and no PeerSpec data; its files are never archived or changed. */
 ({ NotADataDirectory: {
 	path: string,
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotWritable?: never; SqliteMismatch?: never } | 
@@ -6788,7 +6821,7 @@ export type UndoChoices = {
 
 /**  How an available update reaches the installation. */
 export type UpdateMethod = 
-/**  Peer Spec installs it and restarts (Windows, macOS). */
+/**  PeerSpec installs it and restarts (Windows, macOS). */
 "install" | 
 /**  The person downloads and installs the package themselves (Linux `.deb`, D12). */
 "download";
@@ -6853,7 +6886,7 @@ export type UsageActionSupport = "Available" |
 /**  Why a usage action is unavailable. */
 export type UsageActionUnavailable = 
 /**
- *  The provider offers no way to do it that Peer Spec may use (for example, Claude Code
+ *  The provider offers no way to do it that PeerSpec may use (for example, Claude Code
  *  limits are read only from the user's own runs, SPEC-010 REQ-068.4).
  */
 "NotOfferedByProvider";

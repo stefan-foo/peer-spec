@@ -77,7 +77,7 @@ fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
 use ComposerRecipient::{Chat, OwnAgent};
 
 #[test]
-fn antigravity_composer_offers_personal_answers_and_refuses_worker_jobs() {
+fn antigravity_saved_choice_is_preserved_and_blocked_in_personal_and_worker_composers() {
     let mut facts = facts(OwnAgent, EditingMode::ParallelSessions);
     let provider = ProviderKind::Antigravity;
     facts
@@ -87,35 +87,23 @@ fn antigravity_composer_offers_personal_answers_and_refuses_worker_jobs() {
         .unwrap()
         .model
         .provider = provider;
-    facts.provider = Provider::Configured {
-        readiness: vec![(provider, Readiness::Undiscovered)],
-    };
-    let ready = compose(&facts);
-    assert_eq!(ready.send_unavailable, None);
-    assert_eq!(
-        ready.agent_mode_unavailable,
-        Some(AgentModeUnavailableReason::ProviderAnswersOnly)
-    );
-    facts.effective_mode = EditingMode::SingleWorker;
-    assert!(matches!(
-        compose(&facts).send_unavailable,
-        Some(SendUnavailableReason::ModeUnavailable { .. })
-    ));
-    assert!(
-        provider
-            .require_action(crate::agent::AgentActionIntent::RequestEdit, false)
-            .is_err()
-    );
-    assert!(
-        provider
-            .require_action(crate::agent::AgentActionIntent::Answer, true)
-            .is_err()
-    );
-    assert!(
-        provider
-            .require_action(crate::agent::AgentActionIntent::Answer, false)
-            .is_ok()
-    );
+    facts.provider = Provider::NoneEnabled;
+    for editing_mode in [EditingMode::ParallelSessions, EditingMode::SingleWorker] {
+        facts.effective_mode = editing_mode;
+        let state = compose(&facts);
+        assert_eq!(state.selection.unwrap().model.provider, provider);
+        assert!(
+            matches!(state.send_unavailable, Some(SendUnavailableReason::ProviderUnavailable { detail }) if Some(detail.as_str()) == provider.unavailable_reason())
+        );
+        assert!(
+            provider
+                .require_action(
+                    crate::agent::AgentActionIntent::Answer,
+                    editing_mode == EditingMode::SingleWorker
+                )
+                .is_err()
+        );
+    }
 }
 
 fn anna() -> ComposerRecipient {

@@ -293,7 +293,7 @@ pub(in crate::agent) fn turn(
     if transport == Transport::Server {
         if capture.extensions.requires_command_tools() {
             return Err(unavailable(
-                "This extension needs agent tools, which Peer Spec cannot provide to OpenCode 2 yet. Choose Codex, Claude Code or OpenCode 1 for this message. No prompt was sent.",
+                "This extension needs agent tools, which PeerSpec cannot provide to OpenCode 2 yet. Choose ChatGPT, Claude Code or OpenCode 1 for this message. No prompt was sent.",
             ));
         }
         let lease = checkout(state, &executable, stop.cancellation())?;
@@ -334,7 +334,7 @@ pub(in crate::agent) fn turn(
 
 /// Compact now for an OpenCode context (`compaction`): on the 2.x server through its
 /// `session.compact` route ([`server::compaction`]). OpenCode 1.x over ACP offers no compaction
-/// Peer Spec uses, and such a context is refused before the program starts
+/// PeerSpec uses, and such a context is refused before the program starts
 /// (`ProviderKind::compact_now`); a context whose OpenCode is now 1.x is refused here.
 pub(in crate::agent) fn compact_context(
     state: &Arc<CoreState>,
@@ -351,7 +351,7 @@ pub(in crate::agent) fn compact_context(
     )?;
     if transport != Transport::Server {
         return Err(unavailable(
-            "This OpenCode version cannot compact its context in Peer Spec.",
+            "This OpenCode version cannot compact its context in PeerSpec.",
         ));
     }
     let lease = checkout(state, &executable, stop.cancellation())?;

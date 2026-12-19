@@ -6,7 +6,7 @@
 //! compare and split those strings itself (`ConversationSession.actorLabel`, the `"local-human"`
 //! and `"codex:"` checks in the transcript and in comment selection). [`Actor`] is the typed form
 //! derived from the same stored value, so no stored format changes and no interface parses it.
-//! Peer Spec's own messages (posted by the look-again pass of SPEC-024 REQ-185, removed by
+//! PeerSpec's own messages (posted by the look-again pass of SPEC-024 REQ-185, removed by
 //! SPEC-035 D6; no new one is posted) are stored as `peer-spec`.
 use crate::agent::ProviderKind;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};

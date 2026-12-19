@@ -98,7 +98,7 @@ impl DesignCapture {
     ) -> Result<Vec<u8>, CaptureFailure> {
         simulated_failure()?;
         let clip = DesignPictureClip {
-            screen_path: "Peer Spec window".into(),
+            screen_path: "PeerSpec window".into(),
             x: 0.0,
             y: 0.0,
             width,

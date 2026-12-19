@@ -6,7 +6,7 @@ import type { ConversationRunWorkSteps, Message } from "../../generated/bindings
 import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
-import { isActiveStatus } from "../agent/runPresentation";
+import { isActiveStatus, isDismissibleFailure } from "../agent/runPresentation";
 import { useAgentRun } from "../agent/useRunData";
 
 /** Retained work evidence and the most recently admitted turn awaiting its posted answer. */
@@ -144,9 +144,18 @@ export function useTranscriptWork(
     if (conversationId === null) return null;
     const ownRun = run?.run_id === followedRunId && run.conversation_id === conversationId ? run : null;
     const evidence = followedRunId === null ? undefined : current?.runs.get(followedRunId);
-    const status = ownRun?.status ?? evidence?.status ?? null;
+    // The two reads refresh independently. A settled run cannot start again under the same id:
+    // retries get a new id. A retained live snapshot must not revive its finished work line.
+    const batchEnded =
+      evidence !== undefined && evidence.status !== "Queued" && !isActiveStatus(evidence.status);
+    const detailStillPending =
+      ownRun !== null && (ownRun.status === "Queued" || isActiveStatus(ownRun.status));
+    const status =
+      batchEnded && detailStillPending ? evidence.status : ownRun?.status ?? evidence?.status ?? null;
     const answered = messages?.some((message) => message.id === followedRunId) === true;
-    const error = ownRun === null || isActiveStatus(ownRun.status) ? null : ownRun.error;
+    let error = null;
+    if (status !== null && isDismissibleFailure(status))
+      error = ownRun?.status === status ? ownRun.error : "Run details are unavailable.";
     const working =
       followedRunId !== null &&
       !answered &&
@@ -167,6 +176,7 @@ export function useTranscriptWork(
               error,
               ownRun?.provisional_html,
               ownRun?.correction,
+              ownRun?.requested_model.provider,
             ),
           }
         : null;

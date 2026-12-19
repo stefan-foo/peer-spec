@@ -166,7 +166,7 @@ fn wait(
             Ok(Ok(line)) => line,
             Ok(Err(_)) => {
                 return Err(unavailable(
-                    "Claude Code sent output Peer Spec could not read.",
+                    "Claude Code sent output PeerSpec could not read.",
                 ));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,

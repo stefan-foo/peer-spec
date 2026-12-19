@@ -244,7 +244,9 @@ pub(crate) fn require_one_alternative(
     }
     for entry in entries {
         if variation_text(core, entry)?.is_some() {
-            return Err(WorkbenchError::Conflict(format!("{CHOOSE_ONE_ALTERNATIVE}.")));
+            return Err(WorkbenchError::Conflict(format!(
+                "{CHOOSE_ONE_ALTERNATIVE}."
+            )));
         }
     }
     Ok(())
@@ -338,7 +340,9 @@ impl Workbench {
         let Some(expected) = &entry.after_digest else {
             unreachable!("an entry holding variations has after bytes");
         };
-        self.core.objects().install(&after_digest, kept.as_bytes())?;
+        self.core
+            .objects()
+            .install(&after_digest, kept.as_bytes())?;
         // The copy changes in this one file, so deriving it again gives these entries.
         let revised: Vec<Entry> = entries
             .iter()
@@ -388,7 +392,10 @@ impl Workbench {
     }
 
     /// The one design entry of a proposal whose after side holds variations, with that text.
-    fn variation_entry<'e>(&self, entries: &'e [Entry]) -> Result<(&'e Entry, String), WorkbenchError> {
+    fn variation_entry<'e>(
+        &self,
+        entries: &'e [Entry],
+    ) -> Result<(&'e Entry, String), WorkbenchError> {
         let mut found = None;
         for entry in entries {
             if let Some(text) = variation_text(&self.core, entry)? {

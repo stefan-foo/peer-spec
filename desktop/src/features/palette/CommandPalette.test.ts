@@ -29,7 +29,7 @@ const row = { project_id: null, relative_path: "", path: "", available: true };
 vi.mock("../projects/useCatalog", () => ({
   useCatalog: () => ({
     presentation: {
-      projects: [{ label: "Peer Spec", specifications: [{ ...row, id: "s1", title: "Editing" }] }],
+      projects: [{ label: "PeerSpec", specifications: [{ ...row, id: "s1", title: "Editing" }] }],
       standalone_specs: [],
     } as unknown as CatalogPresentation,
   }),

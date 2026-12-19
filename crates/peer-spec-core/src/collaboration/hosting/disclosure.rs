@@ -9,7 +9,7 @@
 //! then resolution, because applying a person's message reopens a resolved discussion.
 //!
 //! A message's excerpt replies (SPEC-033) follow its `MessagePosted`, limited to sources the
-//! session holds (a Peer Spec message, which stays on this device, is never quoted to others). A
+//! session holds (a PeerSpec message, which stays on this device, is never quoted to others). A
 //! new side chat's link follows its messages when the session holds its parent message; an
 //! owner-only side chat is never disclosed, like any owner-only discussion.
 use super::ShareScope;
@@ -367,7 +367,7 @@ fn disclose_messages(
                 let agent = match author {
                     Author::LocalHuman => None,
                     Author::Provider { provider, model } => Some(AgentAuthor { provider, model }),
-                    // Peer Spec's own messages (the removed SPEC-024 look-again) stay on this device.
+                    // PeerSpec's own messages (the removed SPEC-024 look-again) stay on this device.
                     Author::PeerSpec => continue,
                 };
                 log.push(

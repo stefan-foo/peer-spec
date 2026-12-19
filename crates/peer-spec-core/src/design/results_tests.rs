@@ -445,7 +445,7 @@ fn cooking_places_use_current_source_even_when_it_has_no_retained_object() {
         )
         .unwrap();
     let run = await_question(&fixture.app, &run.run_id);
-    let saved = SOURCE.replace("<main", "<!-- changed outside Peer Spec -->\n<main");
+    let saved = SOURCE.replace("<main", "<!-- changed outside PeerSpec -->\n<main");
     std::fs::write(
         fixture.root.join("project/specs/checkout").join(DESIGN),
         &saved,

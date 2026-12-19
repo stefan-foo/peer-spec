@@ -4,10 +4,10 @@
 //!
 //! Only the account's `type`, its `planType` and `requiresOpenaiAuth` are read. The e-mail and
 //! every routing or account identifier are never decoded, held or logged; no credential passes
-//! through Peer Spec but an API key the person pastes. Sign-in uses the ChatGPT browser login
+//! through PeerSpec but an API key the person pastes. Sign-in uses the ChatGPT browser login
 //! (`account/login/start` with `{"type": "chatgpt"}`), in which Codex runs the callback server and
 //! keeps the tokens, or the API-key login (`{"type": "apiKey", "apiKey": ...}`), in which Codex
-//! stores the key the person pasted; Peer Spec passes that key once on the login request's stdin
+//! stores the key the person pasted; PeerSpec passes that key once on the login request's stdin
 //! frame and never keeps, logs or echoes it. The host-held token login (`chatgptAuthTokens`) is
 //! never used. A browser login's completion is only Codex's `account/login/completed`
 //! notification, never inferred from timing; a key login is complete when Codex answers it, and
@@ -102,7 +102,7 @@ pub(in crate::agent) fn sign_in_with_api_key(
         stop.check()?;
         if Instant::now() >= deadline {
             return Err(unavailable(&format!(
-                "Codex did not answer the API key sign-in within {} seconds. Check again to see Codex's sign-in.",
+                "ChatGPT did not answer the API key sign-in within {} seconds. Check again to see ChatGPT's sign-in.",
                 KEY_LOGIN_TIMEOUT.as_secs()
             )));
         }
@@ -114,14 +114,14 @@ pub(in crate::agent) fn sign_in_with_api_key(
         }
         if frame.error.is_some() {
             return Err(unavailable(
-                "Codex refused the API key. Check that it is a complete OpenAI API key, then try again.",
+                "ChatGPT refused the API key. Check that it is a complete OpenAI API key, then try again.",
             ));
         }
         break frame.result.unwrap_or(Value::Null);
     };
     if response["type"].as_str() != Some("apiKey") {
         return Err(unavailable(
-            "Codex answered the API key sign-in in a form Peer Spec does not read. Check again to see Codex's sign-in.",
+            "ChatGPT answered the API key sign-in in a form PeerSpec does not read. Check again to see ChatGPT's sign-in.",
         ));
     }
     read_after(&mut transport, stop)
@@ -152,7 +152,7 @@ fn read_after(
 }
 
 /// Starts Codex's ChatGPT browser login (`account/login/start`) and returns its login and page.
-/// Any other answer is refused: Peer Spec never completes a login by passing tokens.
+/// Any other answer is refused: PeerSpec never completes a login by passing tokens.
 pub(in crate::agent) fn start_login(
     transport: &mut Transport,
 ) -> Result<BrowserLogin, WorkbenchError> {
@@ -168,7 +168,7 @@ pub(in crate::agent) fn start_login(
             Ok(BrowserLogin { login_id, auth_url })
         }
         _ => Err(unavailable(
-            "Codex did not start its browser sign-in in a form Peer Spec reads. Nothing was signed in.",
+            "ChatGPT did not start its browser sign-in in a form PeerSpec reads. Nothing was signed in.",
         )),
     }
 }
@@ -191,7 +191,7 @@ pub(in crate::agent) fn await_login(
         if Instant::now() >= deadline {
             abandon_login(transport, login);
             return Err(unavailable(&format!(
-                "The Codex sign-in was not finished within {} seconds, so it was cancelled. Sign in again.",
+                "The ChatGPT sign-in was not finished within {} seconds, so it was cancelled. Sign in again.",
                 timeout.as_secs()
             )));
         }
@@ -209,7 +209,7 @@ pub(in crate::agent) fn await_login(
         return match frame.params["success"].as_bool() {
             Some(true) => Ok(()),
             _ => Err(unavailable(
-                "Codex reported that the sign-in did not finish. Nothing was signed in; sign in again.",
+                "ChatGPT reported that the sign-in did not finish. Nothing was signed in; sign in again.",
             )),
         };
     }
@@ -241,12 +241,12 @@ pub(in crate::agent) fn cancel_login(
             Some("canceled") => Ok(CancelledLogin::Canceled),
             Some("notFound") => Ok(CancelledLogin::NotFound),
             _ => Err(unavailable(
-                "Codex answered the sign-in cancel in a form Peer Spec does not read.",
+                "ChatGPT answered the sign-in cancel in a form PeerSpec does not read.",
             )),
         };
     }
     Err(unavailable(&format!(
-        "Codex did not confirm the sign-in cancel within {} seconds.",
+        "ChatGPT did not confirm the sign-in cancel within {} seconds.",
         CANCEL_TIMEOUT.as_secs()
     )))
 }
@@ -269,7 +269,7 @@ pub(in crate::agent) fn read(
         Err(error) => {
             stop.check()?;
             Ok(SignInState::Unknown {
-                reason: format!("Codex did not report its sign-in: {error}"),
+                reason: format!("ChatGPT did not report its sign-in: {error}"),
             })
         }
     }
@@ -280,7 +280,7 @@ pub(in crate::agent) fn read(
 /// any other type is shown verbatim as [`SignInMethod::Other`].
 pub(in crate::agent) fn sign_in(response: &Value) -> SignInState {
     let unrecognised = || SignInState::Unknown {
-        reason: "Codex reported its sign-in in a form Peer Spec does not read.".into(),
+        reason: "ChatGPT reported its sign-in in a form PeerSpec does not read.".into(),
     };
     let account = &response["account"];
     if account.is_null() {

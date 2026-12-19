@@ -14,8 +14,8 @@ import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { ask, invoke } from "./fake-provider.mjs";
-import { addFixtureProject } from "./fixture-project.mjs";
-import { fixtureSpecification, queueFollowUp } from "./conversation-steps.mjs";
+import { addFixtureProject, FIXTURE_PROJECT_NAME, openFixtureDocument, showPanelList } from "./fixture-project.mjs";
+import { fixtureSpecification, openDiscussionRow, queueFollowUp, TRANSCRIPT } from "./conversation-steps.mjs";
 
 export const name = "real-agents";
 export const explicitOnly = true;
@@ -56,6 +56,41 @@ async function submit(window, draft, body, choice) {
 
 /** Whether `body` holds `word`; a model may space or wrap its letters ("Z E B…"). */
 const holds = (body, word) => body.replace(/\s+/g, "").includes(word);
+
+async function discussionTitle(window, conversationId) {
+  return (await invoke(window, "conversation_snapshot", { conversation_id: conversationId })).conversation.title;
+}
+
+/** The visible transcript must contain the agent's replies and have settled before taking evidence. */
+async function captureReplies(window, frame, words, screenshot) {
+  await window.waitForSelector(frame);
+  await window.waitUntil("the visible agent replies and settled work status", () => window.evaluateInFrame(frame, `(() => {
+    const replies = [...document.querySelectorAll(".discussion-message.is-agent .discussion-message-body")];
+    const words = ${JSON.stringify(words)};
+    const answers = words.map(word => replies.find(node => node.innerText.replace(/\\s+/g, "").includes(word)));
+    if (answers.some(answer => !answer) || document.querySelector(".discussion-work.is-running")) return false;
+    answers.at(-1).scrollIntoView({ block: "nearest" });
+    return true;
+  })()`), { timeout: 30_000 });
+  await window.waitUntil("the transcript and composer to finish loading", () => window.evaluate(`
+    !document.querySelector(".content-surface-loading") &&
+    ![...document.querySelectorAll(".composer-chip-name")].some(chip => chip.innerText === "Loading models…")
+  `), { timeout: 90_000 });
+  await window.screenshot(screenshot);
+}
+
+export async function captureProjectReply(window, discussionId, word, screenshot) {
+  const title = await discussionTitle(window, discussionId);
+  await window.click(`[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}] > .tree-row-project`);
+  await window.click(`.home-row-main:has(.home-row-title[title=${JSON.stringify(title)}])`);
+  await captureReplies(window, "section.home-project-thread iframe.content-surface-frame", [word], screenshot);
+}
+
+export async function captureSpecificationReplies(window, discussionId, words, screenshot) {
+  await showPanelList(window);
+  await openDiscussionRow(window, await discussionTitle(window, discussionId));
+  await captureReplies(window, TRANSCRIPT, words, screenshot);
+}
 
 /**
  * Waits until a message of the conversation holds `word`. An automatic retry runs as a newer run of
@@ -113,11 +148,13 @@ export async function run(app) {
     const projectDraft = await invoke(window, "start_chat_draft", { owner: { Project: { project_id: project.id } }, draft_id: randomUUID() });
     const design = await submit(window, projectDraft, codeWordRequest("/design", `ZEB${tag}`, "RA42"), choice);
     await waitForWord(window, design.conversation_id, design.submission_id, `ZEB${tag}RA42`, `${provider} /design`);
-    await window.screenshot(`${provider}-01-design-answered`);
+    await captureProjectReply(window, design.conversation_id, `ZEB${tag}RA42`, `${provider}-01-design-answered`);
 
     // 2. /ask in a specification discussion.
     const asked = await ask(window, specification.id, codeWordRequest("/ask", `OKA${tag}`, "PI7"), choice);
     await waitForWord(window, asked.conversation_id, asked.submission_id, `OKA${tag}PI7`, `${provider} /ask`);
+    await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
+    await captureSpecificationReplies(window, asked.conversation_id, [`OKA${tag}PI7`], `${provider}-specification-ask-answered`);
 
     // 3. A follow-up queued while the first turn still starts or runs is delivered after it.
     const first = await ask(window, specification.id, codeWordRequest("", `LYN${tag}`, "X3").trim(), choice, { answerOnly: false });
@@ -127,6 +164,7 @@ export async function run(app) {
       const page = await invoke(window, "message_page", { conversation_id: first.conversation_id, after: 0 });
       return page.messages.some((message) => holds(message.body, `GNU${tag}U9`));
     }, { timeout: ANSWER_TIMEOUT });
-    await window.screenshot(`${provider}-02-follow-up-answered`);
+    await captureSpecificationReplies(window, first.conversation_id,
+      [`LYN${tag}X3`, `GNU${tag}U9`], `${provider}-02-follow-up-answered`);
   }
 }

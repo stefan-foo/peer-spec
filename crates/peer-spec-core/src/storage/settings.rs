@@ -57,7 +57,7 @@ pub(crate) fn remove_placeholder_directory(
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
             Err(WorkbenchError::RecoveryRequired(format!(
-                "The data directory holds a folder named {filename} where Peer Spec keeps a file. Move the folder out of {} and try again.",
+                "The data directory holds a folder named {filename} where PeerSpec keeps a file. Move the folder out of {} and try again.",
                 directory.display()
             )))
         }

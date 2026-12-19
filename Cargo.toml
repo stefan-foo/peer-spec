@@ -17,6 +17,9 @@ rust-version = "1.98.0"
 # tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
 cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
+# IPv4 interface/netmask inspection for the owner-approved phone listener. The host fails closed
+# when the selected bind address has no valid real interface mask.
+if-addrs = "=0.15.0"
 # Local-network discovery: DNS-SD advertise and browse of _peerspec._tcp (SPEC-009 D6, D7). Runs its own
 # std thread, no async runtime; default features (async, logging) off.
 mdns-sd = { version = "=0.21.4", default-features = false }

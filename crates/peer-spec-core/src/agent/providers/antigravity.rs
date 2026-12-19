@@ -1,5 +1,5 @@
 //! Antigravity answers with captured text and inline images in an app-owned workspace.
-//! Google owns authentication. The selected native agent has no tools, and Peer Spec
+//! Google owns authentication. The selected native agent has no tools, and PeerSpec
 //! declines every incoming ACP operation. Discovery never sends a prompt or opens sign-in.
 use super::{
     acp::{client::Client, turn as acp_turn},
@@ -32,7 +32,7 @@ use std::{
 const PROVIDER: ProviderKind = ProviderKind::Antigravity;
 const MINIMUM: [u64; 3] = [1, 5, 14];
 const ANSWER_AGENT: &str = "peer-spec-answer";
-const PERSONA: &[u8] = b"---\nname: peer-spec-answer\ndescription: Answer from context supplied by Peer Spec.\nmainAgent: true\nsubagent: false\ntools: []\nmcpServers: []\nskills: []\nplugins: []\ncommandExecutionPolicy: 'off'\n---\nAnswer from the supplied text and images. You have no tools.\n";
+const PERSONA: &[u8] = b"---\nname: peer-spec-answer\ndescription: Answer from context supplied by PeerSpec.\nmainAgent: true\nsubagent: false\ntools: []\nmcpServers: []\nskills: []\nplugins: []\ncommandExecutionPolicy: 'off'\n---\nAnswer from the supplied text and images. You have no tools.\n";
 
 pub(in crate::agent) fn resolve(program: &ProviderProgram) -> Option<PathBuf> {
     if let Some(path) = &program.executable_path {

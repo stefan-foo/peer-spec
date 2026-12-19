@@ -84,17 +84,17 @@ pub(in crate::agent) fn discover_at(
     let mut entries = response.data.into_iter();
     let entry = entries.next().ok_or_else(|| {
         WorkbenchError::Unavailable(
-            "Codex returned no skill catalog for the requested directory.".into(),
+            "ChatGPT returned no skill catalog for the requested directory.".into(),
         )
     })?;
     if entries.next().is_some() || Path::new(&entry.cwd) != working_directory {
         return Err(WorkbenchError::Unavailable(
-            "Codex returned a skill catalog for a different working directory.".into(),
+            "ChatGPT returned a skill catalog for a different working directory.".into(),
         ));
     }
     if entry.skills.len() > CATALOG_LIMIT {
         return Err(WorkbenchError::Limit(
-            "The Codex skill catalog exceeds 2,000 entries.".into(),
+            "The ChatGPT skill catalog exceeds 2,000 entries.".into(),
         ));
     }
     cancellation.check()?;

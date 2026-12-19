@@ -10,7 +10,7 @@
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode <mode> --strict-mcp-config
 //!   (--restricted | --allow-dangerously-skip-permissions --setting-sources "" --disable-slash-commands)
-//!   [--mcp-config <Peer Spec's and the extensions' MCP servers>]
+//!   [--mcp-config <PeerSpec's and the extensions' MCP servers>]
 //!   --model <id> --effort <level> --tools <the turn's tools>
 //!   --permission-prompt-tool stdio
 //!   --add-dir <repository root> --add-dir <turn context folder> --add-dir <scratch>
@@ -42,11 +42,11 @@
 //! is added, so file tools read anywhere but the denied locations; an edit outside the writable
 //! folders asks unless the path is protected. Bash runs sandboxed on macOS and may request
 //! an unsandboxed retry. Full access selects native `bypassPermissions` and disables the command
-//! sandbox and Peer Spec file rules. Because `--restricted` refuses bypass, that mode instead
+//! sandbox and PeerSpec file rules. Because `--restricted` refuses bypass, that mode instead
 //! omits user, project and local settings with `--setting-sources` and disables native skills.
 //! It still passes an explicit tool list.
 //! `--strict-mcp-config` starts no MCP server besides those of `--mcp-config`, which is passed only
-//! when the turn has agent tools: `{"mcpServers": {...}}` with Peer Spec's own HTTP server
+//! when the turn has agent tools: `{"mcpServers": {...}}` with PeerSpec's own HTTP server
 //! `peerspec` for a specification turn (SPEC-035 D7, its context's bearer token in `headers`) and
 //! one stdio server `peerspec-<id>` per active extension that gives agents tools (SPEC-031 §5),
 //! whose tools the settings allow (`mcp__<name>__*`). Without any, no `--mcp-config` is passed and
@@ -130,11 +130,11 @@ pub(in crate::agent) fn turn_tools(grant: Grant<'_>, web: bool) -> Vec<&'static 
 /// Which session a turn continues.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Session {
-    /// A new session with this identity, chosen by Peer Spec.
+    /// A new session with this identity, chosen by PeerSpec.
     New(String),
     /// The bound session of the context.
     Resume(String),
-    /// A copy of the session `parent` under the new identity `new`, chosen by Peer Spec: a side
+    /// A copy of the session `parent` under the new identity `new`, chosen by PeerSpec: a side
     /// chat's first context (SPEC-033 REQ-255, D18). The parent session is left unchanged.
     Fork { parent: String, new: String },
 }
@@ -397,7 +397,7 @@ impl Invocation<'_> {
             .any(|folder| protected.iter().any(|root| folder.starts_with(root)))
         {
             return Err(crate::WorkbenchError::Unavailable(
-                "Peer Spec's data folder is inside the repository, so Claude Code could not be kept from changing the repository. Move the data folder outside the repository. No agent turn was started.".into(),
+                "PeerSpec's data folder is inside the repository, so Claude Code could not be kept from changing the repository. Move the data folder outside the repository. No agent turn was started.".into(),
             ));
         }
         Ok(())
@@ -468,7 +468,7 @@ impl Invocation<'_> {
     /// inside them);
     /// an unsandboxed retry is subject to the provider's permission mode. Without a sandbox,
     /// every command asks and the turn answers it by its access. Under Full access there are no
-    /// Peer Spec file grants or denies, and the command sandbox is off.
+    /// PeerSpec file grants or denies, and the command sandbox is off.
     fn grant_settings(&self) -> Value {
         if matches!(self.grant, Grant::Unrestricted) {
             return json!({"permissions": {"allow": []}, "sandbox": {"enabled": false}});
@@ -519,7 +519,7 @@ impl Invocation<'_> {
 }
 
 /// The inline `--mcp-config` of `servers`, named as given: a stdio server per extension and an
-/// `http` server for Peer Spec's own tools (SPEC-035 D7, probe `mcp-probes.md`) whose bearer
+/// `http` server for PeerSpec's own tools (SPEC-035 D7, probe `mcp-probes.md`) whose bearer
 /// token Claude Code expands from the process environment (`${TOOLS_TOKEN_VARIABLE}`, which
 /// [`Invocation::command`] sets), so it never appears on the command line. Claude Code expands
 /// variables in a `--mcp-config` (its "dynamic" scope) as in `.mcp.json`.
@@ -557,7 +557,7 @@ pub(in crate::agent) fn discovery_command(executable: &Path) -> Command {
     command
 }
 
-/// `executable` with the leading arguments every Claude Code process Peer Spec starts shares:
+/// `executable` with the leading arguments every Claude Code process PeerSpec starts shares:
 /// headless stream-json on stdio, the explicit permission `mode`, and only explicitly configured
 /// MCP servers. Native bypass needs an alternative to `--restricted`, which refuses it.
 fn headless(executable: &Path, mode: PermissionMode) -> Command {
@@ -915,12 +915,7 @@ mod tests {
         let folder = Path::new("/data/agent-workspaces/c/new-specification");
         let scratch = Path::new(SCRATCH);
         let readable = [Path::new("/repo"), Path::new("/data/c/claude-turn/context")];
-        let grant = Grant::for_turn(
-            Some(folder),
-            scratch,
-            readable,
-            crate::agent::Access::ASK,
-        );
+        let grant = Grant::for_turn(Some(folder), scratch, readable, crate::agent::Access::ASK);
         let project = argv_with(grant, Some(folder));
         assert_eq!(
             added(&project)[..4],
@@ -1279,7 +1274,7 @@ mod tests {
         .command()
     }
 
-    /// Peer Spec's own tools reach Claude Code with their bearer token in the process
+    /// PeerSpec's own tools reach Claude Code with their bearer token in the process
     /// environment, which `--mcp-config` names; the token is never on the command line.
     #[test]
     fn the_tools_token_is_never_on_the_claude_code_command_line() {

@@ -180,7 +180,7 @@ impl Workbench {
 
     /// At most `limit` branches recently checked out in the project's worktree, newest first,
     /// from its HEAD reflog (`git reflog show --format=%gs -n 200 HEAD`), so a switch made
-    /// outside Peer Spec counts (D11). Each `checkout: moving from A to B` entry contributes B
+    /// outside PeerSpec counts (D11). Each `checkout: moving from A to B` entry contributes B
     /// and then A. A name counts once, when it is a valid branch name naming an existing local
     /// branch (`refs/heads/<name>`) or, failing that, an existing remote-tracking branch
     /// (`refs/remotes/<name>`, a detached checkout of it); the current branch, commit ids,
@@ -862,7 +862,7 @@ impl Workbench {
             let worktrees = platform::canonicalize(&worktrees)?;
             if worktrees != directory.join("worktrees") {
                 return Err(WorkbenchError::Conflict(
-                    "The managed worktree folder must remain inside Peer Spec's data directory."
+                    "The managed worktree folder must remain inside PeerSpec's data directory."
                         .into(),
                 ));
             }

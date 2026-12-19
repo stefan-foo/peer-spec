@@ -109,7 +109,10 @@ fn requests_share_their_rules_and_differ_in_their_instruction() {
     ] {
         let request = design_guide(action);
         assert_eq!(request.rules, GUIDE, "{action:?}");
-        assert!(request.instruction.starts_with("This request: "), "{action:?}");
+        assert!(
+            request.instruction.starts_with("This request: "),
+            "{action:?}"
+        );
     }
     assert_eq!(canvas_variations_guide().rules, GUIDE);
     let screen = design_guide(DesignAction::NewScreen);
@@ -140,7 +143,11 @@ fn design_command_directions_are_separate_screens_and_the_design_document_lists_
 /// column or siblings, or its whole component changes.
 #[test]
 fn the_guide_edits_places_in_place_without_repeating_content() {
-    for action in [DesignAction::Describe, DesignAction::Polish, DesignAction::Variations] {
+    for action in [
+        DesignAction::Describe,
+        DesignAction::Polish,
+        DesignAction::Variations,
+    ] {
         let guide = design_guide(action).text();
         for expected in [
             "Read the whole screen file before you change it",
@@ -188,7 +195,7 @@ fn the_project_design_guide_creates_the_specification_its_designs_belong_to() {
 }
 
 /// SPEC-035 T13: a request on places may answer an open-ended request with options whose previews
-/// Peer Spec shows in the design's context, edits a precise one directly, and applies the chosen
+/// PeerSpec shows in the design's context, edits a precise one directly, and applies the chosen
 /// option when it comes back.
 #[test]
 fn an_open_ended_request_may_be_answered_with_options_in_the_designs_context() {

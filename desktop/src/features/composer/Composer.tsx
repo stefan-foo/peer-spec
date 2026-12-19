@@ -735,7 +735,7 @@ export function Composer({
               />
             )}
             {showsAgentControls && <AccessChip session={session} />}
-            {showsAgentControls && <ComposerOptions session={session} />}
+            {showsAgentControls && !dictating && <ComposerOptions session={session} />}
             {/* To and Send are one pill: the recipient on the neutral part, Send on the accent part. */}
             <span className="composer-send-pill" data-joined={starting ? undefined : true}>
               {!starting && (

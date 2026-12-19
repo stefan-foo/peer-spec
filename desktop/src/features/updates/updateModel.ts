@@ -14,26 +14,26 @@ export function updateStateText(status: UpdateStatus): string {
 function stateText(state: UpdateState, currentVersion: string): string {
   switch (state.kind) {
     case "idle":
-      return `Peer Spec ${currentVersion}`;
+      return `PeerSpec ${currentVersion}`;
     case "checking":
       return "Checking for updates…";
     case "up_to_date":
-      return "Peer Spec is up to date.";
+      return "PeerSpec is up to date.";
     case "available":
-      return `Peer Spec ${state.update.version} is available.`;
+      return `PeerSpec ${state.update.version} is available.`;
     case "downloading": {
       const percent = downloadPercent(state.downloaded, state.total);
       const progress = percent === null ? "" : ` ${String(percent)}%`;
-      return `Downloading Peer Spec ${state.update.version}…${progress}`;
+      return `Downloading PeerSpec ${state.update.version}…${progress}`;
     }
     case "ready":
-      return `Ready to install Peer Spec ${state.update.version}.`;
+      return `Ready to install PeerSpec ${state.update.version}.`;
     case "installing":
-      return `Installing Peer Spec ${state.update.version}…`;
+      return `Installing PeerSpec ${state.update.version}…`;
     case "failed":
       return state.update === null
-        ? `Peer Spec ${currentVersion}`
-        : `Peer Spec ${state.update.version} is available.`;
+        ? `PeerSpec ${currentVersion}`
+        : `PeerSpec ${state.update.version} is available.`;
   }
 }
 

@@ -154,9 +154,8 @@ impl Workbench {
                 "{path} is no longer shown by the extension {plugin_id}."
             ))
         })?;
-        let source = String::from_utf8(read_object(self.core.directory(), digest)?).map_err(
-            |_| WorkbenchError::InvalidEncoding(format!("{path} is not UTF-8 text.")),
-        )?;
+        let source = String::from_utf8(read_object(self.core.directory(), digest)?)
+            .map_err(|_| WorkbenchError::InvalidEncoding(format!("{path} is not UTF-8 text.")))?;
         match program::request(
             self.core.directory(),
             program,

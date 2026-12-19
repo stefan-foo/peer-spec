@@ -1,5 +1,5 @@
 /*
- * Peer Spec viewer look. Copy this file into your extension package next to the viewer .html and load it with a
+ * PeerSpec viewer look. Copy this file into your extension package next to the viewer .html and load it with a
  * classic <link rel="stylesheet" href="peer-spec.css"> before your own stylesheet (the frame's CSP allows only
  * stylesheets from the package itself).
  *

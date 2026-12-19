@@ -78,11 +78,12 @@ const sectionTitles = (): (string | null)[] =>
   [...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent);
 
 describe("full-window Settings", () => {
-  it("lists General, Providers, Models, Agent, Extensions, Storage and diagnostics, About", () => {
+  it("lists the settings pages in navigation order", () => {
     const view = mount(h(Harness));
     click(query(view.container, "button"));
     expect(sectionTitles()).toEqual([
       "General",
+      "Remote control",
       "Providers",
       "Models",
       "Agent",
@@ -117,6 +118,7 @@ describe("full-window Settings", () => {
       "Check again",
       "Sign out",
       "Program",
+      "ChatGPT",
       "Codex",
       "Claude Code",
     ]) {
@@ -135,6 +137,7 @@ describe("full-window Settings", () => {
     expect(found("Prompt refiner")).toEqual(["Models"]);
     expect(found("Agent mode for new specifications")).toEqual([]);
     expect(found("Debug diagnostics")).toEqual(["Storage and diagnostics"]);
+    expect(found("Pair Android phone")).toEqual(["Remote control"]);
     expect(found("Safety")).toEqual([]);
     view.unmount();
   });

@@ -2,9 +2,9 @@
 //!
 //! Setup subscribes to the event stream first (events are live only), then opens or resumes
 //! the context's session with the `peer-spec` agent, the chosen model and reasoning variant and
-//! Peer Spec's permission rules, refuses a session whose project has saved ("always") approvals,
+//! PeerSpec's permission rules, refuses a session whose project has saved ("always") approvals,
 //! sets the commands' environment (the turn's scratch as their temporary folder) and sends the
-//! prompt under a Peer Spec message ID. A durable fence precedes the prompt; only the session's
+//! prompt under a PeerSpec message ID. A durable fence precedes the prompt; only the session's
 //! idle return after the delivered prompt clears it.
 //!
 //! The turn follows its session and the child sessions created under it: streamed text and
@@ -72,8 +72,8 @@ const TOOL_LIMIT: usize = 64;
 const WAITING_LIMIT: usize = 32;
 /// The reason OpenCode passes to the model when the person denies a request.
 const DENIED: &str = "The person denied this request. Continue without it.";
-/// The reason for a form Peer Spec cannot show.
-const UNSHOWN_FORM: &str = "Peer Spec cannot show this form. Continue without the answer.";
+/// The reason for a form PeerSpec cannot show.
+const UNSHOWN_FORM: &str = "PeerSpec cannot show this form. Continue without the answer.";
 /// The reason for requests refused because the turn stopped.
 const STOPPED: &str = "The person stopped the turn.";
 
@@ -184,7 +184,7 @@ pub(in crate::agent) fn turn(
         .is_none_or(|saved| !saved.is_empty())
     {
         return Err(unavailable(
-            "OpenCode has saved approvals (Always allow) for this project, which would let its tools run without Peer Spec's checks. Remove them in OpenCode, then try again. No prompt was sent.",
+            "OpenCode has saved approvals (Always allow) for this project, which would let its tools run without PeerSpec's checks. Remove them in OpenCode, then try again. No prompt was sent.",
         ));
     }
     http.request(
@@ -245,6 +245,11 @@ pub(in crate::agent) fn turn(
         conversation_id: run.conversation_id.clone(),
         access: capture.access,
         another_persons_request: capture.another_persons_request,
+        phone_origin: approvals::is_phone_origin(
+            &*state.reads()?,
+            &run.run_id,
+            &run.conversation_id,
+        )?,
         web,
         last_persisted: Instant::now(),
         steps,
@@ -308,7 +313,7 @@ fn image_attachments(
 }
 
 /// A message ID in OpenCode's ascending form (`msg_` + 12 hex digits of the time in
-/// milliseconds times 4096 + 14 random base62 characters), so a Peer Spec message sorts where
+/// milliseconds times 4096 + 14 random base62 characters), so a PeerSpec message sorts where
 /// OpenCode's own would. Message IDs are unique across OpenCode's whole database.
 pub(super) fn message_id() -> String {
     const CHARACTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -500,6 +505,8 @@ struct Live {
     conversation_id: String,
     access: Access,
     another_persons_request: bool,
+    /// Phone-origin turns require an individual computer decision for every approval.
+    phone_origin: bool,
     web: bool,
     last_persisted: Instant,
     steps: work_steps::TurnWorkSteps,
@@ -911,7 +918,7 @@ impl Live {
         self.usage.record(run, report);
     }
 
-    /// Decides one permission request of the turn's sessions: at once when Peer Spec's rules
+    /// Decides one permission request of the turn's sessions: at once when PeerSpec's rules
     /// or the turn's access decide it, otherwise it waits for the person.
     fn permission(
         &mut self,
@@ -977,7 +984,7 @@ impl Live {
         }
     }
 
-    /// Maps a question form to Peer Spec's question form; any other form, or one whose fields
+    /// Maps a question form to PeerSpec's question form; any other form, or one whose fields
     /// the form cannot show, is cancelled with the reason.
     fn form(
         &mut self,
@@ -1034,6 +1041,7 @@ impl Live {
                 ask.request_id(),
                 approval.clone(),
                 self.another_persons_request,
+                self.phone_origin,
                 approval.kind == AgentApprovalKind::Command,
             ),
             Ask::Form { question, .. } => question.clone(),
@@ -1068,7 +1076,7 @@ impl Live {
                         reason.len()
                     ),
                 );
-                self.refuse(&ask, "Peer Spec could not show this request.")
+                self.refuse(&ask, "PeerSpec could not show this request.")
             }
             Err(error) => Err(error),
         }
@@ -1192,6 +1200,7 @@ impl Live {
             &self.conversation_id,
             self.access,
             self.another_persons_request,
+            self.phone_origin,
             true,
         )?
         .is_some())

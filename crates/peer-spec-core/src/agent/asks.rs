@@ -5,7 +5,7 @@
 //! the discussion's open one (`agent_contexts`). It never touches that context's continuity
 //! fence, never reserves the discussion's agent workspace and never derives a proposal: it works
 //! in the owner's working directory with no writable folder but its scratch, as an answer. It
-//! starts a new provider session that receives the whole discussion as Peer Spec records it
+//! starts a new provider session that receives the whole discussion as PeerSpec records it
 //! (the capture's messages), the same for every provider, and its context ends with the run.
 //!
 //! Persistence (schema 39): `agent_asks` names the runs that are asks beside the turn and the

@@ -1,4 +1,4 @@
-//! Peer Spec desktop host (SPEC-008 ADR-001, design §7.1).
+//! PeerSpec desktop host (SPEC-008 ADR-001, design §7.1).
 //!
 //! A thin Tauri 3 host that links `peer-spec-core` in process and exposes it to the desktop
 //! interface (`desktop/`) through commands. The core owns domain rules, persistence and agent
@@ -34,6 +34,8 @@ mod log;
 // The drawn title bar replaces a window menu bar on Windows; the interface offers the same commands.
 #[cfg(not(target_os = "windows"))]
 mod menu;
+mod phone_network;
+mod phone_resume;
 mod state;
 mod updates;
 mod web_engine;
@@ -56,7 +58,7 @@ macro_rules! command_handler {
 
 /// The name this interface records in the data-directory holder, so another interface that finds
 /// the directory in use can name it (REQ-051).
-pub const INTERFACE_NAME: &str = "Peer Spec Desktop";
+pub const INTERFACE_NAME: &str = "PeerSpec Desktop";
 
 /// Opens the workbench named by the command line and runs the application until it exits.
 ///
@@ -80,7 +82,7 @@ pub fn run() {
         log::warning(
             "desktop.process",
             format_args!(
-                "{error}. Git or agent processes may outlive Peer Spec if it is ended abruptly; end any left in Task Manager."
+                "{error}. Git or agent processes may outlive PeerSpec if it is ended abruptly; end any left in Task Manager."
             ),
         );
     }

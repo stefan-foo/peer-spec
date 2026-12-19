@@ -20,9 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use peer_spec_core::{Cancellation, Lane, execution};
 use serde::Serialize;
 use serde_json::Value;
+use tauri::Url;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
-use tauri::Url;
 
 use crate::app_windows::MAIN;
 use crate::state::LaunchedWorkbench;
@@ -64,7 +64,7 @@ pub enum UpdateSupport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMethod {
-    /// Peer Spec installs it and restarts (Windows, macOS).
+    /// PeerSpec installs it and restarts (Windows, macOS).
     Install,
     /// The person downloads and installs the package themselves (Linux `.deb`, D12).
     Download,
@@ -319,7 +319,10 @@ impl Updates {
                 UpdateState::Downloading { .. }
                 | UpdateState::Ready { .. }
                 | UpdateState::Installing { .. } => return Ok(self.snapshot(&inner)),
-                UpdateState::Available { .. } | UpdateState::Failed { update: Some(_), .. } => {}
+                UpdateState::Available { .. }
+                | UpdateState::Failed {
+                    update: Some(_), ..
+                } => {}
                 UpdateState::Idle
                 | UpdateState::Checking
                 | UpdateState::UpToDate
@@ -612,7 +615,9 @@ impl FeedOverride {
             "http" => Err(format!(
                 "{value} uses plain HTTP outside this computer; only HTTPS or a loopback address is allowed"
             )),
-            other => Err(format!("{value} uses {other}; only HTTPS or loopback HTTP is allowed")),
+            other => Err(format!(
+                "{value} uses {other}; only HTTPS or loopback HTTP is allowed"
+            )),
         }
     }
 
@@ -668,7 +673,10 @@ fn configure_with(
             Value::Array(vec![Value::String(feed.url.to_string())]),
         );
         if feed.insecure_transport() {
-            config.insert("dangerousInsecureTransportProtocol".into(), Value::Bool(true));
+            config.insert(
+                "dangerousInsecureTransportProtocol".into(),
+                Value::Bool(true),
+            );
         }
     }
     let first_endpoint = plugins
@@ -737,12 +745,14 @@ pub(crate) fn prepare_install(
     update: &Update,
     bytes: Vec<u8>,
 ) -> Result<PreparedInstall, PrepareFailure> {
-    let folder = std::env::temp_dir()
-        .join("peer-spec-updates")
-        .join(format!("{}-{}", std::process::id(), unix_millis()));
-    let installer = folder.join(format!("Peer Spec_{}_x64-setup.exe", update.version));
-    if let Err(error) = std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(&installer, &bytes))
+    let folder = std::env::temp_dir().join("peer-spec-updates").join(format!(
+        "{}-{}",
+        std::process::id(),
+        unix_millis()
+    ));
+    let installer = folder.join(format!("PeerSpec_{}_x64-setup.exe", update.version));
+    if let Err(error) =
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&installer, &bytes))
     {
         return Err(PrepareFailure {
             message: format!("the installer could not be written: {error}"),
@@ -764,14 +774,14 @@ pub(crate) fn prepare_install(
     })
 }
 
-/// Linux packages are not installed by Peer Spec (D12): the download link applies instead.
+/// Linux packages are not installed by PeerSpec (D12): the download link applies instead.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn prepare_install(
     _update: &Update,
     bytes: Vec<u8>,
 ) -> Result<PreparedInstall, PrepareFailure> {
     Err(PrepareFailure {
-        message: "Peer Spec cannot install packages on this system; download the update instead."
+        message: "PeerSpec cannot install packages on this system; download the update instead."
             .into(),
         bytes,
     })
@@ -821,7 +831,7 @@ pub(crate) fn start_install<R: Runtime>(
     _app: &AppHandle<R>,
     _prepared: &PreparedInstall,
 ) -> Result<(), String> {
-    Err("Peer Spec cannot install packages on this system; download the update instead.".into())
+    Err("PeerSpec cannot install packages on this system; download the update instead.".into())
 }
 
 /// The NSIS arguments of an update: passive mode, update mode, relaunch, then `/ARGS` and the
@@ -830,8 +840,10 @@ pub(crate) fn start_install<R: Runtime>(
 fn installer_arguments(
     relaunch: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {
-    let mut arguments: Vec<std::ffi::OsString> =
-        ["/P", "/UPDATE", "/R"].map(Into::into).into_iter().collect();
+    let mut arguments: Vec<std::ffi::OsString> = ["/P", "/UPDATE", "/R"]
+        .map(Into::into)
+        .into_iter()
+        .collect();
     let relaunch: Vec<_> = relaunch.into_iter().map(escape_nsis_argument).collect();
     if !relaunch.is_empty() {
         arguments.push("/ARGS".into());
@@ -918,7 +930,10 @@ mod tests {
     #[test]
     fn support_needs_an_installed_build_or_the_override_and_a_feed() {
         let feed = Url::parse("https://updates.example.com/peer-spec/latest.json").unwrap();
-        assert_eq!(support(Some(&feed), false, false), UpdateSupport::DevelopmentBuild);
+        assert_eq!(
+            support(Some(&feed), false, false),
+            UpdateSupport::DevelopmentBuild
+        );
         assert_eq!(support(None, false, false), UpdateSupport::DevelopmentBuild);
         assert_eq!(support(None, false, true), UpdateSupport::NoFeed);
         let UpdateSupport::Supported { feed_origin, .. } = support(Some(&feed), false, true) else {
@@ -944,17 +959,27 @@ mod tests {
             plugins
         };
         let mut plugins = pinned();
-        assert_eq!(configure_with(&mut plugins, None, true), UpdateSupport::NoFeed);
+        assert_eq!(
+            configure_with(&mut plugins, None, true),
+            UpdateSupport::NoFeed
+        );
         assert_eq!(plugins, pinned());
 
         let mut plugins = pinned();
-        let support = configure_with(&mut plugins, Some("http://127.0.0.1:8787/latest.json"), false);
+        let support = configure_with(
+            &mut plugins,
+            Some("http://127.0.0.1:8787/latest.json"),
+            false,
+        );
         assert!(matches!(support, UpdateSupport::Supported { .. }));
         assert_eq!(
             plugins["updater"]["endpoints"],
             serde_json::json!(["http://127.0.0.1:8787/latest.json"])
         );
-        assert_eq!(plugins["updater"]["dangerousInsecureTransportProtocol"], true);
+        assert_eq!(
+            plugins["updater"]["dangerousInsecureTransportProtocol"],
+            true
+        );
         assert_eq!(plugins["updater"]["pubkey"], "key");
 
         let mut plugins = pinned();
@@ -1003,7 +1028,8 @@ mod tests {
     fn installer_arguments_relaunch_with_the_launch_arguments() {
         let plain = installer_arguments(Vec::new());
         assert_eq!(plain, ["/P", "/UPDATE", "/R"].map(std::ffi::OsString::from));
-        let arguments = installer_arguments(["--data-directory", r"C:\Users\a b\data"].map(Into::into));
+        let arguments =
+            installer_arguments(["--data-directory", r"C:\Users\a b\data"].map(Into::into));
         assert_eq!(
             arguments,
             [

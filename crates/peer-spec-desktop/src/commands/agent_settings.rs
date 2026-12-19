@@ -322,7 +322,7 @@ pub async fn sign_in_provider(
 }
 
 /// Use API key: passes the pasted `api_key` once to the provider's own key login, which stores it,
-/// and returns the provider's status read again. Peer Spec keeps nothing of the key, and no error
+/// and returns the provider's status read again. PeerSpec keeps nothing of the key, and no error
 /// quotes it. Only a provider whose status offers in-app API-key sign-in signs in here; others are
 /// refused with their own command. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]

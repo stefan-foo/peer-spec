@@ -116,17 +116,17 @@ fn capture(app: &AppHandle) -> CaptureResult {
     let captured = (|| {
         let window = app
             .get_webview_window(crate::app_windows::MAIN)
-            .ok_or_else(|| "The main Peer Spec window is unavailable.".to_owned())?;
+            .ok_or_else(|| "The main PeerSpec window is unavailable.".to_owned())?;
         let geometry = || -> Result<_, String> {
             if !window.is_visible().map_err(|error| error.to_string())?
                 || window.is_minimized().map_err(|error| error.to_string())?
             {
-                return Err("The main Peer Spec window must be visible and not minimized.".into());
+                return Err("The main PeerSpec window must be visible and not minimized.".into());
             }
             let size = window.inner_size().map_err(|error| error.to_string())?;
             let scale = window.scale_factor().map_err(|error| error.to_string())?;
             if size.width == 0 || size.height == 0 || !scale.is_finite() || scale <= 0.0 {
-                return Err("The main Peer Spec window has no capturable content.".into());
+                return Err("The main PeerSpec window has no capturable content.".into());
             }
             Ok((size, scale))
         };
@@ -142,7 +142,7 @@ fn capture(app: &AppHandle) -> CaptureResult {
             .map_err(|error| error.to_string())?;
         if geometry()? != (size, scale) {
             return Err(
-                "The Peer Spec window changed size while its picture was being taken. Try again."
+                "The PeerSpec window changed size while its picture was being taken. Try again."
                     .into(),
             );
         }

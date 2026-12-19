@@ -49,7 +49,7 @@ impl Drop for GitChild {
     }
 }
 
-/// Local Git as Peer Spec runs it: the resolved, version-checked program and the empty
+/// Local Git as PeerSpec runs it: the resolved, version-checked program and the empty
 /// app-owned hooks folder. Holds no process; each operation opens one.
 pub(super) struct Git {
     program: PathBuf,
@@ -319,7 +319,7 @@ fn empty_hooks(data_directory: &Path) -> Result<PathBuf, WorkbenchError> {
         || std::fs::read_dir(&directory)?.next().is_some()
     {
         return Err(WorkbenchError::Unavailable(format!(
-            "Peer Spec's Git hooks folder {} must be an empty folder. Remove it and try again.",
+            "PeerSpec's Git hooks folder {} must be an empty folder. Remove it and try again.",
             directory.display()
         )));
     }

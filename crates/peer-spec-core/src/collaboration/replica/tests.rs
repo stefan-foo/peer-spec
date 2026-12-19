@@ -1100,7 +1100,7 @@ fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_co
 }
 
 /// A joined specification without a linked checkout is its own repository root, whatever `.git`
-/// sits above Peer Spec's data directory (an empty `.git` in a home folder once made the whole
+/// sits above PeerSpec's data directory (an empty `.git` in a home folder once made the whole
 /// home the agent's repository); its project's discussions start in the same folder.
 #[test]
 fn a_replica_without_a_checkout_never_takes_a_git_root_above_its_folder() {
@@ -1512,7 +1512,9 @@ fn the_shared_specifications_copy_in_the_linked_checkout_is_read_only() {
     let edit = app.begin_agent_action(
         &conversation_id,
         &uuid::Uuid::new_v4().to_string(),
-        app.read_conversation(&conversation_id).unwrap().message_version,
+        app.read_conversation(&conversation_id)
+            .unwrap()
+            .message_version,
         &trigger.id,
         crate::agent::AgentActionIntent::RequestEdit,
         None,

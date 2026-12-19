@@ -134,7 +134,7 @@ impl Workbench {
     pub fn diagnostics_export_path(&self, path: &str) -> Result<PathBuf, WorkbenchError> {
         let refuse = || {
             WorkbenchError::InvalidInput(
-                "That file is not a diagnostics bundle written by Peer Spec.".into(),
+                "That file is not a diagnostics bundle written by PeerSpec.".into(),
             )
         };
         let requested = Path::new(path);

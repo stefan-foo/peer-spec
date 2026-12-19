@@ -144,7 +144,7 @@ export async function run(app) {
   await chooseProject(app.window);
 
   // SCN-404 and SCN-406 (headings shown): Codex and Claude Code models share the menu.
-  const both = ["Codex", "Claude Code"];
+  const both = ["ChatGPT", "Claude Code"];
   await app.window.emulateViewport(1400);
   await measureStates(app.window, "wide", both);
   await app.window.emulateViewport(420);

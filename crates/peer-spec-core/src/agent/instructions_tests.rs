@@ -311,7 +311,7 @@ fn changed_instructions_reach_a_running_context_once() {
     assert_eq!(
         context["peerspec_instructions"]["value"],
         format!(
-            "Peer Spec's instructions for this discussion are now:
+            "PeerSpec's instructions for this discussion are now:
 {}",
             continuity::DEVELOPER_INSTRUCTIONS
         )
@@ -465,7 +465,7 @@ fn project_turns_name_the_direct_boundary_and_ask_remains_answer_only() {
     // The stable instructions already say how a project discussion changes files.
     for stated in [
         "Make requested changes directly within that project",
-        "Peer Spec discovers specification folders by their folder names",
+        "PeerSpec discovers specification folders by their folder names",
         "The discussion stays with the project",
     ] {
         assert!(

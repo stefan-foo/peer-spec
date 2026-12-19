@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-labelledby="title">
+  <title id="title">PeerSpec — Passage pin at 16 pixels</title>
+  <path fill="#1654c4" d="M2 1h7l3 3v10q0 1-1 1H2q-1 0-1-1V2q0-1 1-1z"/>
+  <path fill="#b7d4ff" d="M9 1v3h3z"/>
+  <path fill="#fffaf0" d="M3 5h5v1H3zm0 7h4v1H3z"/>
+  <path fill="#ffc76a" d="M3 9h4.5v1H3z"/>
+  <path fill="#ffc76a" d="M9.5 7H12a2.5 2.5 0 0 1 0 5h-.8L9 13.5V12h-.5V8q0-1 1-1z"/>
+</svg>

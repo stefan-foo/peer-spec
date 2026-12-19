@@ -34,11 +34,11 @@ pub(in crate::agent) struct AgentExtensions {
     command_tools: bool,
 }
 
-/// One MCP server a provider session gets: an extension's program over stdio, or Peer Spec's own
+/// One MCP server a provider session gets: an extension's program over stdio, or PeerSpec's own
 /// tools over streamable HTTP on the loopback interface (`agent::tools`, SPEC-035 D7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct McpServer {
-    /// `peerspec-<extension id>` for an extension, `peerspec` for Peer Spec's own tools;
+    /// `peerspec-<extension id>` for an extension, `peerspec` for PeerSpec's own tools;
     /// providers prefix the server's tools with it.
     pub name: String,
     pub transport: McpTransport,
@@ -83,7 +83,7 @@ impl std::fmt::Debug for McpTransport {
 }
 
 /// The environment variable a provider process started with an [`McpTransport::Http`] server
-/// (Peer Spec's own tools, the only such server) reads the server's bearer token from, so the
+/// (PeerSpec's own tools, the only such server) reads the server's bearer token from, so the
 /// token never appears on the provider's command line, where other local users could list it.
 pub(in crate::agent) const TOOLS_TOKEN_VARIABLE: &str = "PEER_SPEC_TOOLS_TOKEN";
 

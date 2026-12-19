@@ -220,7 +220,7 @@
   }
 
   // Accessible role and name from markup (design §6): an approximation, labelled as computed by
-  // Peer Spec where it is shown.
+  // PeerSpec where it is shown.
   const implicitRoles = {
     article: "article", aside: "complementary", button: "button", dialog: "dialog", footer: "contentinfo",
     form: "form", h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading",

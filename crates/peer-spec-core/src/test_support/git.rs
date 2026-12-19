@@ -22,7 +22,7 @@ pub(crate) fn command(root: &Path) -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "-c",
-            "user.name=Peer Spec",
+            "user.name=PeerSpec",
             "-c",
             "user.email=test@example.invalid",
             "-c",

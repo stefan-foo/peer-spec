@@ -169,9 +169,20 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "compact-turn", status: "completed" } } } },
       ] },
       // A turn whose prompt holds an answer's text runs that answer's workspace steps and answers.
-      ...answers.map(({ contains, when = [], finalText: text, workspaceSteps: steps = [] }) => ({ method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }, ...when], steps: [
-        { respond: { turn: { id: "fixture-turn" } } }, ...steps, ...finishSteps(text),
-      ] })),
+      ...answers.flatMap(({ contains, when = [], finalText: text, workspaceSteps: steps = [], question }) => {
+        const result = question ? [{ emit: {
+          id: "${/params/threadId}", method: "item/tool/requestUserInput", params: {
+            threadId: "${/params/threadId}", turnId: "fixture-turn", itemId: question.id,
+            isBlocking: true, questions: [question],
+          },
+        } }] : finishSteps(text);
+        const start = { method: "turn/start", when: [{ pointer: "/params/input/0/text", contains }, ...when],
+          steps: [{ respond: { turn: { id: "fixture-turn" } } }, ...steps, ...result] };
+        if (!question) return [start];
+        return [start, { reply: true, when: [{
+          pointer: `/result/answers/${question.id}/answers/0`, equals: question.options[0].label,
+        }], steps: finishSteps(text, "${/id}") }];
+      }),
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -236,7 +247,8 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * `fork` (`{ rejectFile }`) makes the program list `thread/fork` and answer it with a thread of its own, or, while
  * `rejectFile` exists, with an error (a side chat's fork, SPEC-033); pair it with `requests` to see which start a side chat had.
  * `answers` (`[{ contains, when, finalText, workspaceSteps }]`) match a prompt containing `contains` and any optional fake-provider `when` conditions, then answer with
- * `finalText` after its own `workspaceSteps` (none by default), without `releaseFile`, `workSteps` or `approval`:
+ * `finalText` after its own `workspaceSteps` (none by default). An optional Codex `question` waits for
+ * the first option before releasing that answer. These turns run without `releaseFile`, `workSteps` or `approval`:
  * an ask beside a held turn, or an automatic fix (its prompt names the attempt) that writes a corrected file.
  * Returns a function that changes the catalog reported by the next fake process, preserving the
  * executable, saved program, model defaults and all other scripted behavior.
@@ -356,7 +368,7 @@ export async function installFakeOpenCode2(app, script = {}, { makeDefault = tru
  * `accountRules` for a fake Codex that signs in with an API key as Codex does: `account/login/start`
  * with `apiKey` equal to `acceptedKey` stores it (a marker file in the run directory) and answers
  * `{type: "apiKey"}`; any other key is refused with an RPC error that quotes the key, as a careless
- * program might, so a scenario can check that Peer Spec never shows it. `account/read` reports the
+ * program might, so a scenario can check that PeerSpec never shows it. `account/read` reports the
  * stored key, else no sign-in; `account/logout` removes it.
  */
 export function codexKeyAccount(app, acceptedKey) {

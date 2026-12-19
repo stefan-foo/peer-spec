@@ -28,7 +28,7 @@ export const providersSearchTerms: readonly string[] = [
   ...providerOptionsSearchTerms,
 ];
 
-/** Whether the person signs in outside Peer Spec (a command to run), so the state may change while the window is away. */
+/** Whether the person signs in outside PeerSpec (a command to run), so the state may change while the window is away. */
 function signsInElsewhere(status: ProviderStatus): boolean {
   return !status.sign_in_support.in_app && status.sign_in_support.command !== null;
 }
@@ -70,7 +70,7 @@ export interface ProvidersPageProps {
  * the page, never a window width). Turning a provider on or off saves its section and checks that
  * provider only, so it is discovered without a restart. Check again reads one provider; the window
  * regaining focus reads the program and sign-in of the providers whose sign-in happens outside Peer
- * Spec (a command in a terminal) again, once per focus, keeping their models. A provider Peer Spec can sign in gets Sign in, Cancel and Sign out; the
+ * Spec (a command in a terminal) again, once per focus, keeping their models. A provider PeerSpec can sign in gets Sign in, Cancel and Sign out; the
  * program opens its own browser flow and the page adopts the status the core returns. Opening the
  * page checks the providers once when no check exists yet; beyond that, rendering starts nothing
  * but the limits of the selected provider when it is on.

@@ -1,4 +1,4 @@
-import { Button, Icon, IconButton } from "../../components";
+import { Icon, IconButton } from "../../components";
 import type { useComposerDictation } from "./useComposerDictation";
 
 export function DictationControls({
@@ -13,7 +13,7 @@ export function DictationControls({
     const { support, checking } = availability;
     let tooltip = "Dictate on this device";
     if (checking) tooltip = "Checking on-device speech recognition…";
-    else if (availability.installing && !support?.recognizer)
+    else if (availability.installStartedAt !== null && !support?.recognizer)
       tooltip = "Installing the speech pack in Settings → General → Dictation.";
     else if (!support?.recognizer) {
       if (typeof support?.pack === "object")
@@ -38,18 +38,24 @@ export function DictationControls({
     );
   }
   return (
-    <>
-      <Button
+    <span className="composer-dictation-controls" role="group" aria-label="Dictation">
+      <span role="status">{phase === "finishing" ? "Finishing…" : "Listening"}</span>
+      <IconButton
         size="small"
-        variant="borderless"
+        label="Cancel dictation"
+        tooltipLabel="Cancel dictation and discard the recording"
+        icon={<Icon name="close" size={12} />}
+        onClick={cancel}
+      />
+      <IconButton
+        size="small"
+        variant="prominent"
+        label="Stop dictation"
+        tooltipLabel="Stop dictation and keep the text"
+        icon={<span className="agent-stop-glyph" aria-hidden="true" />}
         disabled={disabled || phase === "finishing"}
         onClick={() => void finish()}
-      >
-        {phase === "finishing" ? "Finishing dictation…" : "Finish dictation"}
-      </Button>
-      <Button size="small" variant="borderless" onClick={cancel}>
-        Cancel dictation
-      </Button>
-    </>
+      />
+    </span>
   );
 }

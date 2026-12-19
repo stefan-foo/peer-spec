@@ -1,5 +1,5 @@
 //! Automatic fixes (SPEC-031 D44, design §4a): when validators find errors in the change a
-//! Request edit turn proposed, Peer Spec asks the discussion's agent to fix them, up to
+//! Request edit turn proposed, PeerSpec asks the discussion's agent to fix them, up to
 //! [`LIMIT`] times per message of the person, and then leaves the change to the person.
 //!
 //! - **When.** The worker of a completed Request edit turn calls
@@ -16,7 +16,7 @@
 //! - **Turn.** The fix is a turn of the person's original trigger message in the same context and
 //!   workspace, so its proposal revises the refused one and its answer replies to the person's
 //!   message. The agent gets the correction prompt instead of the message (`FrozenInput::correct`),
-//!   which says it comes from Peer Spec, not from the person, as the turn context's people line
+//!   which says it comes from PeerSpec, not from the person, as the turn context's people line
 //!   does; nothing is posted as the person's words. It is admitted through
 //!   [`Workbench::admit_turn`] (a queued job in Single worker and Queued modes) in one
 //!   transaction that checks the conditions again and records the attempt.
@@ -47,9 +47,9 @@ const MAX_PROBLEM_BYTES: usize = 16 * 1024;
 /// The most characters of one problem's message a correction prompt keeps, so a long message is
 /// cut instead of leaving the problem out.
 const MAX_MESSAGE_CHARS: usize = 300;
-/// How every correction prompt opens: the request is Peer Spec's, not the person's. Fake
-/// providers of the end-to-end scenarios recognise a fix by "automatic request from Peer Spec".
-const PROMPT_OPENING: &str = "This is an automatic request from Peer Spec, not from the person";
+/// How every correction prompt opens: the request is PeerSpec's, not the person's. Fake
+/// providers of the end-to-end scenarios recognise a fix by "automatic request from PeerSpec".
+const PROMPT_OPENING: &str = "This is an automatic request from PeerSpec, not from the person";
 
 /// Schema 40 → 41: one row per run an automatic fix followed. `origin_run_id` is the fixed run,
 /// `run_id` the fix, `root_run_id` the person's turn that started the chain and `proposal_id` the
@@ -340,7 +340,7 @@ fn still_open(
     Ok(!person_waits)
 }
 
-/// The request of attempt `attempt`: it says it comes from Peer Spec, then lists the errors of
+/// The request of attempt `attempt`: it says it comes from PeerSpec, then lists the errors of
 /// each refused file, at most [`MAX_PROBLEMS`] of them in [`MAX_PROBLEM_BYTES`], each message on
 /// one line ([`problem_message`]). The messages are the extensions' text, so the request frames
 /// them as data. The last attempt says that problems left wait for the person.
@@ -376,7 +376,7 @@ fn prompt(attempt: u32, findings: &[Findings]) -> String {
     if omitted > 0 {
         text.push_str(&format!("- and {omitted} more.\n"));
     }
-    text.push_str("Fix these problems and keep the intended change. Peer Spec checks the files again when you finish.");
+    text.push_str("Fix these problems and keep the intended change. PeerSpec checks the files again when you finish.");
     if attempt == LIMIT {
         text.push_str(" This is the last automatic attempt: problems that remain wait for the person with your change, so name them in your answer.");
     }

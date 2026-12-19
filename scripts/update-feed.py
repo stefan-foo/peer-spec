@@ -5,6 +5,7 @@ Subcommands:
   sign    sign one installer; writes <installer>.sig.
   verify  check a signature against a public key (and, optionally, the signed version).
   feed    copy an installer into a feed folder, sign the copy and write or merge latest.json.
+  publish verify a prepared public feed and atomically switch the self-hosted stable channel.
 
 The Tauri CLI signs with a minisign key but does not record the app version in the signature, and
 the updater can then not require the signed version (REQ-075.2). This script signs the same way
@@ -437,12 +438,107 @@ def command_verify(args) -> int:
 def command_feed(args) -> int:
     installer = Path(args.installer)
     require_file(installer)
+    key = load_secret_key(args.key)
+    if args.require_pinned_key and PublicKey(key.key_number, key.public) != public_key_from_config(DESKTOP_CONFIG):
+        raise UpdateFeedError("The signing key does not match the updater public key pinned in the desktop app.")
     target, signature_path, manifest_path = write_feed(
-        installer, args.version, Path(args.out), args.base_url, args.notes, args.platform, load_secret_key(args.key)
+        installer, args.version, Path(args.out), args.base_url, args.notes, args.platform, key
     )
     print(f"Installer: {target}")
     print(f"Signature: {signature_path}")
     print(f"Manifest:  {manifest_path}")
+    return 0
+
+
+def release_version(value: str) -> tuple[int, int, int]:
+    """The public stable channel orders releases by their three numeric components."""
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+        raise UpdateFeedError("The public channel requires a stable major.minor.patch version.")
+    return tuple(map(int, value.split(".")))
+
+
+def publish_release(feed: Path, releases: Path, site_url: str, public_key: PublicKey) -> Path:
+    """Promote a verified Windows feed to a static site. Bytes become visible before latest.json."""
+    origin = urllib.parse.urlsplit(site_url)
+    if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+            or origin.password is not None or origin.path not in ("", "/") or origin.query or origin.fragment):
+        raise UpdateFeedError("The site URL must be the HTTPS origin of the download site.")
+    manifest = json.loads((feed / "latest.json").read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or set(manifest) != {"version", "notes", "pub_date", "platforms"}:
+        raise UpdateFeedError("Expected the Windows packaging manifest fields: version, notes, pub_date and platforms.")
+    version = manifest["version"]
+    candidate = release_version(version)
+    platforms = manifest["platforms"]
+    targets = FEED_PLATFORMS["windows-x86_64"]
+    if set(platforms) != set(targets) or platforms[targets[0]] != platforms[targets[1]]:
+        raise UpdateFeedError("Expected the two matching Windows x64 installer entries.")
+    entry = platforms[targets[0]]
+    if not isinstance(entry, dict) or set(entry) != {"url", "signature"}:
+        raise UpdateFeedError("Expected a Windows release entry containing its URL and signature.")
+    name = urllib.parse.unquote(urllib.parse.urlsplit(entry["url"]).path.rsplit("/", 1)[-1])
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ +()-]*\.exe", name, flags=re.ASCII | re.IGNORECASE)
+            or "unsigned-internal" in name.lower()):
+        raise UpdateFeedError("Supply a public Windows installer. Internal builds cannot be published.")
+    if not isinstance(manifest.get("notes"), str) or not isinstance(manifest.get("pub_date"), str):
+        raise UpdateFeedError("The release needs notes and a publication date from the packaging feed.")
+    try:
+        moment = datetime.datetime.strptime(manifest["pub_date"], "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise UpdateFeedError("The publication date must be a UTC timestamp from the packaging feed.") from None
+    if moment.isoformat(timespec="seconds") + "Z" != manifest["pub_date"]:
+        raise UpdateFeedError("The publication date must use the packaging feed's RFC 3339 format.")
+    signature = (feed / (name + ".sig")).read_text(encoding="utf-8").strip()
+    if signature != entry["signature"]:
+        raise UpdateFeedError("The feed and detached installer signatures differ.")
+    asset_url = f"{site_url.rstrip('/')}/releases/{version}/{urllib.parse.quote(name, safe='')}"
+    if entry["url"] != asset_url:
+        raise UpdateFeedError("The installer URL must match the public site's versioned release URL.")
+
+    releases.mkdir(parents=True, exist_ok=True)
+    # Filesystem ownership authorizes promotion. Atomic mkdir serializes different publisher processes.
+    lock = releases / ".publishing"
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        raise UpdateFeedError("A publication is active or needs recovery. Inspect .publishing first.") from None
+    latest = releases / "latest.json"
+    try:
+        if latest.exists():
+            current = json.loads(latest.read_text(encoding="utf-8"))
+            active = release_version(current["version"])
+            if active > candidate or (active == candidate and manifest != current):
+                raise UpdateFeedError("Publish a higher version. An active release cannot be replaced.")
+        stage = lock / version
+        stage.mkdir()
+        installer = stage / name
+        shutil.copyfile(feed / name, installer)
+        signed = verify_file(installer, signature, public_key, version)
+        if f"file:{name}" not in signed.split("\t"):
+            raise UpdateFeedError("The installer name differs from the name recorded at signing.")
+        (stage / (name + ".sig")).write_text(signature, encoding="utf-8")
+        destination = releases / version
+        if destination.exists():
+            # A previous process may have promoted the directory before switching the manifest.
+            if (destination / (name + ".sig")).read_text(encoding="utf-8") != signature:
+                raise UpdateFeedError("This version already contains a different signed installer.")
+            verify_file(destination / name, signature, public_key, version)
+        else:
+            stage.rename(destination)
+        manifest_file = lock / "latest.json"
+        manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        os.replace(manifest_file, latest)
+    finally:
+        shutil.rmtree(lock)
+    return latest
+
+
+def command_publish(args) -> int:
+    try:
+        path = publish_release(Path(args.feed), Path(args.releases_dir), args.site_url,
+                               public_key_from_config(DESKTOP_CONFIG))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise UpdateFeedError(f"Could not publish the release: {error}") from None
+    print(f"Published: {path}")
     return 0
 
 
@@ -478,7 +574,14 @@ def build_parser() -> argparse.ArgumentParser:
     feed.add_argument("--notes", help="release notes (kept from an existing same-version manifest when omitted)")
     feed.add_argument("--platform", choices=sorted(FEED_PLATFORMS), default="windows-x86_64")
     feed.add_argument("--key", help="key file (default: environment, then ~/.peerspec-release/updater.key)")
+    feed.add_argument("--require-pinned-key", action="store_true", help="require the packaged app's updater key")
     feed.set_defaults(handler=command_feed)
+
+    publish = commands.add_parser("publish", help="promote a verified Windows release to a public site")
+    publish.add_argument("--feed", required=True, help="prepared Windows feed directory")
+    publish.add_argument("--releases-dir", required=True, help="the site's public releases directory")
+    publish.add_argument("--site-url", required=True, help="public HTTPS origin of the site")
+    publish.set_defaults(handler=command_publish)
     return parser
 
 

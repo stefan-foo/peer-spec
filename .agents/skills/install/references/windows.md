@@ -21,7 +21,7 @@ than repeating the checks. Do not install inspection tools without approval.
 
 ## Background reinstall (default)
 
-Peer Spec and any existing installer must be closed. Do not reopen Peer Spec until replacement ends;
+PeerSpec and any existing installer must be closed. Do not reopen PeerSpec until replacement ends;
 NSIS itself can close a process started during installation. Other applications can remain in use.
 Never force-close active work, use the uninstaller, or choose data deletion.
 

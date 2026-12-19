@@ -13,7 +13,7 @@ export interface RefusalView {
   canStartFresh: boolean;
 }
 
-/** "Peer Spec Desktop (process 4242, started 5 Oct 2026, 14:02)", or an unknown application. */
+/** "PeerSpec Desktop (process 4242, started 5 Oct 2026, 14:02)", or an unknown application. */
 export function describeHolder(holder: DataDirectoryHolder | null): string {
   if (holder === null) {
     return "Another application";
@@ -41,7 +41,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Data folder not writable",
       explanation:
-        "Peer Spec cannot write to this data folder and does not fall back to another one. Fix the folder’s permissions, then retry.",
+        "PeerSpec cannot write to this data folder and does not fall back to another one. Fix the folder’s permissions, then retry.",
       detail: [path, reason],
       canRetry: true,
       canStartFresh: false,
@@ -51,7 +51,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Data folder on a network share",
       explanation:
-        "This data folder is on a network share, where Peer Spec cannot rely on file locking. Use a folder on a local disk.",
+        "This data folder is on a network share, where PeerSpec cannot rely on file locking. Use a folder on a local disk.",
       detail: [refusal.NetworkFilesystem.path],
       canRetry: false,
       canStartFresh: false,
@@ -61,7 +61,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Earlier data cannot be opened",
       explanation:
-        "This data folder was created by an earlier version of Peer Spec and cannot be opened by this one. Start fresh keeps it as an archive beside the current folder and creates a new data folder.",
+        "This data folder was created by an earlier version of PeerSpec and cannot be opened by this one. Start fresh keeps it as an archive beside the current folder and creates a new data folder.",
       detail: [refusal.NeedsFreshStart.path],
       canRetry: false,
       canStartFresh: true,
@@ -71,7 +71,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Folder is not a data folder",
       explanation:
-        "This folder contains other files and no Peer Spec data, so Peer Spec will not use it. Choose an empty folder or an existing Peer Spec data folder. Its files were not changed.",
+        "This folder contains other files and no PeerSpec data, so PeerSpec will not use it. Choose an empty folder or an existing PeerSpec data folder. Its files were not changed.",
       detail: [refusal.NotADataDirectory.path],
       canRetry: false,
       canStartFresh: false,
@@ -81,7 +81,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
     return {
       title: "Data created by a newer version",
       explanation:
-        "This data folder was created by a newer version of Peer Spec. Open it with that version or a later one. Nothing in it has been changed.",
+        "This data folder was created by a newer version of PeerSpec. Open it with that version or a later one. Nothing in it has been changed.",
       detail: [refusal.CreatedByNewerVersion.path],
       canRetry: false,
       canStartFresh: false,
@@ -90,7 +90,7 @@ function viewOf(refusal: StoreRefusal): RefusalView {
   return {
     title: "Unsupported SQLite library",
     explanation:
-      "The SQLite library in this build differs from the reviewed one, so Peer Spec will not open its data with it.",
+      "The SQLite library in this build differs from the reviewed one, so PeerSpec will not open its data with it.",
     detail: [refusal.SqliteMismatch.difference],
     canRetry: false,
     canStartFresh: false,
@@ -106,7 +106,7 @@ export function refusalView(failure: WorkbenchFailure): RefusalView {
     return viewOf(failure.store_refusal);
   }
   return {
-    title: "Peer Spec could not start",
+    title: "PeerSpec could not start",
     explanation: failure.message,
     detail: [],
     canRetry: false,

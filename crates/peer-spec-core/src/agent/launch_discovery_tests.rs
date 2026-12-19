@@ -106,7 +106,7 @@ fn setup_changes_are_announced_and_a_provider_read_without_a_setup_discovers_all
         .check_provider(ProviderKind::Codex, &crate::Cancellation::new())
         .unwrap();
     let latest = block_on(app.latest_agent_setup()).expect("the check is recorded");
-    assert_eq!(latest.providers.len(), ProviderKind::all().len());
+    assert_eq!(latest.providers.len(), ProviderKind::offered().count());
     assert!(latest.providers.contains(&codex));
     assert!(!latest.available, "the configured Codex does not exist");
     assert!(announced(before));

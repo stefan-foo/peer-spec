@@ -1328,7 +1328,7 @@ fn real_opencode2_free_model_edit() {
     app.core.opencode_servers().close();
 }
 
-/// Compact now on an OpenCode 2.x context: the session's `compact` route with a Peer Spec input
+/// Compact now on an OpenCode 2.x context: the session's `compact` route with a PeerSpec input
 /// ID, confirmed by the compaction's end, clears what the context is on record as having received
 /// and posts nothing; a failed compaction is refused with its error type.
 #[test]

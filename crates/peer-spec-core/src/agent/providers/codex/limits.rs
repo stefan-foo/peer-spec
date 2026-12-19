@@ -85,7 +85,7 @@ pub(in crate::agent) fn read(
 fn malformed(what: &str) -> LimitsFailure {
     LimitsFailure::new(
         LimitsFailureKind::Malformed,
-        &format!("Codex answered {what} in a form Peer Spec does not read."),
+        &format!("ChatGPT answered {what} in a form PeerSpec does not read."),
     )
 }
 

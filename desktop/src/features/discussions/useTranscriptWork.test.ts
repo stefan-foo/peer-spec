@@ -252,6 +252,7 @@ describe("transcript work and streamed activity", () => {
     await settle();
 
     expect(view.container.textContent).toContain('"interim":"Starting the turn."');
+    expect(view.container.textContent).toContain('"startingProvider":"codex"');
     expect(view.container.textContent).toContain('"startedAt":null');
     expect(view.container.textContent).toContain("Evidence unavailable");
     view.unmount();
@@ -292,6 +293,33 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
+  it.each(["Failed", "Interrupted", "Stopped", "Completed"] as const)(
+    "replaces a retained Starting line when the work batch records %s",
+    async (status) => {
+      reads.run = { ...run, status: "Preparing", provisional_text: "" };
+      const view = mount(h(Probe, { activeRunId: "r1", latestRunId: "r1" }));
+      try {
+        await settle();
+        reads.failure = "The run refresh failed";
+        vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status }]);
+        view.rerender(h(Probe, { latestRunId: "r1" }));
+        await settle();
+        const state = JSON.parse(view.container.textContent) as { working: unknown; failure: string };
+        expect(state.working).toMatchObject({ status, work: { active: false, starting: false } });
+        expect(state.failure).toBe("The run refresh failed");
+        if (status === "Failed" || status === "Interrupted") {
+          expect(state.working).toMatchObject({ work: { failure: "Run details are unavailable." } });
+          reads.run = { ...run, status, error: "Provider connection lost" };
+          reads.failure = null;
+          view.rerender(h(Probe, { latestRunId: "r1" }));
+          expect(view.container.textContent).toContain("Provider connection lost");
+        }
+      } finally {
+        view.unmount();
+      }
+    },
+  );
+
   it("lets a newer run supersede the failure of the turn it followed", async () => {
     const view = mount(h(Probe, { activeRunId: "r1", latestRunId: "r1" }));
     await settle();
@@ -324,6 +352,9 @@ describe("transcript work and streamed activity", () => {
     });
     await settle();
     expect(vi.mocked(conversationWorkSteps).mock.lastCall).toEqual(["c1"]);
+    reads.run = { ...run, run_id: "retry", status: "Preparing", provisional_text: "" };
+    view.rerender(h(Probe, { latestRunId: "retry" }));
+    expect(view.container.textContent).toContain('"starting":true');
     reads.run = { ...run, run_id: "retry", provisional_text: "Reading on the retry." };
     view.rerender(h(Probe, { latestRunId: "retry" }));
     const state = JSON.parse(view.container.textContent) as { working: unknown };

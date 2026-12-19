@@ -1,0 +1,35 @@
+# PeerSpec for Android
+
+PeerSpec runs on your computer and on your phone. The Android app connects over your home Wi-Fi, reads specifications from the desktop workbench, and sends questions and edit requests to its configured agent.
+
+## Build and install
+
+On Windows, install Android SDK Platform 36, Build Tools 36.0.0 and a JDK 17 or later. Android Studio includes a suitable JDK. From the repository root run:
+
+```powershell
+pwsh android/build.ps1
+```
+
+The script uses the installed SDK, signs a local debug build and verifies its signature. You can supply `-Sdk` and `-Jdk` to select different installation directories. The APK is written to `.build/android/peer-spec-debug.apk`. Transfer it to your phone and open it, or install it on a selected development device:
+
+```powershell
+adb -s DEVICE_SERIAL install -r .build/android/peer-spec-debug.apk
+```
+
+Opening **Connections** searches for nearby PCs on shared Wi-Fi (Android 12+) and on the phone’s own active Wi-Fi hotspot (Android 16+). The refresh button beside **Nearby devices** repeats the search. A hotspot search lasts up to 30 seconds and stops when you leave the screen. To open a paired computer, turn on the switch next to its name. Tap its name for device options.
+
+On Android 12 or later, **Add connection → Scan QR code** reads the code displayed on your PC. The scanner requests camera access when opened and processes frames in memory. The QR contains the PC's local address, port and public key fingerprint. Compare the six digits on both devices and approve the phone on the PC. The pairing-link form is also available on Android 10 and 11.
+
+The offline build checks SHA-256 for both Android libraries before compiling. ZXing Core 3.5.4 is compiled from reviewed source with annotation processing disabled. jsoup 1.24.1 is packaged from the verified release JAR for the HTML preview. The APK includes both licenses under `assets/licenses/`. [ZXing review](../supply-chain/reviews/2026-12-06-zxing-core.md) · [jsoup review](../supply-chain/reviews/2026-12-06-jsoup.md)
+
+Keep the debug signing key under `.build/android` to install later debug builds over the same installation. The build uses Android framework views and the system Android Keystore.
+
+See [Remote control](../docs/features/phone-access.md) for desktop setup, pairing and use.
+
+## Where to review pairing changes
+
+The [pairing layout](res/layout/pairing_prompt.xml) displays the comparison code while the phone waits for approval on the PC. Cancel or use Android Back to withdraw the request.
+
+[MainActivity](src/main/java/app/peerspec/phone/MainActivity.java) handles taps, navigation and rotation. [PhoneClient](src/main/java/app/peerspec/phone/PhoneClient.java) owns the encrypted exchange and saved PC identity. The [desktop phone-access module](../crates/peer-spec-core/src/phone_access.rs) decides whether a phone key can access the workbench and persists approved keys.
+
+The comparison code stays in memory. Immediately before sending final confirmation, Android records the selected PC’s public key, address and attempt ID. After a process restart it can ask that PC for the result of that attempt. Recovery grants no access and never sends a new finish request. The PC keeps the matching attempt ID with its approved phone key. Removing the phone also removes the receipt.

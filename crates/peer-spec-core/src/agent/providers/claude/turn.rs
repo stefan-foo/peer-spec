@@ -45,9 +45,9 @@
 //!    answer is delivered when Claude Code reports that tool's result. Stop while a question is
 //!    open denies it, then interrupts.
 //! 8. Approvals: an Ask turn runs in `default` mode, where a tool call that needs permission
-//!    (including an unsandboxed command retry) reaches Peer Spec as a `can_use_tool` request.
+//!    (including an unsandboxed command retry) reaches PeerSpec as a `can_use_tool` request.
 //!    In Auto review, Claude Code's classifier decides first. Full access uses native
-//!    `bypassPermissions` without Peer Spec's command sandbox or scoped file rules.
+//!    `bypassPermissions` without PeerSpec's command sandbox or scoped file rules.
 //!    A callback answered automatically or through the approval card returns `allow` with the
 //!    tool input unchanged, or `deny`. Stop denies an open approval. Other unsupported control
 //!    requests are denied.
@@ -102,10 +102,10 @@ const ASK_HOOK: &str = "ask_hook";
 /// Checks direct project file writes before provider approvals or its classifier can allow them.
 const PROJECT_WRITE_HOOK: &str = "project_write_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
-const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept Peer Spec's question hook, so the agent could not ask questions in this turn.";
+const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept PeerSpec's question hook, so the agent could not ask questions in this turn.";
 /// The response to a malformed or protected file edit request.
 const EDIT_REFUSED: &str =
-    "Peer Spec refused this file change because the path is invalid or protected.";
+    "PeerSpec refused this file change because the path is invalid or protected.";
 /// How long Claude Code waits for an answer before its hook times out (probe 3: one hour).
 const ASK_HOOK_TIMEOUT_SECONDS: u64 = 3600;
 
@@ -217,7 +217,7 @@ pub(in crate::agent) fn turn(
     let grant = launch.invocation.grant;
     let project_write_hook = launch.invocation.uses_project_write_hook();
     // Restricted file tools may not edit the canonical repository of a specification turn,
-    // Peer Spec's data folder or a side chat's parent workspace outside the granted folders.
+    // PeerSpec's data folder or a side chat's parent workspace outside the granted folders.
     let protected: Vec<PathBuf> = capture
         .project_directory
         .is_none()
@@ -301,6 +301,11 @@ pub(in crate::agent) fn turn(
         ),
         access: capture.access,
         another_persons_request: capture.another_persons_request,
+        phone_origin: approvals::is_phone_origin(
+            &*state.reads()?,
+            &run.run_id,
+            &run.conversation_id,
+        )?,
         tools: turn_tools(grant, web),
         mcp_servers: &mcp_servers,
         web,
@@ -603,7 +608,7 @@ fn question_request(
     input: &Value,
 ) -> Result<(AgentQuestionRequest, Vec<String>), String> {
     let malformed =
-        || "Peer Spec could not show this question: its shape is not supported.".to_owned();
+        || "PeerSpec could not show this question: its shape is not supported.".to_owned();
     let asked = input["questions"]
         .as_array()
         .filter(|asked| !asked.is_empty())
@@ -672,7 +677,7 @@ fn answer_response(
     json!({"type": "control_response", "response": {"subtype": "success",
         "request_id": request_id, "response": {"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "allow",
-            "permissionDecisionReason": "Peer Spec answered", "updatedInput": input}}}})
+            "permissionDecisionReason": "PeerSpec answered", "updatedInput": input}}}})
 }
 
 /// The answer to the permission request `request_id` for `decision`: `allow` with the tool input
@@ -782,6 +787,8 @@ struct Live<'a> {
     access: Access,
     /// The turn answers another person's request: the discussion's allowed commands do not apply.
     another_persons_request: bool,
+    /// Phone-origin turns require an individual computer decision for every approval.
+    phone_origin: bool,
     /// The tools the turn named, which `system/init` must report (`invocation::turn_tools`).
     tools: Vec<&'static str>,
     /// The extensions' MCP servers the turn passed; `system/init` may report only these.
@@ -882,7 +889,7 @@ impl Live<'_> {
                 Ok(Ok(line)) => line,
                 Ok(Err(_)) => {
                     return Err(unavailable(
-                        "Claude Code sent output Peer Spec could not read. Retained output is provisional.",
+                        "Claude Code sent output PeerSpec could not read. Retained output is provisional.",
                     ));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -1112,6 +1119,7 @@ impl Live<'_> {
                     &run.conversation_id,
                     self.access,
                     self.another_persons_request,
+                    self.phone_origin,
                     for_discussion,
                 )?
             };
@@ -1126,6 +1134,7 @@ impl Live<'_> {
                 request_id.to_owned(),
                 approval_request(&request, unconfined_command || sandbox_retry),
                 self.another_persons_request,
+                self.phone_origin,
                 for_discussion,
             );
             let open = OpenQuestion {
@@ -1152,7 +1161,7 @@ impl Live<'_> {
             return self.deny(
                 request_id,
                 request["subtype"].as_str(),
-                "Peer Spec does not allow this request in a discussion turn.",
+                "PeerSpec does not allow this request in a discussion turn.",
             );
         }
         let (question, texts) = match question_request(request_id, &request["input"]["tool_input"])
@@ -1363,7 +1372,7 @@ impl Live<'_> {
     }
 
     /// Records a verified session start (every turn's `system/init`): binds a new or forked
-    /// session (a fork reports the identity Peer Spec chose, as `system/init` verified), the
+    /// session (a fork reports the identity PeerSpec chose, as `system/init` verified), the
     /// run's containment record, and whether the session takes steered messages (its live turn,
     /// else the reason Steer now is disabled). The fence stays until the message started
     /// ([`Self::acknowledge`]).
@@ -1624,7 +1633,7 @@ impl Live<'_> {
 
     /// At `result`: the messages the turn took are delivered; the others are cancelled, and the
     /// turn waits up to [`CANCEL_GRACE`] for those outcomes. Lines other than lifecycle events and
-    /// control responses after `result` belong to no turn of Peer Spec's and are not read. A
+    /// control responses after `result` belong to no turn of PeerSpec's and are not read. A
     /// message that started after `result`, or whose cancel was not confirmed, may be in the
     /// session's history: the context is fenced, so it is never resumed with that input.
     fn settle_steering(

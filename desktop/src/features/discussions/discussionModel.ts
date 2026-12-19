@@ -263,7 +263,7 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 export const agentLabel = "Agent";
 
 /** The app itself as an author: messages the removed look-again pass stored (SPEC-024 REQ-185.6). */
-export const peerSpecLabel = "Peer Spec";
+export const peerSpecLabel = "PeerSpec";
 
 /** Another person's agent as every view names it: "‹Name›'s agent". */
 export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
@@ -273,7 +273,7 @@ export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
 /**
  * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
  * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
- * another person's agent is "‹Name›'s agent"; the app's own messages are "Peer Spec", never a person
+ * another person's agent is "‹Name›'s agent"; the app's own messages are "PeerSpec", never a person
  * or an agent. The provider is named only in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {

@@ -92,12 +92,13 @@ impl Workbench {
             let provider = persistence::settings(&state.store)?;
             (settings, model, provider)
         };
+        model.model.provider.require_available()?;
         match model.model.provider {
             ProviderKind::Codex => providers::codex::executable::require_enabled(&provider.codex)?,
             // SPEC-010 E13: prompt refinement with Claude Code is a later increment.
             ProviderKind::ClaudeCode | ProviderKind::OpenCode | ProviderKind::Antigravity => {
                 return Err(super::unavailable(&format!(
-                    "{} cannot refine prompts in Peer Spec yet. Choose a Codex model for the prompt refiner in Settings.",
+                    "{} cannot refine prompts in PeerSpec yet. Choose a ChatGPT model for the prompt refiner in Settings.",
                     model.model.provider.display_name()
                 )));
             }

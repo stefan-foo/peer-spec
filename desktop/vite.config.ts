@@ -12,11 +12,9 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
-    // The content frame's envelope keys come from the generated renderer protocol, and the shared
-    // renderer's behaviour tests (src/features/reader/sharedRenderer.test.ts) read its scripts and
-    // vendored libraries as raw text, which Vite permits only for allowed directories. All of them
-    // ship in the app anyway.
-    fs: { allow: [".", "../renderer", "../vendor/renderer/vendor"] },
+    // The reader imports the generated protocol and tests the shared renderer from disk.
+    // Remote control imports the reviewed offline QR encoder.
+    fs: { allow: [".", "../renderer", "../vendor/renderer/vendor", "../vendor/nayuki"] },
   },
   build: {
     target: "es2022",

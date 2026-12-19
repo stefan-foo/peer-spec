@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connection_opening">Connecting to %1$s</string>
+    <string name="connection_progress">Connection in progress</string>
+    <string name="connection_failed">Couldn’t connect</string>
+    <string name="connection_back_to_computers">Back to connections</string>
+</resources>

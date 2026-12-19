@@ -447,7 +447,7 @@ fn reap(shared: &Shared) {
 }
 
 fn closing() -> WorkbenchError {
-    unavailable("Peer Spec is closing. No agent turn was started.")
+    unavailable("PeerSpec is closing. No agent turn was started.")
 }
 
 /// The folder a server keeps its configuration and temporary files in, under the data directory.

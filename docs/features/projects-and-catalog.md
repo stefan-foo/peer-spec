@@ -71,7 +71,7 @@ Adding a project asks **Do you trust the files in this folder?**. The dialog req
 
 ## Synced folders
 
-A project or specification can be in a folder that OneDrive, iCloud Drive or another cloud service synchronizes. Peer Spec treats it like any other local folder: it shows no warning, and files that are online only are downloaded when they are read (see [Reader](reader.md#files-in-onedrive-and-other-synced-folders)).
+A project or specification can be in a folder that OneDrive, iCloud Drive or another cloud service synchronizes. PeerSpec treats it like any other local folder: it shows no warning, and files that are online only are downloaded when they are read (see [Reader](reader.md#files-in-onedrive-and-other-synced-folders)).
 
 ## Manual project order
 
@@ -103,8 +103,10 @@ Specification names follow folder renames until you choose **Rename…** from th
 
 Choosing a specification (in the navigator, on a project page or in the switcher) opens the document last read in it; one not read before opens at `design.md`, else `requirements.md`, else its first Markdown document, so a configuration file that sorts first is not shown (end-to-end: `node scripts/e2e/run.mjs open-specifications`). The desktop navigator keeps the current specification selected while any of its documents is open, with a persistent accent edge on its row. Focused selection and title-bar switcher checks: in `desktop/`, run `npm test -- src/features/projects/CatalogTree.test.ts src/app/SpecificationSwitcher.test.ts`. The switcher opens below its specification button and follows the button when the window resizes.
 
-On a project page, clicking a specification's name or any other cell opens that row's
-specification. The name button also supports keyboard activation. Clicks on the composer,
+The Specifications table on a project page initially shows the first five entries in the current
+specification sort order. **Show N more** reveals the remaining entries and **Show less** returns
+to five. The navigator search still includes every specification. Clicking a specification's name
+or any other cell opens that row's specification. The name button also supports keyboard activation. Clicks on the composer,
 headings or page background stay outside these row controls, including on macOS WebKit.
 Focused regression: from `desktop/`, `npx vitest run src/features/home/SpecificationList.test.ts`;
 real-window coverage: `node scripts/e2e/run.mjs open-specifications` (Windows).

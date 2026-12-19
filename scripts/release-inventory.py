@@ -20,6 +20,7 @@ The shipped package set of a target is computed, not listed by hand:
   SHA-256 in Cargo.lock; no extracted source cache is needed (`cargo fetch --locked` fills it).
 - npm: the production (non-`dev`) packages of desktop/package-lock.json for the target's OS and
   CPU, with licence files from `npm ci --ignore-scripts` output (desktop/node_modules).
+- Desktop vendored modules, checked against the source and licence hashes in `[[desktop-vendor]]`.
 - The vendored renderer (vendor/renderer/manifest.json), verified against its hashes and pins.
 - The CEF distribution where the target ships it (`[[binary-distribution]]`), with LICENSE.txt and
   CREDITS.html from the prepared tree (tools/cef-fetch).
@@ -55,7 +56,7 @@ POLICY_PATH = REPO_ROOT / "supply-chain" / "policy.toml"
 RENDERER_DIR = REPO_ROOT / "vendor" / "renderer"
 NPM_PROJECT = REPO_ROOT / "desktop"
 OUTPUT_ROOT = REPO_ROOT / ".build" / "release"
-PRODUCT = "Peer Spec"
+PRODUCT = "PeerSpec"
 PRODUCT_LICENSE_ID = "LicenseRef-Peer-Spec"
 PRODUCT_LICENSE_FILE = "LICENSE"
 MAX_NOTICE_FILE_BYTES = 2 * 1024 * 1024
@@ -90,7 +91,7 @@ class InventoryError(Exception):
 class Component:
     """One shipped component with the licence evidence the notices print."""
 
-    ecosystem: str  # cargo, npm, renderer, binary-distribution, system-runtime
+    ecosystem: str  # cargo, npm, desktop-vendor, renderer, binary-distribution, system-runtime
     name: str
     version: str
     license: str
@@ -124,6 +125,7 @@ class Model:
     workspace: list[Component] = field(default_factory=list)
     rust: list[Component] = field(default_factory=list)
     npm: list[Component] = field(default_factory=list)
+    desktop_vendor: list[Component] = field(default_factory=list)
     renderer: list[Component] = field(default_factory=list)
     binary_distributions: list[Component] = field(default_factory=list)
     system_runtimes: list[Component] = field(default_factory=list)
@@ -595,6 +597,30 @@ def verify_renderer(policy: ReleasePolicy, renderer_dir: Path = RENDERER_DIR) ->
     return errors
 
 
+def desktop_vendor_components(policy: ReleasePolicy, repo_root: Path = REPO_ROOT) -> list[Component]:
+    """Check desktop vendor sources, bundles and legal notices against their reviewed hashes."""
+    components: list[Component] = []
+    for entry in policy.raw.get("desktop-vendor", []):
+        if not gate.spdx_satisfied(entry["license"], policy.gate.shipped):
+            raise InventoryError(f"{entry['name']}: desktop vendor licence is outside the shipped allowlist")
+        hashes = entry["sha256"]
+        artifact, notice = entry["artifact"], entry["license-file"]
+        if artifact not in hashes or notice not in hashes:
+            raise InventoryError(f"{entry['name']}: the bundle and notice must both have reviewed hashes")
+        for relative, expected in hashes.items():
+            path = repo_root / relative
+            if not path.is_file() or sha256_hex(path.read_bytes()) != expected:
+                raise InventoryError(f"desktop vendor file missing or SHA-256 mismatch: {relative}")
+        components.append(Component(
+            "desktop-vendor", entry["name"], entry["version"], entry["license"],
+            purl=entry["purl"], source=artifact, repository=entry["repository"],
+            checksum=("SHA-256", hashes[artifact]),
+            texts=[(Path(notice).name, normalize_text((repo_root / notice).read_bytes(), notice))],
+            provenance="licence notice from the reviewed upstream source",
+        ))
+    return components
+
+
 def renderer_components(policy: ReleasePolicy, renderer_dir: Path = RENDERER_DIR) -> list[Component]:
     manifest = json.loads((renderer_dir / "manifest.json").read_text(encoding="utf-8"))
     components: list[Component] = []
@@ -679,7 +705,7 @@ def system_runtimes(policy: ReleasePolicy, os_name: str) -> list[Component]:
         component = Component(
             "system-runtime", entry["name"], "", entry["license"], source=entry["source"],
             description=("Required" if entry["required"] else "Not required (listed so that bundling it fails the gate)")
-            + f"; provided by the operating system ({entry['package']}); Peer Spec does not bundle it.",
+            + f"; provided by the operating system ({entry['package']}); PeerSpec does not bundle it.",
         )
         component.properties["peerspec:required"] = str(entry["required"]).lower()
         component.properties["peerspec:package"] = entry["package"]
@@ -721,6 +747,7 @@ def build_model(policy: ReleasePolicy, target: str, cargo: str, cargo_home: Path
     if release["npm"]:
         cpu = target.split("-", 1)[0]
         model.npm = npm_components(repo_root / "desktop" / "package-lock.json", node_modules, release["os"], cpu)
+        model.desktop_vendor = desktop_vendor_components(policy, repo_root)
     model.renderer = renderer_components(policy, repo_root / "vendor" / "renderer")
     model.binary_distributions = binary_distributions(policy, target, cef_dir, skip_cef_texts, model)
     model.system_runtimes = system_runtimes(policy, release["os"])
@@ -798,7 +825,8 @@ def render_notices(model: Model) -> str:
     lines = header(model, "all components")
     lines += [
         f"# Rust registry packages: {len(model.rust)}; npm packages: {len(model.npm)}; "
-        f"renderer components: {len(model.renderer)}; binary distributions: {len(model.binary_distributions)}; "
+        f"desktop vendor components: {len(model.desktop_vendor)}; renderer components: {len(model.renderer)}; "
+        f"binary distributions: {len(model.binary_distributions)}; "
         f"system runtimes: {len(model.system_runtimes)}",
         "",
     ]
@@ -812,11 +840,13 @@ def render_notices(model: Model) -> str:
     section("Rust crates (crates.io)", model.rust)
     if model.npm:
         section("npm packages (desktop interface, production dependencies)", model.npm)
+    if model.desktop_vendor:
+        section("Vendored desktop libraries", model.desktop_vendor)
     section("Vendored renderer", model.renderer)
     if model.binary_distributions:
         section("Bundled binary distributions", model.binary_distributions)
     lines += ["#" * 8 + " System runtimes (external, not bundled) " + "#" * 8,
-              "# The operating system provides these. Peer Spec does not ship them; they are listed for the legal review.", ""]
+              "# The operating system provides these. PeerSpec does not ship them; they are listed for the legal review.", ""]
     for component in model.system_runtimes:
         lines += [f"== {component.name} ==", f"License: {component.license}", f"Source: {component.source}",
                   f"Package: {component.properties['peerspec:package']}", component.description, ""]
@@ -866,14 +896,15 @@ def cyclonedx_component(component: Component) -> dict:
 
 
 def render_sbom(model: Model, timestamp: str) -> dict:
-    root_ref = f"pkg:generic/{purl_quote(PRODUCT.lower().replace(' ', '-'))}@{purl_quote(model.version)}?target={model.target}"
-    everything = model.workspace + model.rust + model.npm + model.renderer + model.binary_distributions + model.system_runtimes
+    root_ref = f"pkg:generic/peer-spec@{purl_quote(model.version)}?target={model.target}"
+    everything = model.workspace + model.rust + model.npm + model.desktop_vendor + model.renderer + model.binary_distributions + model.system_runtimes
     components = [cyclonedx_component(component) for component in everything]
     # The application depends on its first-party crates, the npm packages no other shipped npm
     # package depends on (the interface's direct dependencies), the renderer, CEF and the system runtimes.
     depended = {ref for component in everything for ref in component.dependencies}
     top_level = sorted(
         {component.ref for component in model.npm if component.ref not in depended}
+        | {component.ref for component in model.desktop_vendor}
         | {component.ref for component in model.renderer}
         | {component.ref for component in model.binary_distributions}
         | {component.ref for component in model.system_runtimes}
@@ -920,11 +951,13 @@ def inventory_document(model: Model) -> dict:
                            "sha256": sha256_hex(model.product_license)},
         "noticesComplete": model.complete, "incompleteReasons": model.incomplete_reasons,
         "counts": {"firstPartyCrates": len(model.workspace), "rustPackages": len(model.rust), "npmPackages": len(model.npm),
+                   "desktopVendorComponents": len(model.desktop_vendor),
                    "rendererComponents": len(model.renderer), "binaryDistributions": len(model.binary_distributions),
                    "systemRuntimes": len(model.system_runtimes), "notShippedCrates": len(model.not_shipped_crates)},
         "firstPartyCrates": [f"{component.name} {component.version}" for component in model.workspace],
         "rust": [describe(component) for component in model.rust],
         "npm": [describe(component) for component in model.npm],
+        "desktopVendor": [describe(component) for component in model.desktop_vendor],
         "renderer": [describe(component) for component in model.renderer],
         "binaryDistributions": [describe(component) for component in model.binary_distributions],
         "systemRuntimes": [{"name": component.name, "license": component.license, "source": component.source,
@@ -973,7 +1006,7 @@ def write_outputs(model: Model, out: Path, what: set[str]) -> list[Path]:
 
 def summary(model: Model) -> str:
     return (f"{model.target}: {len(model.rust)} Rust packages (+{len(model.workspace)} first-party), {len(model.npm)} npm, "
-            f"{len(model.renderer)} renderer, {len(model.binary_distributions)} binary distribution(s), "
+            f"{len(model.desktop_vendor)} desktop vendor, {len(model.renderer)} renderer, {len(model.binary_distributions)} binary distribution(s), "
             f"{len(model.system_runtimes)} system runtime(s) external; {len(model.not_shipped_crates)} crates resolved but not shipped"
             + ("" if model.complete else "; INCOMPLETE (not for release)"))
 

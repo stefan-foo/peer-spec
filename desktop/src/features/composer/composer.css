@@ -187,6 +187,17 @@
   max-width: 100%;
 }
 
+.composer-dictation-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.composer-dictation-controls [role="status"] {
+  margin-inline-end: var(--space-1);
+  color: var(--color-text-secondary);
+}
+
 /* Joined: one 28 px pill, To on the neutral segment and Send on the accent segment. */
 .composer-send-pill[data-joined] {
   align-items: stretch;

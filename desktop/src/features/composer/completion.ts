@@ -110,7 +110,7 @@ export function itemPresentation(item: CompletionItem): {
     case "command":
       return {
         name: item.name,
-        note: item.command === "design" ? "Peer Spec" : "",
+        note: item.command === "design" ? "PeerSpec" : "",
         description: item.description,
         title: item.description,
         unavailable: null,

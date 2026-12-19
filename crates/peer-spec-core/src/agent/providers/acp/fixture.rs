@@ -88,9 +88,11 @@ impl FakeAgent {
         std::fs::write(&requests, b"").unwrap();
         script["requests"] = json!(requests);
         let executable = fake_provider::install(&folder, provider.id(), &script);
-        app.save_provider_program(
+        // Seed saved settings directly so fixtures can also represent retired providers.
+        crate::agent::persistence::save_program(
+            &app.writer().unwrap().store,
             provider,
-            ProviderProgram {
+            &ProviderProgram {
                 enabled: true,
                 executable_path: Some(executable.to_string_lossy().into_owned()),
             },

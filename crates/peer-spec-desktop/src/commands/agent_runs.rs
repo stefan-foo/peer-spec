@@ -96,7 +96,10 @@ pub async fn retry_capacity_run(
     run_id: String,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Control, move |_| workbench.retry_capacity_run(&run_id)).await
+    submit(Lane::Control, move |_| {
+        workbench.retry_capacity_run(&run_id)
+    })
+    .await
 }
 
 /// Dismisses the failure of the person's own failed or interrupted run, so its discussion no

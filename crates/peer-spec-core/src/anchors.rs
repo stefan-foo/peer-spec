@@ -19,8 +19,8 @@ mod relocation;
 mod relocation_tests;
 
 pub use element::{
-    ELEMENT_CLASS_LIMIT, ELEMENT_PATH_LIMIT, ELEMENT_TEXT_EXCERPT_CHARS, ElementLandmarks,
-    DesignPoint, ElementPlace, ElementScope, Region, StandIn, StandInReason,
+    DesignPoint, ELEMENT_CLASS_LIMIT, ELEMENT_PATH_LIMIT, ELEMENT_TEXT_EXCERPT_CHARS,
+    ElementLandmarks, ElementPlace, ElementScope, Region, StandIn, StandInReason,
 };
 
 pub(crate) use element::text_excerpt_of;
@@ -930,7 +930,11 @@ graph TD
         assert_eq!(pointed.diagram_place(), Some(point));
         assert_ne!(pointed.evidence_digest(), whole_digest);
         assert_eq!(
-            whole.clone().on_diagram_place(None).unwrap().evidence_digest(),
+            whole
+                .clone()
+                .on_diagram_place(None)
+                .unwrap()
+                .evidence_digest(),
             whole_digest
         );
         let decoded = SourceAnchor::decode(
@@ -959,12 +963,8 @@ graph TD
             whole.clone().on_diagram_place(Some(outside)),
             Err(AnchorError::InvalidDiagramPlace)
         );
-        let passage = SourceAnchor::capture(
-            &snapshot,
-            Utf8Range::new(0, 5),
-            AnchorKind::Passage,
-        )
-        .unwrap();
+        let passage =
+            SourceAnchor::capture(&snapshot, Utf8Range::new(0, 5), AnchorKind::Passage).unwrap();
         assert_eq!(
             passage.on_diagram_place(Some(point)),
             Err(AnchorError::InvalidDiagramPlace)

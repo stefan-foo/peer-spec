@@ -1,5 +1,5 @@
 //! The web engine each target runs (D29, ADR-001 amendment). Windows and Linux embed Chromium
-//! through Tauri's CEF runtime, so both run the one engine Peer Spec ships and patches (D31);
+//! through Tauri's CEF runtime, so both run the one engine PeerSpec ships and patches (D31);
 //! macOS uses the system WebKit through wry until CEF packaging on macOS is proven.
 //!
 //! The CEF binary distribution is pinned in `tools/cef-fetch/cef-archives.json` and checked by
@@ -103,6 +103,8 @@ const NO_BROWSER_EXTENSIONS: &[&str] = &[
 /// - `--no-pings`: `chrome/common/chrome_switches.cc`, no hyperlink-auditing `ping` requests.
 /// - `--metrics-recording-only`: `chrome/common/chrome_switches.cc`, metrics are recorded but
 ///   never reported, in case a build ever turns reporting on.
+/// - `--disable-quic`: on Windows, Chromium otherwise keeps ephemeral UDP sockets bound for
+///   HTTP/3 even when all sharing is off. The local desktop interface does not need HTTP/3.
 ///
 /// The component updater (`Cef::component_updates`) and Safe Browsing (`Cef::safe_browsing`) have
 /// their own runtime settings and are set in [`runtime`]. Crash reporting needs no switch: CEF
@@ -114,6 +116,8 @@ const NO_BACKGROUND_NETWORKING: &[&str] = &[
     "--disable-sync",
     "--no-pings",
     "--metrics-recording-only",
+    #[cfg(target_os = "windows")]
+    "--disable-quic",
 ];
 
 /// Chromium features switched off because they contact a server on their own (names from
@@ -144,9 +148,9 @@ const DISABLED_BACKGROUND_FEATURES: &[&str] = &[
 ];
 
 /// Runtime attributes for Windows and Linux: CEF with its profile under `data_directory`, no
-/// browser extensions ([`NO_BROWSER_EXTENSIONS`]) and no background network services
+/// browser extensions ([`NO_BROWSER_EXTENSIONS`]) and reduced background network activity
 /// ([`NO_BACKGROUND_NETWORKING`], [`DISABLED_BACKGROUND_FEATURES`], the component updater and Safe
-/// Browsing off), so the web engine makes no connection of its own while the application idles.
+/// Browsing off). Chromium can still initiate outbound requests at startup.
 /// Spell checking stays on, because the composer uses it; Chromium may fetch a dictionary the
 /// first time it checks a language the system does not provide. When there is no open data
 /// directory (the core refused the workbench), CEF keeps its own default profile location, so no

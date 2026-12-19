@@ -66,7 +66,7 @@ pub async fn choose_plugin_package<R: Runtime>(
     rfd::AsyncFileDialog::new()
         .set_title(title.as_deref().unwrap_or("Choose an extension"))
         .set_parent(&window)
-        .add_filter("Peer Spec extension", &["zip"])
+        .add_filter("PeerSpec extension", &["zip"])
         .pick_file()
         .await
         .map(|file| chosen_file_path(&file))

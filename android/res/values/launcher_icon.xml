@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Balance the document's visual weight against the small pin on its right edge. -->
+    <fraction name="launcher_inset_left">26%</fraction>
+    <fraction name="launcher_inset_right">20%</fraction>
+    <fraction name="launcher_inset_top">22%</fraction>
+    <fraction name="launcher_inset_bottom">24%</fraction>
+</resources>

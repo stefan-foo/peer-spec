@@ -56,7 +56,10 @@ pub async fn clear_local_history(
     scope: HistoryScope,
 ) -> Result<u64, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Mutation, move |_| workbench.clear_local_history(&scope)).await
+    submit(Lane::Mutation, move |_| {
+        workbench.clear_local_history(&scope)
+    })
+    .await
 }
 
 /// The size in bytes of the stored copies only local history keeps (Settings → Storage).

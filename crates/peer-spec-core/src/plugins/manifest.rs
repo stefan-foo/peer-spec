@@ -235,7 +235,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         Some(toml::Value::Integer(1)) => {}
         Some(toml::Value::Integer(other)) => {
             return Err(invalid(&format!(
-                "Schema version {other} is not supported; this version of Peer Spec reads schema version 1."
+                "Schema version {other} is not supported; this version of PeerSpec reads schema version 1."
             )));
         }
         Some(_) => return Err(invalid("schema_version must be a whole number.")),
@@ -571,7 +571,7 @@ fn require_suffix(suffix: &str) -> Result<(), WorkbenchError> {
     }
     if BUILT_IN_SUFFIXES.contains(&suffix) {
         return Err(invalid(&format!(
-            "The suffix {suffix} is opened by Peer Spec itself and cannot be claimed."
+            "The suffix {suffix} is opened by PeerSpec itself and cannot be claimed."
         )));
     }
     Ok(())

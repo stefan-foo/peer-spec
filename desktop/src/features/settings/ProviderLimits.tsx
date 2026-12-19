@@ -15,7 +15,7 @@ export const limitsSearchTerms = ["Usage limits", "Account limits", "Refresh lim
 const info = {
   title: "About usage limits",
   details:
-    "The account limits this provider reports, with when they reset. Showing them reads them once from the provider; Refresh reads them again. Codex answers a model-free account read. Claude Code reports its limits during your own runs, so they show when they were last reported and cannot be refreshed here. A figure a provider does not report shows as unavailable.",
+    "The account limits this provider reports, with when they reset. Showing them reads them once from the provider; Refresh reads them again. ChatGPT answers a model-free account read. Claude Code reports its limits during your own runs, so they show when they were last reported and cannot be refreshed here. A figure a provider does not report shows as unavailable.",
 };
 
 /**

@@ -1,4 +1,4 @@
-Improve proposal merging and inline review in Peer Spec.
+Improve proposal merging and inline review in PeerSpec.
 
 A changed file hash should trigger merge analysis, not automatically classify the entire proposal as conflicting. Preserve the original base, proposed content and current content, and perform a three-way merge. Preserve intervening edits and show the resulting diff before acceptance. Distinguish stale base, cleanly mergeable changes, already-applied changes and actual conflicting hunks.
 

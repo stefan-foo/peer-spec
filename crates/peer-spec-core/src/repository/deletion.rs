@@ -190,7 +190,7 @@ fn removable_worktree(
     }
     if contains_other {
         return Err(WorkbenchError::Conflict(
-            "This worktree contains another worktree or Peer Spec's state and cannot be deleted."
+            "This worktree contains another worktree or PeerSpec's state and cannot be deleted."
                 .into(),
         ));
     }

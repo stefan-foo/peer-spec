@@ -1,4 +1,4 @@
-//! Main Peer Spec window screenshots requested by an agent. Permission and lifecycle stay in
+//! Main PeerSpec window screenshots requested by an agent. Permission and lifecycle stay in
 //! the core; only an approved pending identity authorizes the host to capture its app surface.
 //! Pending requests are memory only, and only the chat-wide grant survives a restart.
 use super::{LiveTurn, require_live_turn};
@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const SOURCE: &str = "Peer Spec window";
+const SOURCE: &str = "PeerSpec window";
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(100);
@@ -275,7 +275,7 @@ impl AppViews {
                 return Err(reason.into());
             }
             let failure = if state.closed {
-                Some("Peer Spec is closing.")
+                Some("PeerSpec is closing.")
             } else if entry.turn.cancellation.is_cancelled() {
                 Some("The turn was stopped before the app screenshot was returned.")
             } else if Instant::now() >= entry.deadline {

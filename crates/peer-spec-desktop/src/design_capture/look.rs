@@ -294,18 +294,15 @@ impl CaptureWindow {
         let window =
             crate::app_windows::open_design_capture(app).map_err(|error| unavailable(&error))?;
         let capture = app.state::<DesignCapture>();
-        let opened = super::cef::Engine::observe(
-            window.as_ref(),
-            &capture.replies,
-            &capture.observed,
-        )
-        .and_then(|engine| {
-            let page = Self {
-                window: window.clone(),
-                engine,
-            };
-            page.wait_for_page().map(|()| page)
-        });
+        let opened =
+            super::cef::Engine::observe(window.as_ref(), &capture.replies, &capture.observed)
+                .and_then(|engine| {
+                    let page = Self {
+                        window: window.clone(),
+                        engine,
+                    };
+                    page.wait_for_page().map(|()| page)
+                });
         // Linux: Chromium focuses a new browser view, which activates its window although the
         // window was shown inactive; the window the person was in gets the focus back once the
         // page exists.

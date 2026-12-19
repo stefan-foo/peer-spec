@@ -7,6 +7,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+if-addrs.workspace = true
 mdns-sd.workspace = true
 notify.workspace = true
 # The containment probe's argument and report format (SPEC-008 T1.24); standard library only.

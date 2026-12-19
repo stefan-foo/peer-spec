@@ -63,7 +63,7 @@ export function StoreRefusalScreen({ failure, onOpened }: StoreRefusalScreenProp
   return (
     <div className="startup" data-chrome={chrome}>
       <header className="titlebar titlebar-startup" {...dragRegion(chrome)}>
-        <span className="toolbar-app-name">Peer Spec</span>
+        <span className="toolbar-app-name">PeerSpec</span>
         <div className="toolbar-flexible-space" />
         {chrome === "custom" && <WindowControls />}
       </header>
@@ -98,7 +98,7 @@ export function StoreRefusalScreen({ failure, onOpened }: StoreRefusalScreenProp
               </Button>
             )}
             <Button disabled={busy} onClick={() => void quitApplication()}>
-              Quit Peer Spec
+              Quit PeerSpec
             </Button>
           </div>
         </section>

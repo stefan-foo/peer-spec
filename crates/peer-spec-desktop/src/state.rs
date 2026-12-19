@@ -1,10 +1,12 @@
 //! Managed application state: the workbench this process opened at launch.
 
 use std::ffi::OsString;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use peer_spec_core::phone_access::{PhoneAccess, RememberedPhoneNetwork};
 use peer_spec_core::{StoreRefusal, Workbench, WorkbenchError, WorkbenchFailure};
 
 use crate::{INTERFACE_NAME, launch};
@@ -24,20 +26,26 @@ pub(crate) struct LaunchedWorkbench {
     transition: Mutex<()>,
     /// The quit flow's [`Self::release`] closed the open workbench.
     released: AtomicBool,
+    pub(crate) phone_access: Arc<PhoneAccess>,
+    phone_resume: Mutex<Option<crate::phone_resume::PhoneResume>>,
 }
 
 impl LaunchedWorkbench {
     /// Opens the data directory named by `arguments` (see [`launch::data_directory_argument`])
-    /// for this interface. Opening starts no provider, network service or scan.
+    /// for this interface. Restore phone access only for an explicitly remembered Private network.
     pub(crate) fn open(arguments: impl IntoIterator<Item = OsString>) -> Self {
         let arguments: Vec<OsString> = arguments.into_iter().collect();
         let opened = open_workbench(&arguments);
-        Self {
+        let state = Self {
             arguments,
             opened: RwLock::new(opened),
             transition: Mutex::new(()),
             released: AtomicBool::new(false),
-        }
+            phone_access: Arc::new(PhoneAccess::default()),
+            phone_resume: Mutex::default(),
+        };
+        state.restore_phone_access();
+        state
     }
 
     /// The open workbench, or the failure that refused it.
@@ -46,6 +54,158 @@ impl LaunchedWorkbench {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Starts the selected LAN listener only while this process owns the open workbench.
+    pub(crate) fn start_phone_access(
+        &self,
+        address: Ipv4Addr,
+        phone_address: Option<Ipv4Addr>,
+        remember: bool,
+    ) -> Result<(), WorkbenchFailure> {
+        let _transition = self
+            .transition
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.released.load(Ordering::SeqCst) {
+            return Err(WorkbenchFailure::from(&WorkbenchError::Unavailable(
+                "PeerSpec is closing.".into(),
+            )));
+        }
+        let workbench = self.workbench()?;
+        let failure = |error: WorkbenchError| WorkbenchFailure::from(&error);
+        let previous = RememberedPhoneNetwork::load(&workbench).map_err(failure)?;
+        let mut observer = self
+            .phone_resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !remember {
+            if previous.is_some() {
+                return Err(failure(WorkbenchError::Conflict(
+                    "Stop remembered Remote control before choosing another network.".into(),
+                )));
+            }
+            drop(observer.take());
+            return self
+                .phone_access
+                .start(workbench, address, phone_address)
+                .map(|_| ())
+                .map_err(failure);
+        }
+        if phone_address.is_some() {
+            return Err(failure(WorkbenchError::InvalidInput(
+                "Pairing links are temporary.".into(),
+            )));
+        }
+        let network = crate::phone_network::network_at(address).ok_or_else(|| {
+            failure(WorkbenchError::Unavailable(
+                "Choose an address on one connected Windows Private network.".into(),
+            ))
+        })?;
+        if let Some(previous) = previous {
+            if previous != network {
+                return Err(failure(WorkbenchError::Conflict(
+                    "Stop remembered Remote control before choosing another network.".into(),
+                )));
+            }
+            if observer.as_ref().is_some_and(crate::phone_resume::PhoneResume::is_running) {
+                return Ok(());
+            }
+        }
+        drop(observer.take());
+        self.phone_access
+            .remember_network(&workbench, Some(network))
+            .map_err(failure)?;
+        self.phone_access.stop().map_err(failure)?;
+        match crate::phone_resume::PhoneResume::start(
+            Arc::clone(&self.phone_access),
+            Arc::clone(&workbench),
+            network,
+            Some(address),
+        ) {
+            Ok(worker) => {
+                *observer = Some(worker);
+                Ok(())
+            }
+            Err(error) => {
+                self.phone_access.stop().map_err(failure)?;
+                self.phone_access
+                    .remember_network(&workbench, None)
+                    .map_err(failure)?;
+                Err(failure(error))
+            }
+        }
+    }
+
+    /// The explicit desktop off switch revokes startup consent. Closing the workbench only
+    /// shuts down this process's observer and listener.
+    pub(crate) fn stop_phone_access(&self) -> Result<(), WorkbenchFailure> {
+        let _transition = self
+            .transition
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(
+            self.phone_resume
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
+        let workbench = self.workbench()?;
+        self.phone_access
+            .stop()
+            .map_err(|error| WorkbenchFailure::from(&error))?;
+        self.phone_access.remember_network(&workbench, None).map_err(|_| {
+            WorkbenchFailure::from(&WorkbenchError::Storage("Remote control is off for this session. The saved startup choice could not be cleared. Check local storage and choose Stop remote control again before quitting.".into()))
+        })
+    }
+
+    fn restore_phone_access(&self) {
+        if !cfg!(windows) {
+            return;
+        }
+        let Ok(workbench) = self.workbench() else {
+            return;
+        };
+        match RememberedPhoneNetwork::load(&workbench).and_then(|network| {
+            network
+                .map(|network| {
+                    crate::phone_resume::PhoneResume::start(
+                        Arc::clone(&self.phone_access),
+                        workbench,
+                        network,
+                        None,
+                    )
+                })
+                .transpose()
+        }) {
+            Ok(worker) => {
+                *self
+                    .phone_resume
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = worker
+            }
+            Err(error) => crate::log::warning("desktop.phone.resume", error.code()),
+        }
+    }
+
+    pub(crate) fn phone_status(
+        &self,
+    ) -> Result<peer_spec_core::phone_access::PhoneAccessStatus, WorkbenchFailure> {
+        let status = self
+            .phone_access
+            .status(self.workbench()?.as_ref())
+            .map_err(|error| WorkbenchFailure::from(&error))?;
+        if status.remembered_network
+            && self
+                .phone_resume
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .is_none_or(|worker| !worker.is_running())
+        {
+            return Err(WorkbenchFailure::from(&WorkbenchError::Unavailable("Automatic Remote control could not start. Stop remote control, then start it again.".into())));
+        }
+        Ok(status)
     }
 
     /// The data directory of the open workbench; `None` while the open is refused. Per-directory
@@ -79,6 +239,7 @@ impl LaunchedWorkbench {
             .opened
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Ok(opened);
+        self.restore_phone_access();
         Ok(())
     }
 
@@ -152,10 +313,22 @@ impl LaunchedWorkbench {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match self.workbench() {
-            Ok(workbench) => workbench
-                .close()
-                .map(|()| self.released.store(true, Ordering::SeqCst))
-                .map_err(|error| WorkbenchFailure::from(&error)),
+            Ok(workbench) => {
+                drop(
+                    self.phone_resume
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take(),
+                );
+                self.phone_access
+                    .stop()
+                    .map_err(|error| WorkbenchFailure::from(&error))?;
+                workbench
+                    .close()
+                    .map_err(|error| WorkbenchFailure::from(&error))?;
+                self.released.store(true, Ordering::SeqCst);
+                Ok(())
+            }
             Err(_) => Ok(()),
         }
     }

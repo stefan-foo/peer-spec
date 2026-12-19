@@ -150,11 +150,11 @@ export function enforcementLabel(enforcement: Enforcement): string {
 export function enforcementMeaning(enforcement: Enforcement): string {
   switch (enforcement) {
     case "OsEnforced":
-      return "An operating system mechanism that Codex configures enforces it.";
+      return "An operating system mechanism that ChatGPT configures enforces it.";
     case "Partial":
       return "An operating system mechanism enforces it with a documented gap.";
     case "ProviderEnforced":
-      return "Only Codex’s own permission checks or configuration enforce it; the operating system does not. Residual risk: nothing outside Codex stops a mistake or bypass in those checks.";
+      return "Only ChatGPT’s own permission checks or configuration enforce it; the operating system does not. Residual risk: nothing outside ChatGPT stops a mistake or bypass in those checks.";
     case "Unverified":
       return "Not verified on this operating system yet.";
     case "NotSandboxed":

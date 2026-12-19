@@ -79,10 +79,20 @@ cp "$CARGO_TARGET_DIR/$target/debug/peer-spec-probe" "$stage/peer-spec-probe-$ta
 # Tauri's bundler includes and ad-hoc signs the probe beside the main executable.
 (cd crates/peer-spec-desktop && "$node_bin" "$repo_root/desktop/node_modules/@tauri-apps/cli/tauri.js" \
   build --debug --bundles app --ci --target "$target" --config tauri.package-macos.conf.json -- --locked --offline)
-app="$CARGO_TARGET_DIR/$target/debug/bundle/macos/PeerSpec Tauri.app"
+app="$CARGO_TARGET_DIR/$target/debug/bundle/macos/PeerSpec.app"
 test -x "$app/Contents/MacOS/peer-spec-desktop" || { printf 'Missing app executable: %s\n' "$app" >&2; exit 2; }
 test -x "$app/Contents/MacOS/peer-spec-probe" || { printf 'Missing bundled containment probe.\n' >&2; exit 2; }
 /usr/bin/codesign --verify --deep --strict "$app"
+python3 - "$app/Contents/Info.plist" crates/peer-spec-desktop/local-network.plist <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as bundled, open(sys.argv[2], "rb") as source:
+    info = plistlib.load(bundled)
+    for key, value in plistlib.load(source).items():
+        if info.get(key) != value:
+            sys.exit(f"The macOS bundle is missing the configured {key} value.")
+PY
 python3 scripts/dependency-gate.py bundle "$app"
 printf 'Built %s\n' "$app"
 if "$build_only"; then exit 0; fi

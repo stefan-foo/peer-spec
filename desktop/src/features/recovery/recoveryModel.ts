@@ -113,7 +113,7 @@ export function blockerGuidance(blocker: RecoveryBlocker): string {
   if ("SourceOperation" in kind) {
     return kind.SourceOperation.recovery === "PartiallyApplied"
       ? "An accepted change was interrupted part way. Complete the change, revert it, or keep the files as they are and release the specification."
-      : "Peer Spec cannot tell which files were installed. You can keep every file as it is and release the specification.";
+      : "PeerSpec cannot tell which files were installed. You can keep every file as it is and release the specification.";
   }
   if ("Creation" in kind) {
     const { destination } = kind.Creation;
@@ -121,7 +121,7 @@ export function blockerGuidance(blocker: RecoveryBlocker): string {
       ? "A specification creation did not finish and its record could not be read. Discard it to clear this notice."
       : `Creating “${destination}” did not finish. Discard the failed creation to clear this notice.`;
   }
-  return "Peer Spec tries to recover it again at the next launch. Open Activity to see the state of the request.";
+  return "PeerSpec tries to recover it again at the next launch. Open Activity to see the state of the request.";
 }
 
 export function confirmationTitle(action: RecoveryAction): string {
@@ -144,17 +144,17 @@ const refusalNote =
 export function confirmationText(blocker: RecoveryBlocker, action: RecoveryAction): string {
   switch (action) {
     case "Complete":
-      return `Peer Spec installs the remaining files of the accepted change, including any file whose original was moved into the private staging folder, so every file matches the change. Files already installed stay as they are. ${refusalNote}`;
+      return `PeerSpec installs the remaining files of the accepted change, including any file whose original was moved into the private staging folder, so every file matches the change. Files already installed stay as they are. ${refusalNote}`;
     case "Revert":
-      return `Peer Spec puts every original back under its own name: files this change already installed are swapped back, and originals moved into the private staging folder are moved back. Then it removes its temporary files. ${refusalNote}`;
+      return `PeerSpec puts every original back under its own name: files this change already installed are swapped back, and originals moved into the private staging folder are moved back. Then it removes its temporary files. ${refusalNote}`;
     case "Abandon":
-      return "Peer Spec releases this operation without touching any file. Every file stays exactly where it is now: files the change already installed keep the new content, and an original moved into the private staging folder stays there, so that file can be missing from the specification. The specification can then accept new changes. This cannot be undone.";
+      return "PeerSpec releases this operation without touching any file. Every file stays exactly where it is now: files the change already installed keep the new content, and an original moved into the private staging folder stays there, so that file can be missing from the specification. The specification can then accept new changes. This cannot be undone.";
     case "Discard": {
       const { kind } = blocker;
       const destination = typeof kind !== "string" && "Creation" in kind ? kind.Creation.destination : "";
       return destination === ""
-        ? "The creation’s record could not be read, so Peer Spec keeps every file exactly as found and only releases the record. The failed creation then stops blocking this project."
-        : `Peer Spec removes the creation’s private staging folder when it holds only the generated README.md. Any other file is kept exactly as found, including anything at “${destination}”. The failed creation then stops blocking this project, and you can create the specification again.`;
+        ? "The creation’s record could not be read, so PeerSpec keeps every file exactly as found and only releases the record. The failed creation then stops blocking this project."
+        : `PeerSpec removes the creation’s private staging folder when it holds only the generated README.md. Any other file is kept exactly as found, including anything at “${destination}”. The failed creation then stops blocking this project, and you can create the specification again.`;
     }
   }
 }

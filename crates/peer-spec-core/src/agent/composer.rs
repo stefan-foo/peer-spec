@@ -290,34 +290,39 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let submits_work = facts.selected_mode == EditingMode::SingleWorker;
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
-    let selection = match &facts.provider {
-        Provider::NoneEnabled | Provider::NotConfigured => None,
-        Provider::Configured { readiness } => {
-            let worker = is_worker_submission
-                .then_some(facts.worker_override.as_ref())
-                .flatten()
-                .map(|(model, effort)| (model, effort.as_str()));
-            choice::select_model(
-                None,
-                facts.preferences.model.as_ref(),
-                worker,
-                facts.settings.default_model.as_ref(),
-            )
-            .map(|selected| {
-                let mut effort = selected.reasoning_effort;
+    let worker = is_worker_submission
+        .then_some(facts.worker_override.as_ref())
+        .flatten()
+        .map(|(model, effort)| (model, effort.as_str()));
+    let selection = choice::select_model(
+        None,
+        facts.preferences.model.as_ref(),
+        worker,
+        facts.settings.default_model.as_ref(),
+    )
+    .and_then(|selected| {
+        let mut effort = selected.reasoning_effort;
+        match &facts.provider {
+            Provider::Configured { readiness } => {
                 if let Some((_, Readiness::Discovered(models))) = readiness
                     .iter()
                     .find(|(kind, _)| *kind == selected.model.provider)
                 {
                     effort = choice::offered_effort(&selected.model, effort, models);
                 }
-                ComposerSelection {
-                    model: selected.model,
-                    reasoning_effort: effort,
-                }
-            })
+            }
+            Provider::NoneEnabled | Provider::NotConfigured
+                if selected.model.provider.unavailable_reason().is_none() =>
+            {
+                return None;
+            }
+            Provider::NoneEnabled | Provider::NotConfigured => {}
         }
-    };
+        Some(ComposerSelection {
+            model: selected.model,
+            reasoning_effort: effort,
+        })
+    });
     // A message to your agent during the discussion's turn in progress is its follow-up in every
     // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
     // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
@@ -332,6 +337,10 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let answers_only = selected_provider.is_some_and(ProviderKind::answers_only);
     let send_unavailable = if !agent || follows_turn {
         None
+    } else if let Some(reason) = selected_provider.and_then(ProviderKind::unavailable_reason) {
+        Some(SendUnavailableReason::ProviderUnavailable {
+            detail: reason.into(),
+        })
     } else if answers_only && is_worker_submission {
         Some(SendUnavailableReason::ModeUnavailable {
             detail: "Choose a model that can edit for this worker session.".into(),
@@ -669,6 +678,36 @@ impl Workbench {
         self.conversation_composer_state(conversation_id, true)
     }
 
+    /// Resolves the next model of a new specification chat without creating a composer or
+    /// starting discovery. The phone picker uses the same selection rules as the desktop.
+    pub(crate) fn new_specification_composer_selection(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<ComposerSelection>, WorkbenchError> {
+        let mut draft = crate::conversations::Draft {
+            composer_preferences: ComposerPreferences::default(),
+            scope: crate::conversations::DiscussionScope::Global,
+            visibility: DiscussionVisibility::Everyone,
+            id: String::new(),
+            specification_id: Some(specification_id.to_owned()),
+            project_id: None,
+            conversation_id: None,
+            revision: 0,
+            title: String::new(),
+            body: String::new(),
+            attachments: Vec::new(),
+            excerpt_replies: Vec::new(),
+            viewer_contexts: Vec::new(),
+            side_chat_parent: None,
+        };
+        {
+            let reads = self.core.reads()?;
+            crate::storage::spec_identity(&reads, specification_id)?;
+            draft.composer_preferences = self.new_draft_preferences(&reads, &draft)?;
+        }
+        Ok(self.unposted_composer_state(draft)?.selection)
+    }
+
     fn conversation_composer_state(
         &self,
         conversation_id: &str,
@@ -900,11 +939,7 @@ impl Workbench {
         settings: &persistence::ProviderSettings,
         rows: &Rows,
     ) -> Result<Provider, WorkbenchError> {
-        if !settings.codex.enabled
-            && !settings.claude.enabled
-            && !settings.opencode.enabled
-            && !settings.antigravity.enabled
-        {
+        if !settings.codex.enabled && !settings.claude.enabled && !settings.opencode.enabled {
             return Ok(Provider::NoneEnabled);
         }
         if settings.default_model.is_none()
@@ -914,9 +949,8 @@ impl Workbench {
             return Ok(Provider::NotConfigured);
         }
         let (codex_path, unresolved) = choice::codex_path(&settings.codex)?;
-        let readiness = ProviderKind::all()
-            .iter()
-            .map(|&kind| {
+        let readiness = ProviderKind::offered()
+            .map(|kind| {
                 Ok((
                     kind,
                     match (kind, &unresolved) {
@@ -947,7 +981,7 @@ impl Workbench {
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
             ProviderKind::Codex if !settings.codex.enabled => Ok(Readiness::Unavailable(
-                "Codex is turned off. Turn it on in Settings, or choose another model.".into(),
+                "ChatGPT is turned off. Turn it on in Settings, or choose another model.".into(),
             )),
             ProviderKind::Codex => match executable::verify_binary(codex_path) {
                 Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),

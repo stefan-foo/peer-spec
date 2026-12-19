@@ -142,7 +142,7 @@ fn pkg_config_file(prefix: &Path, version: &str) -> Result<String, Failure> {
          includedir=${{prefix}}/include\n\
          \n\
          Name: sqlite3\n\
-         Description: SQLite {version} vendored static build for Peer Spec\n\
+         Description: SQLite {version} vendored static build for PeerSpec\n\
          Version: {version}\n\
          Libs: -L${{libdir}} -lsqlite3\n\
          Cflags: -I${{includedir}}\n"

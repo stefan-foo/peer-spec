@@ -36,7 +36,7 @@ use rustls::{
 use std::fmt;
 use std::sync::Arc;
 
-/// The application protocol of every Peer Spec connection.
+/// The application protocol of every PeerSpec connection.
 pub const ALPN: &[u8] = b"peerspec/1";
 
 /// The only handshake signature scheme: device keys are ECDSA P-256 (OQ-5).

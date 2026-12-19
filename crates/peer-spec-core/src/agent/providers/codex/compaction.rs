@@ -265,7 +265,7 @@ impl CompactionProgress {
     fn observe(&mut self, frame: &Frame) -> Result<bool, WorkbenchError> {
         if frame.id == Some(json!(self.request)) && frame.method.is_none() {
             if frame.error.is_some() {
-                return Err(unavailable("Codex rejected the compaction."));
+                return Err(unavailable("ChatGPT rejected the compaction."));
             }
             self.acknowledged = frame.result.as_ref().is_some_and(Value::is_object);
         } else if frame.params["threadId"].as_str() == Some(&self.thread_id) {
@@ -311,7 +311,7 @@ impl CompactionProgress {
                         && self.turn.as_deref() == frame.params["turn"]["id"].as_str() =>
                 {
                     if frame.params["turn"]["status"] != "completed" {
-                        return Err(unavailable("Codex did not complete the compaction."));
+                        return Err(unavailable("ChatGPT did not complete the compaction."));
                     }
                     self.turn_completed = true;
                 }

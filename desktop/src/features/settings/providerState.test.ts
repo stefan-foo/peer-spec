@@ -5,7 +5,7 @@ import { installStateView, providerRowSummary, signInLabel, termsText } from "./
 
 const ready: ProviderStatus = {
   provider: "codex",
-  display_name: "Codex",
+  display_name: "ChatGPT",
   enabled: true,
   executable_path: "C:\\codex.exe",
   version: "0.130.0",
@@ -16,7 +16,7 @@ const ready: ProviderStatus = {
   model_source: "Program",
 };
 
-const names = { codex: "Codex", claude: "Claude Code" } as const;
+const names = { codex: "ChatGPT", claude: "Claude Code" } as const;
 const stateOf = (provider: "codex" | "claude", state: InstallState) =>
   installStateView({ provider, display_name: names[provider], state });
 
@@ -38,7 +38,11 @@ describe("installStateView", () => {
     expect(stateOf("codex", "NotInstalled")).toMatchObject({
       label: "Not installed",
       unavailable: true,
+      guidance: "Install Codex CLI, or use Choose… to select the codex executable.",
     });
+    expect(stateOf("codex", { TooOld: { minimum: "0.143.0" } }).guidance).toBe(
+      "Update Codex CLI to 0.143.0 or newer, then check again.",
+    );
     expect(stateOf("claude", { TooOld: { minimum: "2.1.293" } })).toMatchObject({
       label: "Too old",
       guidance: "Update Claude Code to 2.1.293 or newer, then check again.",
@@ -116,6 +120,6 @@ describe("termsText", () => {
     expect(termsText({ provider: "claude", display_name: "Claude Code" })).toBe(
       "Uses your own Claude Code sign-in. Anthropic's terms apply.",
     );
-    expect(termsText(ready)).toBe("Uses your own Codex sign-in. OpenAI's terms apply.");
+    expect(termsText(ready)).toBe("Uses your own ChatGPT sign-in. OpenAI's terms apply.");
   });
 });

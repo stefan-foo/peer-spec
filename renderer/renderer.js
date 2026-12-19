@@ -318,7 +318,7 @@
       const specification = image.getAttribute(asset.specificationAttribute);
       const revision = image.getAttribute(asset.revisionAttribute);
       if (specification === null || revision === null) {
-        console.error("Peer Spec renderer: an image reference is incomplete and was not resolved.");
+        console.error("PeerSpec renderer: an image reference is incomplete and was not resolved.");
         return;
       }
       const url = window.peerSpecHostURL("asset", { specification, path: image.getAttribute(asset.attribute), revision });
@@ -352,7 +352,7 @@
     root.querySelectorAll(`a[${citation.attribute}]`).forEach(link => {
       const line = link.getAttribute(citation.lineAttribute);
       if (line === null) {
-        console.error("Peer Spec renderer: a citation reference has no line and was not resolved.");
+        console.error("PeerSpec renderer: a citation reference has no line and was not resolved.");
         return;
       }
       const url = window.peerSpecHostURL("citation", { path: link.getAttribute(citation.attribute), line: Number(line) });

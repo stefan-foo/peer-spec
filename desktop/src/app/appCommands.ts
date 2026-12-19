@@ -116,7 +116,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   design_properties: "Design properties",
   open_settings: "Settings",
   open_palette: "Command palette",
-  quit: "Quit Peer Spec",
+  quit: "Quit PeerSpec",
 };
 
 /**

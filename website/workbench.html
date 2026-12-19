@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Tour the PeerSpec workbench. Ask an agent about a line, review a web design in place and hand requirements and acceptance cases to a coding harness.">
+  <title>Writing a specification | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="screenshot-viewer.css">
+  <script src="screenshot-viewer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html" aria-current="page">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main">
+    <header class="page-lead wrap">
+      <h1>Write a specification</h1>
+      <p class="lede">A specification states what a system must do and the constraints it must meet. In PeerSpec you can ask your agent about any line, test a design and turn the agreed plan into tasks for your coding harness.</p>
+    </header>
+    <section class="passage-study wrap" aria-labelledby="passage-title">
+      <div class="feature-copy">
+        <h2 id="passage-title">Question any line</h2>
+        <p>A teammate can clarify the business rule on the line where it matters. In the same thread, your agent can check the current code and help revise the requirement.</p>
+      </div>
+      <figure class="capture wide-capture"><a href="assets/passage-review.webp" aria-label="Enlarge the passage review">
+        <picture>
+          <source media="(max-width: 35rem)" srcset="assets/ask-on-passage-480.webp 480w, assets/ask-on-passage.webp 898w"
+                  sizes="90vw" width="898" height="602">
+          <img src="assets/passage-review.webp"
+               srcset="assets/passage-review-720.webp 720w, assets/passage-review.webp 1202w"
+               sizes="(max-width: 44.99rem) 90vw, min(43rem, 48vw)"
+               width="1202" height="612" fetchpriority="high" alt="The open chat box asks who owns the follow-up on the highlighted refund requirement.">
+        </picture>
+      </a></figure>
+    </section>
+    <section id="discussion-pins" class="feature-row pin-study wrap" aria-labelledby="pins-title">
+      <div class="feature-copy" id="example-passage">
+        <h2 id="pins-title">Find the line behind a discussion</h2>
+        <div class="pin-copy">
+          <p>Click a pin to reopen its thread. If the paragraph moves, the pin follows. If two copies are indistinguishable, you can reattach the discussion to the right one.</p>
+          <p>Turn on <strong>Connect open discussion to its passage</strong> in Reading settings to see the link as you read.</p>
+        </div>
+      </div>
+      <figure class="capture wide-capture"><a href="assets/discussion-pin.webp" aria-label="Enlarge the linked discussion">
+        <picture>
+          <source media="(max-width: 35rem)" srcset="assets/discussion-pin-mobile.webp" width="1100" height="476">
+          <img src="assets/discussion-pin.webp"
+               srcset="assets/discussion-pin-1074.webp 1074w, assets/discussion-pin.webp 2148w" sizes="auto, min(67rem, 90vw)"
+               width="2148" height="780" loading="lazy" decoding="async" alt="A ribbon connects the pin on “Use the carrier scan time to order events” to Sam’s discussion of a late delivery scan.">
+        </picture>
+      </a></figure>
+    </section>
+    <section id="workbench" class="spec-example wrap" aria-labelledby="examples-title">
+      <div id="example-undo">
+        <h2 id="examples-title">Writing the rule for Undo</h2>
+        <p>When I specified Undo for PeerSpec, I had to account for edits made after an agent’s turn. Suppose an agent changes a retry limit, then you fix a typo in the same file. Should Undo erase your fix?</p>
+        <figure>
+          <blockquote><p>“A file whose current content is no longer the agent's version is not overwritten.”</p></blockquote>
+          <figcaption>From PeerSpec’s Undo requirement in <code>SPEC-035</code></figcaption>
+        </figure>
+        <p>If the file still matches the agent’s version, Undo restores the earlier file. With your typo fix in place, PeerSpec asks whether to keep your version or restore the file as it was before the agent’s turn.</p>
+      </div>
+    </section>
+    <section class="repo-files wrap" id="web-design" aria-labelledby="repo-files-title">
+      <div class="feature-copy">
+        <h2 id="repo-files-title">Take the plan into your coding harness</h2>
+        <p>You can choose where specifications live in each repository. By default, PeerSpec looks for them in <code>.specs/</code> and <code>specs/</code>.</p>
+        <p>A developer can open that same repository in their coding harness, implement the tasks and review the result against the agreed requirements. For an interface change, they can also check it against <a href="design.html">the screen design the team reviewed</a>.</p>
+      </div>
+      <figure class="repo-capture"><a href="assets/specification-files.webp" aria-label="Open the full-size specification file browser"><img src="assets/specification-files.webp" width="492" height="904" loading="lazy" decoding="async" alt="The Files view shows both projects. Track a shipment is expanded to its requirements, design, tasks and carrier timestamp decision."></a></figure>
+    </section>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="git-review.html">Collaborate</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

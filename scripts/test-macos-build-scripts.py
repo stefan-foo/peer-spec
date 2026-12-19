@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -68,6 +70,21 @@ else:
                          'PKG_CONFIG_PATH_aarch64_apple_darwin',
                          'PKG_CONFIG_LIBDIR_aarch64_apple_darwin'):
             self.assertEqual(call['env'][variable], prefix)
+
+    def test_local_network_plist_covers_advertised_services(self):
+        desktop = ROOT / 'crates/peer-spec-desktop'
+        base = json.loads((desktop / 'tauri.conf.json').read_text())['bundle']['macOS']
+        package = json.loads((desktop / 'tauri.package-macos.conf.json').read_text())['bundle']['macOS']
+        with (desktop / (base | package)['infoPlist']).open('rb') as source:
+            info = plistlib.load(source)
+        services = []
+        for module in ('phone_access/advertiser.rs', 'collaboration/discovery.rs'):
+            code = (ROOT / 'crates/peer-spec-core/src' / module).read_text(encoding='utf-8')
+            name = re.search(r'SERVICE_TYPE: &str = "([^"]+)\.local\.";', code)
+            self.assertIsNotNone(name, module)
+            services.append(name.group(1))
+        self.assertCountEqual(info['NSBonjourServices'], services)
+        self.assertTrue(info['NSLocalNetworkUsageDescription'].strip())
 
     def test_default_tests_select_core_packages_and_keep_explicit_selection(self):
         self.copy_script('test-core.sh')

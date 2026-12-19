@@ -3144,9 +3144,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
         (
             "agent",
             r#"{"mode":"agent","model":null,"automatically_apply_edits":true}"#,
-            Some(
-                r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask"}"#,
-            ),
+            Some(r#"{"model":null,"to":{"kind":"own_agent"},"mode":"ask"}"#),
         ),
         (
             "request",
@@ -3158,9 +3156,7 @@ fn schema_40_upgrade_stores_the_composer_recipient_in_place_of_the_mode() {
         (
             "current",
             r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"automatically_apply_edits":false}"#,
-            Some(
-                r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask"}"#,
-            ),
+            Some(r#"{"to":{"kind":"person_agent","person_id":"p2"},"model":null,"mode":"ask"}"#),
         ),
     ];
     {

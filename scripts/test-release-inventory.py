@@ -169,7 +169,7 @@ class RustInventoryTests(Fixture):
         tree = tree_for(APP_LINE, '1dep v1.0.0', '1twin v2.0.0')  # gen is a build dependency
         workspace, registry, _, errors = self.rust((metadata_for(packages, {'app 0.1.0'}), tree), crates)
         self.assertEqual(errors, [])
-        model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', PRODUCT_LICENSE,
+        model = inventory.Model('x86_64-pc-windows-msvc', 'PeerSpec', '0.1.0', 'lock', PRODUCT_LICENSE,
                                 workspace=workspace, rust=registry)
         text = inventory.render_rust_notices(model)
         self.assertIn('BEGIN PACKAGE dep 1.0.0', text)
@@ -227,6 +227,8 @@ class SbomTests(unittest.TestCase):
                                                purl='pkg:cargo/peer-spec-core@0.1.0')]
         model.root_dependencies = ['pkg:cargo/peer-spec-core@0.1.0']
         model.renderer = inventory.renderer_components(self.policy)
+        if release['npm']:
+            model.desktop_vendor = inventory.desktop_vendor_components(self.policy)
         model.binary_distributions = inventory.binary_distributions(self.policy, target, None, skip_cef, model)
         model.system_runtimes = inventory.system_runtimes(self.policy, release['os'])
         return model
@@ -249,6 +251,29 @@ class SbomTests(unittest.TestCase):
         bom = self.sbom('aarch64-apple-darwin')
         self.assertEqual([item['name'] for item in bom['components'] if item['type'] == 'platform'], ['WKWebView (WebKit framework)'])
         self.assertEqual([item for item in bom['components'] if item['type'] == 'framework'], [])
+
+    def test_offline_qr_generator_is_in_the_desktop_notices_and_sbom(self):
+        model = self.model('aarch64-apple-darwin')
+        bom = inventory.render_sbom(model, '2026-12-06T00:00:00Z')
+        qr = next(item for item in bom['components'] if item['name'] == 'QR Code generator')
+        self.assertEqual(qr['licenses'], [{'expression': 'MIT'}])
+        self.assertEqual(qr['version'], '1.8.0')
+        self.assertEqual(qr['hashes'][0]['content'], inventory.sha256_hex((inventory.REPO_ROOT / 'vendor/nayuki/qrcodegen.js').read_bytes()))
+        self.assertIn(qr['bom-ref'], bom['dependencies'][0]['dependsOn'])
+        self.assertIn('Copyright (c) Project Nayuki.', inventory.render_notices(model))
+
+    def test_modified_desktop_vendor_files_block_the_release_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / 'vendor' / 'nayuki'
+            shutil.copytree(inventory.REPO_ROOT / 'vendor' / 'nayuki', inputs)
+            for relative in ('qrcodegen.js', 'upstream/qrcodegen.ts', 'LICENSE'):
+                file = inputs / relative
+                before = file.read_bytes()
+                file.write_bytes(before + b' ')
+                with self.subTest(relative=relative), self.assertRaisesRegex(inventory.InventoryError, 'SHA-256 mismatch'):
+                    inventory.desktop_vendor_components(self.policy, root)
+                file.write_bytes(before)
 
     def test_cef_is_a_shipped_component_on_windows_and_linux(self):
         for target in ('x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'):
@@ -291,7 +316,7 @@ class SbomTests(unittest.TestCase):
 
     def test_cef_notice_files_are_required_unless_skipped(self):
         with tempfile.TemporaryDirectory() as directory:
-            model = inventory.Model('x86_64-pc-windows-msvc', 'Peer Spec', '0.1.0', 'lock', PRODUCT_LICENSE)
+            model = inventory.Model('x86_64-pc-windows-msvc', 'PeerSpec', '0.1.0', 'lock', PRODUCT_LICENSE)
             with self.assertRaises(inventory.InventoryError) as raised:
                 inventory.binary_distributions(self.policy, 'x86_64-pc-windows-msvc', Path(directory), False, model)
             self.assertIn('--skip-cef-texts', str(raised.exception))
