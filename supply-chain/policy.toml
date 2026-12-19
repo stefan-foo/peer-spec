@@ -316,7 +316,7 @@ crates = [
     "fxhash@0.2.1", "mac@0.1.1", "match_token@0.1.0", "objc2-app-kit@0.3.2",
     "objc2-core-foundation@0.3.2", "objc2-core-graphics@0.3.2", "objc2-exception-helper@0.1.1",
     "objc2-io-surface@0.3.2", "objc2-javascript-core@0.3.2", "objc2-quartz-core@0.3.2",
-    "objc2-security@0.3.2", "objc2-web-kit@0.3.2", "tauri-runtime-cef@3.0.0-alpha.5",
+    "objc2-osa-kit@0.3.2", "objc2-security@0.3.2", "objc2-web-kit@0.3.2", "tauri-runtime-cef@3.0.0-alpha.5",
     "unicode-casefold@0.2.0",
 ]
 licenses = ["MIT", "Apache-2.0"]
