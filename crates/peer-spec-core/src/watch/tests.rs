@@ -773,7 +773,7 @@ fn unrelated_and_relative_event_paths_are_handled_explicitly() {
 fn watch_roots_name_the_deepest_existing_directory_of_each_root() {
     let fixture = Fixture::new();
     let app = fixture.app();
-    // New projects discover `.specs` and `specs`; only `specs` exists.
+    // Only `specs` exists. Missing roots share a single watch on the project.
     let added = app
         .add_project(
             &fixture.path("project"),

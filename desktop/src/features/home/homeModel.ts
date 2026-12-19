@@ -1,3 +1,4 @@
+import { specificationLabel } from "../projects/specificationLabel";
 import type { IconName } from "../../components";
 import type {
   CatalogPresentation,
@@ -199,10 +200,12 @@ export function continueLines(
       (candidate) => candidate.id === reading.specification_id,
     );
     if (specification === undefined || !specification.available) continue;
-    const file = reading.relative_path.split("/").at(-1) ?? reading.relative_path;
+    const file = reading.relative_path.endsWith("/spec.md")
+      ? reading.relative_path
+      : (reading.relative_path.split("/").at(-1) ?? reading.relative_path);
     lines.push({
       specificationId: specification.id,
-      title: specification.title,
+      title: specificationLabel(specification),
       path: reading.relative_path,
       caption: project === undefined ? file : `${file} · ${project.label}`,
     });
@@ -227,7 +230,7 @@ export function specificationLines(
 ): SpecificationLine[] {
   return specifications.map((specification) => ({
     id: specification.id,
-    title: specification.title,
+    title: specificationLabel(specification),
     activity: activityTime(specification.last_activity_at, now),
     available: specification.available,
   }));

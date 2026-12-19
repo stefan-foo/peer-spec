@@ -226,7 +226,7 @@ fn a_project_ask_retains_the_repository_context_with_no_captured_source() {
     );
     assert_eq!(
         manifest["project"]["roots"],
-        serde_json::json!([".specs", "specs"])
+        serde_json::json!(crate::projects::DEFAULT_ROOTS)
     );
     assert_eq!(manifest["access"], serde_json::json!({"mode": "ask"}));
     assert_eq!(

@@ -1,3 +1,4 @@
+import { specificationLabel } from "../projects/specificationLabel";
 import type { AppCommand } from "../../app/appCommands";
 import type { CatalogPresentation, DiscussionSummary, SpecificationRow } from "../../generated/bindings";
 import { displayTitle } from "../discussions/discussionModel";
@@ -111,7 +112,7 @@ function specificationEntry(specification: SpecificationRow, projectLabel: strin
   return {
     id: `specification:${specification.id}`,
     group: "specifications",
-    label: specification.title,
+    label: specificationLabel(specification),
     detail: specification.available ? place : `${place} · Unavailable`,
     action: { kind: "specification", specificationId: specification.id },
   };

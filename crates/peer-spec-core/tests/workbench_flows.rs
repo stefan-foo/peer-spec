@@ -106,6 +106,60 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
 }
 
 #[test]
+fn default_locations_group_features_changes_and_current_specs_without_creating_folders() {
+    let fixture = Fixture::new();
+    fixture.write("project/.specs/Existing/requirements.md", b"# Original");
+    fixture.write("project/specs/001-login/spec.md", b"# Login");
+    fixture.write("project/specs/002-search/plan.md", b"# Search");
+    let app = fixture.app();
+    let add = || {
+        app.add_project(
+            text(&fixture.path("project")),
+            "Mixed",
+            peer_spec_core::ProjectTrust::Untrusted,
+        )
+        .unwrap()
+    };
+    let added = add();
+    let project = &added.catalog.projects[0];
+    assert_eq!(
+        project.roots,
+        [".specs", "specs", "openspec/changes", "openspec/specs"]
+    );
+    assert!(project.warnings.is_empty());
+    assert_eq!(project.specifications.len(), 3);
+    assert!(!fixture.path("project/openspec").exists());
+
+    fixture.write("project/openspec/specs/login/spec.md", b"# Current");
+    fixture.write("project/openspec/changes/login/proposal.md", b"# Proposal");
+    fixture.write(
+        "project/openspec/changes/login/specs/login/spec.md",
+        b"# Proposed",
+    );
+    fixture.write("project/openspec/config.yaml", b"schema: spec-driven");
+    let refreshed = app.refresh_project(&project.id).unwrap();
+    let specs = &refreshed.projects[0].specifications;
+    assert_eq!(specs.len(), 5);
+    for (folder, file, expected) in [
+        ("openspec/specs/login", "spec.md", "# Current"),
+        (
+            "openspec/changes/login",
+            "specs/login/spec.md",
+            "# Proposed",
+        ),
+    ] {
+        let spec = specs.iter().find(|s| s.relative_path == folder).unwrap();
+        assert_eq!(app.read_document(&spec.id, file).unwrap().source, expected);
+    }
+
+    let custom = vec!["specs".to_owned(), "docs/features".to_owned()];
+    app.set_project_roots(&project.id, custom.clone()).unwrap();
+    let reopened = add();
+    assert_eq!(reopened.catalog.projects[0].roots, custom);
+    assert_eq!(reopened.catalog.projects[0].specifications.len(), 2);
+}
+
+#[test]
 fn catalog_search_matches_projects_and_specifications_without_rescanning_source() {
     let fixture = Fixture::new();
     fixture.write(
@@ -472,7 +526,7 @@ fn creation_requires_current_parent_preview_and_never_overwrites() {
     );
     assert_eq!(
         app.list_catalog().unwrap().projects[0].roots,
-        vec![".specs", "specs"]
+        project.catalog.projects[0].roots
     );
 }
 
@@ -658,7 +712,7 @@ fn missing_root_retains_history_and_locate_rejects_overlapping_authority() {
     );
     assert_eq!(
         app.list_catalog().unwrap().projects[0].roots,
-        vec![".specs", "specs"]
+        project.catalog.projects[0].roots
     );
 }
 

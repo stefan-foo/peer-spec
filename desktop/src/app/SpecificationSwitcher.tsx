@@ -1,3 +1,4 @@
+import { specificationLabel } from "../features/projects/specificationLabel";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup, useTooltip } from "../components";
@@ -143,7 +144,7 @@ export function SpecificationSwitcher({
           }
         }}
       >
-        <span className="titlebar-crumb-name">{specification.title}</span>
+        <span className="titlebar-crumb-name">{specificationLabel(specification)}</span>
         <Icon name="menu" size={10} />
       </button>
       {tooltip.bubble}
@@ -194,13 +195,13 @@ function switcherActions({
 }: SwitcherActionsInput): MenuAction[] {
   const projectSpecifications = project === null ? [specification] : project.specifications;
   const listed: MenuAction[] = projectSpecifications
-    .filter((candidate) => matches(candidate.title, needle))
+    .filter((candidate) => matches(specificationLabel(candidate), needle))
     .map((candidate) => {
       const candidateMarks = marks?.(candidate);
       const subline = specificationSubline(candidate, candidateMarks, now);
       return {
         id: `specification:${candidate.id}`,
-        label: candidate.title,
+        label: specificationLabel(candidate),
         ...(subline === undefined ? {} : { description: subline }),
         ...markTrailing(candidateMarks),
         checked: candidate.id === specification.id,

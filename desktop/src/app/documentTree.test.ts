@@ -137,3 +137,24 @@ describe("tree keys", () => {
     expect(treeKeyAction("ArrowDown", rows, null)).toEqual({ kind: "move", key: "requirements.md" });
   });
 });
+
+it("shows one-click capability paths and keeps multi-file folders and flat search intact", () => {
+  const entries = [
+    "specs/auth/spec.md",
+    "specs/payments/cards/spec.md",
+    "specs/orders/notes.md",
+    "specs/orders/spec.md",
+  ].map((path) => entry(path));
+  const tree = documentTree(entries);
+  expect(names(tree)).toEqual([
+    [
+      "specs",
+      4,
+      ["auth/spec.md", ["payments", 1, ["cards/spec.md"]], ["orders", 2, ["notes.md", "spec.md"]]],
+    ],
+  ]);
+  expect(treeFilePaths(tree)).toEqual(entries.map((file) => file.relative_path));
+  expect(searchDocuments(entries, "cards spec.md").map(({ node }) => [node.name, node.path])).toEqual([
+    ["spec.md", "specs/payments/cards/spec.md"],
+  ]);
+});

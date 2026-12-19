@@ -1,4 +1,5 @@
 import type { DocumentEntry } from "../generated/bindings";
+import { sortTopLevel } from "./documentOrder";
 import { matchScore, queryWords } from "../features/palette/paletteModel";
 
 /**
@@ -7,13 +8,9 @@ import { matchScore, queryWords } from "../features/palette/paletteModel";
  * recent documents. Presentation only: which files exist, their
  * kinds and their order come from the core's {@link DocumentEntry} list.
  *
- * Every level lists its Markdown documents first (at the top level `README.md`, `requirements.md`,
- * `design.md` and `tasks.md` lead), then its folders in order of first appearance, then every other
- * file (designs, canvases, images, source text) in inventory order.
+ * Each level lists Markdown first (conventional documents lead at the root), then folders
+ * in order of first appearance, then every other file in inventory order.
  */
-
-/** The conventional top-level documents, in the order they lead the tree. */
-const conventionalOrder: readonly string[] = ["README.md", "requirements.md", "design.md", "tasks.md"];
 
 /** A folder of the tree. */
 export interface DocumentFolder {
@@ -64,16 +61,21 @@ function folderBuilder(path: string): FolderBuilder {
   return { path, name: fileNameOf(path), files: [], folders: new Map() };
 }
 
-function conventionalRank(path: string): number {
-  const rank = conventionalOrder.indexOf(path);
-  return rank < 0 ? conventionalOrder.length : rank;
-}
-
 function built(folder: FolderBuilder): DocumentTreeNode[] {
   const markdown = folder.files.filter((file) => file.entry.kind === "Markdown");
-  // A stable sort: documents of equal rank keep the inventory order.
-  if (folder.path === "") markdown.sort((a, b) => conventionalRank(a.path) - conventionalRank(b.path));
-  const folders: DocumentFolder[] = [...folder.folders.values()].map((child) => {
+  if (folder.path === "") sortTopLevel(markdown);
+  const folders = [...folder.folders.values()].map((child): DocumentTreeNode => {
+    // An OpenSpec capability often holds only spec.md. Offer it in one click, keeping
+    // the folder visible in the label and the exact path for selection and review.
+    const [only] = child.files;
+    if (
+      child.folders.size === 0 &&
+      child.files.length === 1 &&
+      only?.name === "spec.md" &&
+      only.entry.kind === "Markdown"
+    ) {
+      return { ...only, name: child.name + "/" + only.name };
+    }
     const children = built(child);
     return {
       kind: "folder",
@@ -164,7 +166,7 @@ const matchLimit = 50;
 
 /** `file` as a row of a flat list (recent documents, search results) under `key`. */
 export function fileRow(file: DocumentFile, key = file.path): DocumentTreeRow {
-  return { key, node: file, level: 1, parent: null, open: false };
+  return { key, node: { ...file, name: fileNameOf(file.path) }, level: 1, parent: null, open: false };
 }
 
 /**
@@ -179,7 +181,7 @@ export function searchDocuments(entries: readonly DocumentEntry[], query: string
   return files
     .flatMap((file, index) => {
       // The whole path as the secondary text, so a folder name or a typed path ("designs/home") matches.
-      const score = matchScore(words, file.name, file.path);
+      const score = matchScore(words, fileNameOf(file.path), file.path);
       return score === undefined ? [] : [{ file, score, index }];
     })
     .sort((a, b) => b.score - a.score || a.file.path.length - b.file.path.length || a.index - b.index)

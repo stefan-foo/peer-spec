@@ -1,3 +1,4 @@
+import { specificationLabel } from "../features/projects/specificationLabel";
 import type { CatalogPresentation, DocumentReading } from "../generated/bindings";
 import { useCatalog } from "../features/projects/useCatalog";
 import { useReadingRecords } from "../features/reader/readingRecords";
@@ -30,7 +31,7 @@ export function recentInOtherProjects(
     if (specification === undefined || !specification.available) continue;
     entries.push({
       specificationId: specification.id,
-      title: specification.title,
+      title: specificationLabel(specification),
       projectLabel: project?.label ?? null,
     });
     if (entries.length === recentSpecificationCount) break;

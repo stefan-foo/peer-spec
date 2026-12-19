@@ -12,6 +12,12 @@ import {
 } from "../../ipc/projects";
 import { completionFor } from "./locationCompletion";
 
+// Suggestions only. Save still goes through the core's normal validation and discovery.
+const locationPresets = [
+  { label: "Spec Kit", paths: ["specs"] },
+  { label: "OpenSpec", paths: ["openspec/changes", "openspec/specs"] },
+];
+
 interface SpecificationLocationsDialogProps {
   project: ProjectRow;
   onSaved: () => void;
@@ -297,7 +303,7 @@ export function SpecificationLocationsDialog({
             </li>
           ))}
         </ul>
-        <div>
+        <div className="location-actions">
           <Button
             size="small"
             disabled={saving}
@@ -308,6 +314,23 @@ export function SpecificationLocationsDialog({
           >
             <Icon name="add" size={12} /> Add location
           </Button>
+          {locationPresets.map(({ label, paths }) => {
+            const missing = paths.filter((path) => !rows.some((row) => row.value === path));
+            return (
+              <Button
+                key={label}
+                size="small"
+                title={paths.join(", ")}
+                disabled={saving || missing.length === 0}
+                onClick={() => {
+                  const additions = missing.map((value) => ({ key: nextKey.current++, value }));
+                  setRows((current) => [...current, ...additions]);
+                }}
+              >
+                <Icon name="add" size={12} /> {label}
+              </Button>
+            );
+          })}
         </div>
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
         <div className="dialog-actions">

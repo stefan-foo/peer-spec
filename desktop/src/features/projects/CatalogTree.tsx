@@ -1,3 +1,4 @@
+import { specificationLabel } from "./specificationLabel";
 import {
   type CSSProperties,
   type FocusEvent,
@@ -506,9 +507,10 @@ export function CatalogTree({
         );
       case "specification": {
         const specification = node.row.specification;
+        const label = specificationLabel(specification);
         const marks = specificationMarks?.(specification);
         const name = [
-          specification.title,
+          label,
           specification.available ? null : "unavailable",
           specificationBadgeLabel?.(specification) ?? null,
           marks === undefined ? null : markDescription(marks),
@@ -525,10 +527,10 @@ export function CatalogTree({
               onClick={select}
             >
               {expandable && caret(node, expanded, true)}
-              <span className="tree-label">{specification.title}</span>
+              <span className="tree-label">{label}</span>
               {specificationBadge?.(specification)}
               {marks !== undefined && <SpecificationMarkView marks={marks} />}
-              {menu(node, specification.title, specificationActions(specification))}
+              {menu(node, label, specificationActions(specification))}
             </div>
             {children}
           </li>
