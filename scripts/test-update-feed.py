@@ -22,7 +22,7 @@ spec.loader.exec_module(feed)
 
 FIXTURES = Path(__file__).with_name('fixtures') / 'update-feed'
 FIXTURE_PASSWORD = 'fixture-password'
-INSTALLER_NAME = 'PeerSpec_0.1.0_x64-unsigned-internal-setup.exe'
+INSTALLER_NAME = 'PeerSpec_0.1.0_x64-unsigned-setup.exe'
 
 
 def public_key_text(key):
@@ -156,7 +156,7 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertEqual(manifest['notes'], 'First notes')
         self.assertRegex(manifest['pub_date'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         expected = {
-            'url': 'https://example.test/releases/PeerSpec_0.1.0_x64-unsigned-internal-setup.exe',
+            'url': 'https://example.test/releases/PeerSpec_0.1.0_x64-unsigned-setup.exe',
             'signature': signature_path.read_text(encoding='utf-8'),
         }
         self.assertEqual(manifest['platforms'], {'windows-x86_64-nsis': expected, 'windows-x86_64': expected})
@@ -174,7 +174,7 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertIn('linux-x86_64', merged['platforms'])
         self.assertEqual(merged['notes'], 'First notes')
 
-        newer = self.directory / 'PeerSpec_0.2.0_x64-unsigned-internal-setup.exe'
+        newer = self.directory / 'PeerSpec_0.2.0_x64-unsigned-setup.exe'
         newer.write_bytes(b'newer installer')
         self.write_feed(version='0.2.0', notes='Second notes', installer=newer)
         replaced = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -231,9 +231,11 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertEqual(latest.read_bytes(), before)
 
     def test_only_the_configured_public_origin_and_public_installer_are_accepted(self):
-        self.public_feed('1.0.0', name=INSTALLER_NAME)
-        with self.assertRaisesRegex(feed.UpdateFeedError, 'Internal builds'):
-            self.promote()
+        for name in (INSTALLER_NAME, INSTALLER_NAME.replace('-unsigned-', '-unsigned-internal-')):
+            with self.subTest(name=name):
+                self.public_feed('1.0.0', name=name)
+                with self.assertRaisesRegex(feed.UpdateFeedError, 'Unsigned builds'):
+                    self.promote()
         installer, _, manifest_path = self.public_feed('1.0.0')
         manifest = json.loads(manifest_path.read_bytes())
         for target in manifest['platforms'].values():

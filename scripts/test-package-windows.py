@@ -133,7 +133,7 @@ class WindowsPackagingTests(unittest.TestCase):
     def test_public_inputs_are_validated_before_build(self):
         self.assert_refused(self.run_package('-PublicSiteUrl', SITE), 'Public packaging requires')
         self.assert_refused(self.run_package('-PublicSiteUrl', SITE, '-CertificateThumbprint', THUMBPRINT,
-                                             '-TimestampUrl', TIMESTAMP, '-UpdateBaseUrl', SITE), 'internal builds')
+                                             '-TimestampUrl', TIMESTAMP, '-UpdateBaseUrl', SITE), 'local builds')
         for site in ('http://downloads.example.com', SITE + '/foo/..', SITE + '?', SITE + '#',
                      'https://user@downloads.example.com', 'https://downloads.example.com:99999'):
             with self.subTest(site=site):
@@ -176,14 +176,14 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertFalse(self.candidate.exists())
         self.assertEqual(list((self.output / 'stage').glob('public-update-feed-*')), [])
 
-    def test_internal_feed_keeps_its_unsigned_name_and_local_url(self):
+    def test_local_feed_keeps_its_unsigned_name_and_local_url(self):
         result = self.run_package()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), ['build', 'feed'])
         feed_args = json.loads((self.root / 'feed-args.json').read_text())
         self.assertNotIn('--require-pinned-key', feed_args)
         self.assertEqual(feed_args[feed_args.index('--base-url') + 1], 'http://127.0.0.1:8787/')
-        self.assertTrue((self.output / 'update-feed' / INSTALLER.replace('-setup.exe', '-unsigned-internal-setup.exe')).is_file())
+        self.assertTrue((self.output / 'update-feed' / INSTALLER.replace('-setup.exe', '-unsigned-setup.exe')).is_file())
         self.assertFalse(self.candidate.exists())
 
 

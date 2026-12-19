@@ -477,8 +477,8 @@ def publish_release(feed: Path, releases: Path, site_url: str, public_key: Publi
         raise UpdateFeedError("Expected a Windows release entry containing its URL and signature.")
     name = urllib.parse.unquote(urllib.parse.urlsplit(entry["url"]).path.rsplit("/", 1)[-1])
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ +()-]*\.exe", name, flags=re.ASCII | re.IGNORECASE)
-            or "unsigned-internal" in name.lower()):
-        raise UpdateFeedError("Supply a public Windows installer. Internal builds cannot be published.")
+            or "unsigned" in name.lower()):
+        raise UpdateFeedError("Supply a public Windows installer. Unsigned builds cannot be published to the updater.")
     if not isinstance(manifest.get("notes"), str) or not isinstance(manifest.get("pub_date"), str):
         raise UpdateFeedError("The release needs notes and a publication date from the packaging feed.")
     try:
