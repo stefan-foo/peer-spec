@@ -39,7 +39,7 @@ draft per computer and conversation. Camera captures stay out of the gallery. Ph
 up to 8 MiB before preparation and other files up to 20 MiB each. Prepared photos and files
 share the desktop’s limit of ten attachments and 32 MiB per message. Use matching builds.
 
-Tap **Your agent** to see the command auto-approval status. Turn auto-approval off on the
+Tap **Ask** or **Edit** to see the command auto-approval status. Turn auto-approval off on the
 PC before sending an agent request from the phone. **Chat** remains available. Hold an
 icon in the bottom bar to see its destination.
 

@@ -6,6 +6,13 @@ import java.nio.charset.StandardCharsets;
 final class PhoneText {
     private PhoneText() {}
 
+    /** Format the selected passage only for delivery, before validation and retry identification. */
+    static String messageBody(String prompt, String passage) {
+        if (passage == null) return prompt;
+        String lines = passage.replace("\r\n", "\n").replace('\r', '\n');
+        return "> " + lines.replace("\n", "\n> ") + "\n\n" + prompt;
+    }
+
     static String messageError(String text) {
         if (utf8Bytes(text) > 32 * 1024) return "Message too long. Split it into shorter messages (32 KiB each).";
         if (!supported(text)) return "This message contains unsupported characters. Check pasted text and try again.";

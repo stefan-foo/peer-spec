@@ -81,7 +81,6 @@ async function checkPairingScreens(window, appearance) {
     };
   })()`);
   try {
-    await window.clickByName("Show QR code", { role: "button" });
     await window.waitForName("Scan to pair", { role: "img" });
     await checkLayout(window);
     const qrLayout = await window.evaluate(`(() => {

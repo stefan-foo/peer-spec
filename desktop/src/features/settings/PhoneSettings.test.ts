@@ -54,7 +54,7 @@ it("opens first pairing on request without asking for an address", async () => {
     expect(phone.startPhoneAccess).not.toHaveBeenCalled();
     click(button(view.container, "Turn on and pair"));
     await act(async () => {});
-    expect(phone.startPhoneAccess).toHaveBeenCalledWith(null, null);
+    expect(phone.startPhoneAccess).toHaveBeenCalledWith(null, null, false);
     expect(phone.openPhonePairing).toHaveBeenCalledOnce();
     expect(onPairing).toHaveBeenCalledOnce();
     expect(phone.invitePhone).not.toHaveBeenCalled();
@@ -68,11 +68,17 @@ it("can start access and pair an additional phone in a single action", async () 
   const view = mount(h(PhonePage, {}));
   try {
     await act(async () => {});
-    expect(button(view.container, "Start remote control").disabled).toBe(false);
-    click(button(view.container, "Pair a phone"));
+    expect(phone.openPhonePairing).not.toHaveBeenCalled();
+    vi.mocked(phone.phoneStatus).mockResolvedValue({
+      ...stopped, state: "Running", paired: [device], advertising: true, pairing_open: true,
+      address: "10.20.30.40", port: 37841, host_pin: pin,
+    });
+    click(button(view.container, "Start remote control"));
     await act(async () => {});
-    expect(phone.startPhoneAccess).toHaveBeenCalledWith(null, null);
+    expect(phone.startPhoneAccess).toHaveBeenCalledOnce();
     expect(phone.openPhonePairing).toHaveBeenCalledOnce();
+    expect(view.container.querySelector('[aria-label="Scan to pair"]')).not.toBeNull();
+    expect(phone.approvePhone).not.toHaveBeenCalled();
   } finally {
     view.unmount();
   }
@@ -189,7 +195,9 @@ it.each([true, false])("offers the QR for an open pairing window with advertisin
   const view = mount(h(PhonePage, {}));
   try {
     await act(async () => {});
+    expect(view.container.querySelector('[aria-label="Scan to pair"]')).not.toBeNull();
     if (advertising) {
+      click(button(view.container, "Hide QR code"));
       expect(view.container.querySelector('[aria-label="Scan to pair"]')).toBeNull();
       expect(view.container.textContent).toContain("Nearby devices");
       click(button(view.container, "Show QR code"));

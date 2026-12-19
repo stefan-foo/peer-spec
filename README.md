@@ -47,6 +47,8 @@ cargo fetch --locked --target aarch64-apple-darwin
 
 [Engineering guide](AGENTS.md) · [Specification index](.specs/README.md) · [Desktop test scenarios](scripts/e2e/README.md)
 
+Contact [byintentdev@gmail.com](mailto:byintentdev@gmail.com).
+
 ## License
 
 PeerSpec is source-available under the [PeerSpec license](LICENSE). You can use, modify, and share it under those terms, including within a company. You cannot sell PeerSpec or charge for a product or service whose value comes entirely or substantially from PeerSpec. Dependencies retain their [third-party notices](THIRD_PARTY_NOTICES.md).

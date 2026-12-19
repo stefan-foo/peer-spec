@@ -21,9 +21,9 @@ import android.widget.TextView;
 /** Shows either the composer tools or the recording controls, wrapping the actions at large text sizes. */
 final class ComposerFooter extends LinearLayout {
     private final LinearLayout options;
-    private final LinearLayout recipient;
+    private final LinearLayout actions;
     private final Button model;
-    private final PhoneIconButton attach;
+    private final Button mode;
     private final LinearLayout recordingActions;
     private final TextView status;
     private final PhoneIconButton stop;
@@ -34,19 +34,19 @@ final class ComposerFooter extends LinearLayout {
         super(context);
         this.stop = stop;
         this.model = model;
-        this.attach = attach;
+        this.mode = mode;
         setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         setBaselineAligned(false);
         options = row(context);
-        recipient = row(context);
+        actions = row(context);
         int target = microphone.getMinimumWidth();
-        options.addView(attach, target, target);
-        options.addView(microphone, target, target);
+        options.addView(mode, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         options.addView(model, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        recipient.addView(mode, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        recipient.addView(send, target, target);
+        actions.addView(attach, target, target);
+        actions.addView(microphone, target, target);
+        actions.addView(send, target, target);
         addView(options, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        addView(recipient, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        addView(actions, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         status = new TextView(context);
         status.setTextSize(14);
         status.setMinHeight(target);
@@ -64,18 +64,15 @@ final class ComposerFooter extends LinearLayout {
         addView(recordingActions, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         status.setVisibility(GONE);
         recordingActions.setVisibility(GONE);
-        boolean rtl = getResources().getConfiguration().getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-        int neutral = context.getColor(R.color.phone_pill);
-        pill(mode, ColorStateList.valueOf(neutral), !rtl, rtl);
         ColorStateList sendFill = new ColorStateList(
                 new int[][]{new int[]{android.R.attr.state_enabled}, new int[0]},
                 new int[]{context.getColor(R.color.phone_accent), context.getColor(R.color.phone_text_secondary)});
-        pill(send, sendFill, rtl, !rtl);
-        pill(stop, ColorStateList.valueOf(context.getColor(R.color.phone_accent_surface)), true, true);
-        mode.setPaddingRelative(dp(12), 0, dp(9), 0);
+        circle(send, sendFill);
+        circle(stop, ColorStateList.valueOf(context.getColor(R.color.phone_accent_surface)));
         for (Button choice : new Button[]{model, mode}) {
             choice.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.composer_expand, 0);
-            choice.setCompoundDrawablePadding(dp(4));
+            choice.setCompoundDrawablePadding(dp(2));
+            choice.setPaddingRelative(dp(6), 0, dp(6), 0);
         }
         mode.setGravity(Gravity.CENTER);
         model.setGravity(Gravity.CENTER);
@@ -85,7 +82,7 @@ final class ComposerFooter extends LinearLayout {
         boolean active = phase != ComposerDictation.Phase.IDLE;
         boolean entering = active && status.getVisibility() == GONE;
         options.setVisibility(active ? GONE : VISIBLE);
-        recipient.setVisibility(active ? GONE : VISIBLE);
+        actions.setVisibility(active ? GONE : VISIBLE);
         status.setVisibility(active ? VISIBLE : GONE);
         recordingActions.setVisibility(active ? VISIBLE : GONE);
         if (!active) return;
@@ -118,29 +115,27 @@ final class ComposerFooter extends LinearLayout {
         return row;
     }
 
-    private void pill(View view, ColorStateList fill, boolean roundLeft, boolean roundRight) {
+    private void circle(View view, ColorStateList fill) {
         GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
         shape.setColor(fill);
-        float left = roundLeft ? dp(24) : 0;
-        float right = roundRight ? dp(24) : 0;
-        shape.setCornerRadii(new float[]{left, left, right, right, right, right, left, left});
-        int inset = dp(6);
         view.setBackground(new InsetDrawable(new RippleDrawable(ColorStateList.valueOf(
-                Color.argb(38, 128, 128, 128)), shape, null), 0, inset, 0, inset));
+                Color.argb(38, 128, 128, 128)), shape, null), dp(8)));
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
         int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
         View leading = status.getVisibility() == VISIBLE ? status : options;
-        View trailing = status.getVisibility() == VISIBLE ? recordingActions : recipient;
+        View trailing = status.getVisibility() == VISIBLE ? recordingActions : actions;
         trailing.measure(natural, natural);
         boolean bounded = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED;
         if (leading == options) {
-            int icons = dp(48) * (attach.getVisibility() == GONE ? 1 : 2);
-            int room = width - icons - trailing.getMeasuredWidth();
-            int limit = bounded && room < dp(104) ? Math.max(dp(48), width - icons) : Math.min(room, dp(156));
-            if (!bounded) limit = dp(156);
+            mode.measure(natural, natural);
+            int available = width - mode.getMeasuredWidth();
+            int room = available - trailing.getMeasuredWidth();
+            // Keep the model readable when the actions need their own row at large font sizes.
+            int limit = !bounded ? dp(156) : Math.max(dp(48), Math.min(dp(156), room < dp(80) ? available : room));
             if (model.getMaxWidth() != limit) model.setMaxWidth(limit);
         }
         leading.measure(natural, natural);

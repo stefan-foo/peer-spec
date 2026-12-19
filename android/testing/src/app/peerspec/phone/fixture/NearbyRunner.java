@@ -238,13 +238,39 @@ public final class NearbyRunner extends Instrumentation {
                 discuss.setAccessible(true);
                 field(app, "currentSpecification").set(app, "fixture-spec");
                 field(app, "currentDocument").set(app, "requirements.md");
-                discuss.invoke(app, "Discuss document", "Check this requirement", "requirements.md");
+                thread.invoke(app, "fixture-spec", null, "Start new chat", null);
+                EditText draft = (EditText) field(app, "composerView").get(app);
+                draft.setText("My prompt");
+                discuss.invoke(app, "Your agent", "Selected passage", null);
+                namedView(app, "Selected passage", false);
+                if (!"My prompt".contentEquals(((EditText) field(app, "composerView").get(app)).getText())) {
+                    throw new IllegalStateException("The passage changed the prompt.");
+                }
+                thread.invoke(app, "fixture-spec", null, "Resume draft", null);
+                namedView(app, "Selected passage", false);
+                namedView(app, "Remove selected passage", true).performClick();
+                if (field(app, "composerPassage").get(app) != null
+                        || !"My prompt".contentEquals(((EditText) field(app, "composerView").get(app)).getText())) {
+                    throw new IllegalStateException("Removing the passage changed the prompt.");
+                }
+                ((EditText) field(app, "composerView").get(app)).setText("");
+                discuss.invoke(app, "Discuss document", "", "requirements.md");
                 field(app, "currentDocument").set(app, null);
                 thread.invoke(app, "fixture-spec", null, "Start new chat", null);
                 if (!"requirements.md".equals(field(app, "composerDocumentPath").get(app))) {
                     throw new IllegalStateException("Opening the draft from Discussions lost its document.");
                 }
                 thread.invoke(app, "fixture-spec", "fixture-chat", "Review changes", null);
+                Method control = app.getClass().getDeclaredMethod("updateRunControl", JSONObject.class);
+                control.setAccessible(true);
+                control.invoke(app, new JSONObject().put("run_id", "run-1").put("stop_requested", true));
+                if (!"run-1".equals(field(app, "stoppingRun").get(app))) {
+                    throw new IllegalStateException("Current stop status was ignored.");
+                }
+                control.invoke(app, new JSONObject().put("status", "working"));
+                if (field(app, "stoppingRun").get(app) != null || field(app, "stoppableRun").get(app) != null) {
+                    throw new IllegalStateException("An older PC inherited a stop action.");
+                }
                 JSONArray messages = new JSONArray();
                 for (int i = 1; i <= 28; i++) {
                     messages.put(new JSONObject().put("ordinal", i).put("author", i % 2 == 1 ? "local-human" : "codex:test")
