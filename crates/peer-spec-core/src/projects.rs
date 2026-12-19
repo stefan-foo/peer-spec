@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The specification roots of a newly added project, relative to its folder.
-pub(crate) const DEFAULT_ROOTS: [&str; 2] = [".specs", "specs"];
+pub(crate) const DEFAULT_ROOTS: [&str; 4] =
+    [".specs", "specs", "openspec/changes", "openspec/specs"];
 
 impl Workbench {
     /// Reconciles explicitly opened locators without enumerating their parents or granting writes.

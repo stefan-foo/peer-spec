@@ -1,47 +1,22 @@
 import type { DocumentEntry } from "../generated/bindings";
 import { directoryOf, documentTree, fileNameOf, treeFilePaths } from "./documentTree";
+import { sortTopLevel, quickDocuments } from "./documentOrder";
 
-/**
- * The title bar's document navigation as presentation (desktop/DESIGN.md, improvement 66): the
- * specification's documents, in the order the core's inventory lists them, shaped for the quick
- * tabs, Ctrl+Tab and the review's file list (the Documents pop-up's tree is `documentTree.ts`). This holds no domain rule: which files exist, their order
- * and whether a file is Markdown all come from the core's {@link DocumentEntry} list, and nothing
- * here assumes a specification has any particular file.
- *
- * The one convention is a presentation default: when a specification has top-level `README.md`,
- * `requirements.md`, `design.md` or `tasks.md`, they come first, in that order, and the bar offers
- * them as quick tabs. Specifications written to other formats simply have none of them.
- */
+export { quickDocuments };
 
-/** The conventional documents, in the order they are shown first, with the label of their quick tab. */
-const conventionalDocuments: readonly { path: string; label: string }[] = [
-  { path: "README.md", label: "README" },
-  { path: "requirements.md", label: "Requirements" },
-  { path: "design.md", label: "Design" },
-  { path: "tasks.md", label: "Tasks" },
-];
-
-/**
- * The document a specification opens at when none of its documents was read before, by the same
- * convention: its design, else its requirements, else its first Markdown document, else its first
- * entry (a specification folder can hold configuration files that sort before its documents);
- * `null` without entries.
- */
+/** First visit only. Keep design first for requirements-based specifications. */
 export function openingDocument(entries: readonly DocumentEntry[]): string | null {
   const markdown = entries.filter((entry) => entry.kind === "Markdown");
-  const opening =
-    markdown.find((entry) => entry.relative_path === "design.md") ??
-    markdown.find((entry) => entry.relative_path === "requirements.md") ??
-    markdown[0] ??
-    entries[0];
-  return opening?.relative_path ?? null;
-}
-
-/** A quick tab: a conventional document that this specification has. */
-export interface QuickDocument {
-  /** The specification-relative path the core knows the document by. */
-  path: string;
-  label: string;
+  const paths = new Set(markdown.map((entry) => entry.relative_path));
+  const preferred = paths.has("requirements.md")
+    ? ["design.md", "requirements.md"]
+    : ["proposal.md", "spec.md", "design.md", "plan.md"];
+  return (
+    preferred.find((path) => paths.has(path)) ??
+    markdown[0]?.relative_path ??
+    entries[0]?.relative_path ??
+    null
+  );
 }
 
 /** One document of a folder section. */
@@ -60,18 +35,6 @@ export interface FolderSection {
   documents: SectionDocument[];
 }
 
-/** The quick tabs of a specification: the conventional documents that exist, in their fixed order. */
-export function quickDocuments(entries: readonly DocumentEntry[]): QuickDocument[] {
-  return conventionalDocuments.filter(({ path }) =>
-    entries.some((entry) => entry.relative_path === path && entry.kind === "Markdown"),
-  );
-}
-
-function conventionalRank(path: string): number {
-  const rank = conventionalDocuments.findIndex((document) => document.path === path);
-  return rank < 0 ? conventionalDocuments.length : rank;
-}
-
 /**
  * Every document of the specification in flat labelled groups (the review's file list): top-level Markdown first
  * (conventional documents, then the rest in inventory order), then one section per folder holding
@@ -84,8 +47,7 @@ export function folderSections(entries: readonly DocumentEntry[]): FolderSection
   const topLevel: SectionDocument[] = matching
     .filter((entry) => entry.kind === "Markdown" && directoryOf(entry.relative_path) === "")
     .map((entry) => ({ path: entry.relative_path, label: entry.relative_path }));
-  // A stable sort: documents of equal rank keep the inventory order.
-  topLevel.sort((a, b) => conventionalRank(a.path) - conventionalRank(b.path));
+  sortTopLevel(topLevel);
 
   const folders = new Map<string, SectionDocument[]>();
   for (const entry of matching) {

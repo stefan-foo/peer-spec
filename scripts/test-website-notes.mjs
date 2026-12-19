@@ -827,7 +827,13 @@ test("read and annotate the site's own text in Chrome", async t => {
             await until(`location.href === ${JSON.stringify(href)} && document.readyState === "complete"`, "Static page loaded");
             assert.equal(await evaluate("Boolean(window.PeerSpecNavigation)"), false);
             assert.equal(await evaluate(hasBox("#site-menu")), width > 1152, `${page} at ${width}px`);
-            if (page === "download.html") assert.equal(await textOf("#release-info"), "Checking for the latest release…");
+            if (page === "download.html") {
+              assert.equal(await textOf("#release-info"), "Checking for the latest release…");
+              assert.ok(await evaluate(`[...document.querySelectorAll("#release-info, [data-release-status]")]
+                .every(status => status.closest("div[data-nosnippet]"))`), "Temporary availability text stays out of snippets");
+              assert.equal(await evaluate(`document.querySelector("[data-nosnippet] :is(a, #release-heading, #release-notes)")`),
+                null, "Links and release information remain eligible for snippets");
+            }
             const initial = await evaluate(geometry);
             await send("Network.setBlockedURLs", {urls: []});
             await openPage(page);

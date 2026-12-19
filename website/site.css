@@ -227,6 +227,7 @@ figure a[href$=".webp"] { cursor: zoom-in; text-decoration: none; }
 .tool-comparison > div { display: grid; grid-template-columns: minmax(8rem, .52fr) minmax(0, 1.48fr); gap: 1.4rem; border-top: 1px solid var(--rule); padding-block: 1.25rem; }
 .tool-comparison dt { font: 400 clamp(1.32rem, 1.9vw, 1.65rem)/1.35 var(--serif); }
 .tool-comparison dd, .research-article section p { max-width: 77ch; }
+.tool-comparison code { overflow-wrap: anywhere; }
 .research-article section + section { border-top: 1px solid var(--rule); padding-top: 2rem; margin-top: 1.25rem; }
 .downloads { padding-block: var(--section); }
 .downloads h1 { margin-bottom: 1rem; }
@@ -234,7 +235,7 @@ figure a[href$=".webp"] { cursor: zoom-in; text-decoration: none; }
 .release-summary { max-width: 65ch; }
 .release-summary h2 { font-size: 1.65rem; margin-bottom: .5rem; }
 .release-summary p, p.release-summary, .systems p { color: var(--muted); }
-.downloads > p.release-summary { margin-top: .75rem; }
+.downloads > .release-summary ~ .release-summary { margin-top: .75rem; }
 .downloads #android, #release-notes { margin-top: 2rem; }
 #release-notes p { white-space: pre-line; overflow-wrap: anywhere; }
 .systems { margin-top: 2rem; }
