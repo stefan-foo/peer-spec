@@ -6,19 +6,9 @@ PeerSpec is a desktop app for writing and reviewing software specifications in y
 
 ## Install
 
-For everyday use, [download PeerSpec for Windows x64](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_x64-setup.exe), run the installer and open **PeerSpec** from the Start menu. Choose **Add project…** and select your repository. You do not need Rust, Node.js or a coding agent to read and discuss a specification.
-
-The desktop app keeps your settings, discussions and local history in `%USERPROFILE%\.peerspec` by default. Your specification files stay in the project you opened.
+[Download the Windows x64 installer](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_x64-setup.exe), run it and open **PeerSpec** from the Start menu. You can read and discuss specifications without a coding agent.
 
 [Download the Android companion](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.1.0_android.apk) for Android 10 or later. On the PC, open **Settings → Remote control → Turn on and pair**. Connect both devices to the same Wi-Fi network, choose the PC on the phone and confirm that the codes match. See the [pairing guide](docs/features/phone-access.md) and [release checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1).
-
-## What counts as the latest shipment status?
-
-“Show the latest shipment status” sounds clear until yesterday’s *In transit* scan arrives after today’s *Delivered* scan.
-
-Select that sentence and ask your agent which timestamps the carrier sends. A teammate can weigh in on what customers should see. Keep the [discussion](docs/features/discussions.md) on the passage and commit the revised rule alongside the code.
-
-> Order events by the carrier’s scan time. Include late scans in the shipment history. An older scan must never change *Delivered* back to *In transit*.
 
 ## Build and run
 
@@ -49,15 +39,13 @@ See [Installation and upgrade](docs/features/installation-and-upgrade.md) for bu
 
 ## Try it out
 
-You can read and comment on PeerSpec’s own specifications without setting up an agent.
+1. Choose **Add project…** and select your repository. Choose **Don’t trust** to read and comment with agents disabled, or **Trust** to allow agent access. Click **Add**.
+2. Open a specification. If you don’t have one, choose **Add specification…** from the project menu.
+3. In **Read** mode, select a passage and press **C** to [start a discussion](docs/features/discussions.md).
 
-1. Choose **Add project…**, select this repository’s root folder, and choose **Don’t trust**, then **Add**.
-2. Open **SPEC-035** and select `requirements.md`. Find [the rule for Undo](.specs/SPEC-035-agent-access-and-tools/requirements.md#d5-edit-automatically-edits-in-place-with-undo).
-3. In **Read** mode, select a sentence and press **C** to start a discussion. Post a comment such as “What happens if I edit the same file before I click Undo?”
+PeerSpec [finds specifications](docs/features/projects-and-catalog.md) in `.specs/`, `specs/`, `openspec/changes/` and `openspec/specs/` by default.
 
-For your own project, put a file such as `requirements.md` in `.specs/my-feature/` or `specs/my-feature/`. PeerSpec [discovers these locations](docs/features/projects-and-catalog.md) by default, along with `openspec/changes/` for proposals and `openspec/specs/` for current capabilities.
-
-**To use an agent**, install one of the supported tools (Codex CLI for ChatGPT, Claude Code, or OpenCode) and configure it in **Settings → Providers**. In a trusted project, select a passage and press **A**. Start your message with `/ask` for an answer only. An [edit request](docs/features/agent-and-proposals.md#in-place-edits-and-undo) can change local files directly.
+To use an agent, install Codex CLI, Claude Code or OpenCode and configure it in **Settings → Providers**. In a trusted project, select a passage and press **A**. Start your message with `/ask` to request an answer without edits. An [edit request](docs/features/agent-and-proposals.md#in-place-edits-and-undo) can change local files directly.
 
 ## More ways to review a spec
 
@@ -68,7 +56,7 @@ For your own project, put a file such as `requirements.md` in `.specs/my-feature
 
 ## Where your data lives
 
-Your specs stay in the folders you choose. PeerSpec keeps discussions, settings, and [local history](docs/features/settings-and-storage.md) on your computer. If you use a cloud model, your agent can send prompts and relevant project content to the provider.
+Specifications stay in your project. On Windows, PeerSpec stores discussions, settings and [local history](docs/features/settings-and-storage.md) in `%USERPROFILE%\.peerspec` by default. If you use a cloud model, your agent can send prompts and relevant project content to the provider.
 
 ## Development
 
