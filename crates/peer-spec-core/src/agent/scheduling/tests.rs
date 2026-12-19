@@ -2300,6 +2300,57 @@ fn queued_context_refusal_restarts_once_without_pausing() {
     }
 }
 
+/// A revised head runs before an already queued job, despite having a later run ordinal.
+/// Its success must not hide the next job's refusal of the same shared session.
+#[test]
+fn queued_context_refusal_after_a_revised_head_replaces_the_worker_session() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let spec = &fixture.specification_id;
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, spec, "The next request");
+    let second = enqueue(&app, &chat, None);
+    let view = app.editing_activity(spec).unwrap();
+    let revision = uuid::Uuid::new_v4().to_string();
+    app.revise_queued_edit(
+        &first.run_id,
+        job_of(&view, &first.run_id).version,
+        view.revision,
+        &revision,
+        "Revised request",
+        None,
+    )
+    .unwrap();
+    unpause_without_dispatch(&app, spec);
+    let next = || {
+        let dispatch::HeadClaim::Dispatch(claimed) = claim(&app, spec) else {
+            panic!("expected a queued request");
+        };
+        let mut run = claimed.0.run;
+        run.context_id = worker_context(
+            &app.writer().unwrap(),
+            &run.run_id,
+            &claimed.1.configuration,
+        )
+        .unwrap()
+        .unwrap();
+        run
+    };
+    let head = next();
+    assert_eq!(head.run_id, revision);
+    ended(&app, &head, "Running", AgentRunStatus::Completed);
+    let mut refused = next();
+    assert_eq!(refused.run_id, second.run_id);
+    assert_eq!(refused.context_id, head.context_id);
+    refused.context_refused = true;
+    refused.failure_kind = Some(crate::agent::RunFailureKind::ContextRefused);
+    ended(&app, &refused, "Running", AgentRunStatus::Failed);
+    assert!(matches!(claim(&app, spec), dispatch::HeadClaim::Wait));
+    let retry = next();
+    assert_eq!(retry.conversation_id, second.conversation_id);
+    assert_ne!(retry.context_id, refused.context_id);
+}
+
 /// A full context reported after delivery can leave the session unusable even
 /// though the agent may already have acted. Do not replay that request.
 #[test]

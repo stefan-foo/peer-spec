@@ -28,6 +28,7 @@ final class InlineImagePreview extends Drawable {
     private InlineImagePreview(TextView view, String alt, int width, int height) {
         this.alt = alt;
         paint = new TextPaint(view.getPaint());
+        paint.setColor(view.getCurrentTextColor());
         paint.setFlags(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         setBounds(0, 0, width, height);
     }

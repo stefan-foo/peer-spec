@@ -8,6 +8,8 @@ public final class DictatedTextTest {
         check("a𝒳", 1, 1, "two", " two ");
         check("First.", 6, 6, "Next sentence.", " Next sentence.");
         check("After", 0, 0, "Ready?", "Ready? ");
+        check("Један", 5, 5, "два", " два");
+        check("Šta želiš?", 4, 4, "još", "još ");
     }
 
     private static void check(String draft, int start, int end, String words, String expected) {

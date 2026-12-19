@@ -6,20 +6,6 @@
 //! an unanswered interrupt) ends the process instead, so no later turn reads a stream in an
 //! unknown state.
 //!
-//! The registry is owned by the workbench's [`CoreState`](crate::workbench_state::CoreState):
-//!
-//! - At most [`CAPACITY`] processes stay alive. When a returned process makes more, the least
-//!   recently used idle ones stop. A process with a turn in progress is never stopped: if every
-//!   live process is busy, a further context starts its own process anyway and the count drops
-//!   back when the turns return (the simplest rule that never blocks or fails a turn).
-//! - An idle process stops after [`IDLE_LIMIT`]. One reaper thread, started with the first
-//!   returned process and joined by [`ClaudeProcesses::close`], ends idle and evicted processes,
-//!   so no turn waits for another process's teardown.
-//! - [`ClaudeProcesses::stop`] ends a context's process when the context is reset or closed; a
-//!   busy one ends when its turn returns it.
-//! - [`ClaudeProcesses::close`] (workbench close) ends every process within one teardown bound,
-//!   in parallel.
-//!
 //! A context's turns and Compact now use the same process owner: [`SessionLaunch`]
 //! builds the invocation and the launch identity a reused process must match, and
 //! [`Lease::reuse`] and [`Lease::start`] keep or replace the process, start it and switch its
@@ -30,25 +16,19 @@
 use super::invocation::{Grant, Invocation, PermissionMode, Session};
 use super::turn_folder::TurnFolder;
 use crate::WorkbenchError;
-use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
+use crate::agent::providers::context_process::{ContextProcess, ContextProcesses, Lease};
+use crate::agent::providers::program_identity::ProgramIdentity;
 use crate::agent::{
     AgentConfiguration, capture::SessionPlace, continuity, extensions::McpServer,
-    persistence::ProviderSettings, policy::ContainmentPolicy, stop::StopCheckpoint, unavailable,
+    persistence::ProviderSettings, policy::ContainmentPolicy, stop::StopCheckpoint,
 };
-use crate::execution::recover_lock;
 use crate::json_process::JsonProcess;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
-/// How long a process may stay idle before it stops.
-pub(in crate::agent) const IDLE_LIMIT: Duration = Duration::from_secs(5 * 60);
-/// How many processes stay alive at most while none of them is busy.
-pub(in crate::agent) const CAPACITY: usize = 3;
+/// Each Claude context retains its own verified stream between turns.
+pub(crate) type ClaudeProcesses = ContextProcesses<LiveProcess>;
 
 /// What a process was started with, apart from the session and the model (which a running
 /// process changes with `set_model`). A turn whose identity differs restarts the process with
@@ -85,7 +65,7 @@ impl<'a> SessionLaunch<'a> {
     /// Errors: a protected path the invocation would expose, the program's identity.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        processes: &ClaudeProcesses,
+        models: &super::model_cache::ClaudeModelCache,
         executable: &'a Path,
         configuration: &'a AgentConfiguration,
         session: &'a Session,
@@ -143,7 +123,7 @@ impl<'a> SessionLaunch<'a> {
         };
         invocation.verify_protected()?;
         let identity = LaunchIdentity {
-            program: processes.program(executable)?,
+            program: models.program(executable)?,
             working_directory: place.working_directory().to_owned(),
             arguments: invocation.launch_arguments(),
         };
@@ -155,19 +135,20 @@ impl<'a> SessionLaunch<'a> {
 }
 
 /// A started Claude Code process with what the turns that reuse it must know.
-pub(in crate::agent) struct LiveProcess {
-    pub process: JsonProcess<Value>,
-    pub launch: LaunchIdentity,
+pub(crate) struct LiveProcess {
+    pub(super) process: JsonProcess<Value>,
+    pub(super) launch: LaunchIdentity,
     /// The session the process runs; every turn's `system/init` must report it.
-    pub session_id: String,
+    pub(super) session_id: String,
     /// The model the process runs, as PeerSpec passed it (`--model` or `set_model`).
-    pub model: String,
+    pub(super) model: String,
     /// Whether Claude Code has not refused the question hook registered at start. The hook is
     /// registered once per process (probe 3), so a refusal holds for every later turn.
-    pub hook_registered: bool,
+    pub(super) hook_registered: bool,
 }
 
-impl LiveProcess {
+impl ContextProcess for LiveProcess {
+    const PROVIDER: &'static str = "Claude Code";
     /// Whether the process can take another turn: it is running, and nothing arrived since its
     /// last `result` that belongs to a turn (output, a request, or the end of its stream).
     /// Lifecycle events and control responses arriving late (a `completed` or `cancelled` of an
@@ -176,7 +157,8 @@ impl LiveProcess {
         if !matches!(self.process.tree.child_mut().try_wait(), Ok(None)) {
             return false;
         }
-        loop {
+        // A provider streaming status indefinitely must not hold up a follow-up.
+        for _ in 0..1024 {
             match self.process.receiver.try_recv() {
                 Ok(Ok(line)) => {
                     if !matches!(
@@ -190,75 +172,11 @@ impl LiveProcess {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return true,
             }
         }
+        false
     }
 }
 
-/// One context's entry.
-enum Slot {
-    Idle {
-        live: LiveProcess,
-        since: Instant,
-    },
-    /// A turn holds the process (or is starting one); `retire` ends it when it is returned.
-    Busy {
-        retire: bool,
-    },
-}
-
-struct Registry {
-    slots: HashMap<String, Slot>,
-    /// Evicted or expired processes the reaper ends.
-    retired: Vec<LiveProcess>,
-    closed: bool,
-    idle_limit: Duration,
-}
-
-struct Shared {
-    registry: Mutex<Registry>,
-    changed: Condvar,
-}
-
-/// The registry of live Claude Code processes by agent context; see the module documentation.
-pub(crate) struct ClaudeProcesses {
-    shared: Arc<Shared>,
-    reaper: Mutex<Option<JoinHandle<()>>>,
-    digests: ProgramDigests,
-}
-
-impl Default for ClaudeProcesses {
-    fn default() -> Self {
-        Self {
-            shared: Arc::new(Shared {
-                registry: Mutex::new(Registry {
-                    slots: HashMap::new(),
-                    retired: Vec::new(),
-                    closed: false,
-                    idle_limit: IDLE_LIMIT,
-                }),
-                changed: Condvar::new(),
-            }),
-            reaper: Mutex::new(None),
-            digests: ProgramDigests::default(),
-        }
-    }
-}
-
-/// A turn's hold on its context's entry. Dropping it without [`Lease::keep`] ends the process
-/// (on the turn's thread, like the end of a one-process turn) and frees the entry.
-pub(in crate::agent) struct Lease<'a> {
-    processes: &'a ClaudeProcesses,
-    context_id: String,
-    /// The process this turn uses, once there is one.
-    pub live: Option<LiveProcess>,
-    keep: bool,
-}
-
-impl Lease<'_> {
-    /// Returns the process to the registry when the lease ends: the turn ended on its `result`.
-    pub(in crate::agent) fn keep(&mut self) {
-        self.keep = true;
-    }
-
+impl Lease<'_, LiveProcess> {
     /// Keeps the idle process only when it was started as `identity` and runs `session`; one
     /// started with anything else, or running another session, ends, so [`Self::start`] starts
     /// it again (with `--resume` for the context's session, or with a new one).
@@ -323,293 +241,25 @@ impl Lease<'_> {
     }
 }
 
-impl Drop for Lease<'_> {
-    fn drop(&mut self) {
-        let live = self.live.take();
-        let live = match (live, self.keep) {
-            (Some(live), true) => Some(live),
-            (Some(mut live), false) => {
-                live.process.terminate();
-                None
-            }
-            (None, _) => None,
-        };
-        self.processes.check_in(&self.context_id, live);
-    }
-}
-
-/// A registry dropped without [`ClaudeProcesses::close`] (a state that was never closed) still
-/// stops its reaper and ends its idle processes.
-impl Drop for ClaudeProcesses {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-impl ClaudeProcesses {
-    /// The identity of the Claude Code program at `path` (memoized by file identity).
-    pub(in crate::agent) fn program(&self, path: &Path) -> Result<ProgramIdentity, WorkbenchError> {
-        self.digests.identity(path, "Claude Code")
-    }
-
-    /// Takes the context's entry for one turn, with its idle process when it has a usable one.
-    /// A process that is no longer usable is ended here.
-    ///
-    /// Errors: the workbench is closing, or another turn of the context holds the entry.
-    pub(in crate::agent) fn checkout(&self, context_id: &str) -> Result<Lease<'_>, WorkbenchError> {
-        let live = {
-            let mut registry = recover_lock(&self.shared.registry);
-            if registry.closed {
-                return Err(unavailable(
-                    "PeerSpec is closing. No agent turn was started.",
-                ));
-            }
-            match registry
-                .slots
-                .insert(context_id.to_owned(), Slot::Busy { retire: false })
-            {
-                Some(Slot::Idle { live, .. }) => Some(live),
-                None => None,
-                Some(busy @ Slot::Busy { .. }) => {
-                    registry.slots.insert(context_id.to_owned(), busy);
-                    return Err(unavailable(
-                        "Another Claude Code turn of this discussion is still running.",
-                    ));
-                }
-            }
-        };
-        let live = live.and_then(|mut live| {
-            if live.usable() {
-                Some(live)
-            } else {
-                live.process.terminate();
-                None
-            }
-        });
-        Ok(Lease {
-            processes: self,
-            context_id: context_id.to_owned(),
-            live,
-            keep: false,
-        })
-    }
-
-    /// Frees the context's entry, keeping `live` idle unless the entry was retired or the
-    /// registry closed, then stops the least recently used idle processes above [`CAPACITY`].
-    fn check_in(&self, context_id: &str, live: Option<LiveProcess>) {
-        let mut ended = Vec::new();
-        {
-            let mut registry = recover_lock(&self.shared.registry);
-            let retire = match registry.slots.remove(context_id) {
-                Some(Slot::Busy { retire }) => retire,
-                // The entry is always Busy while a lease exists.
-                Some(Slot::Idle { live, .. }) => {
-                    ended.push(live);
-                    true
-                }
-                None => true,
-            };
-            if let Some(live) = live {
-                if retire || registry.closed {
-                    ended.push(live);
-                } else {
-                    registry.slots.insert(
-                        context_id.to_owned(),
-                        Slot::Idle {
-                            live,
-                            since: Instant::now(),
-                        },
-                    );
-                }
-            }
-            while registry.slots.len() > CAPACITY {
-                let oldest = registry
-                    .slots
-                    .iter()
-                    .filter_map(|(id, slot)| match slot {
-                        Slot::Idle { since, .. } => Some((id.clone(), *since)),
-                        Slot::Busy { .. } => None,
-                    })
-                    .min_by_key(|(_, since)| *since);
-                let Some((id, _)) = oldest else { break };
-                if let Some(Slot::Idle { live, .. }) = registry.slots.remove(&id) {
-                    registry.retired.push(live);
-                }
-            }
-            if !registry.closed {
-                registry.retired.append(&mut ended);
-                self.start_reaper();
-                self.shared.changed.notify_all();
-            }
-        }
-        // Closed: no reaper runs any more, so this thread ends what it returned.
-        for mut live in ended {
-            live.process.terminate();
-        }
-    }
-
-    /// Ends the context's process (its context is reset or closed): an idle one now, waiting for
-    /// the teardown so the context's folders can be removed afterwards; a busy one when its turn
-    /// returns it, without waiting.
-    pub(crate) fn stop(&self, context_id: &str) {
-        let live = {
-            let mut registry = recover_lock(&self.shared.registry);
-            match registry.slots.get_mut(context_id) {
-                Some(Slot::Busy { retire }) => {
-                    *retire = true;
-                    None
-                }
-                Some(Slot::Idle { .. }) => match registry.slots.remove(context_id) {
-                    Some(Slot::Idle { live, .. }) => Some(live),
-                    _ => None,
-                },
-                None => None,
-            }
-        };
-        if let Some(mut live) = live {
-            live.process.terminate();
-        }
-    }
-
-    /// Ends every process (workbench close): refuses later turns, ends the idle and retired
-    /// processes in parallel while the reaper finishes what it is ending, then joins it, so the
-    /// whole close takes one teardown bound. A process still busy ends when its turn returns it.
-    /// Idempotent.
-    pub(crate) fn close(&self) {
-        let ending: Vec<LiveProcess> = {
-            let mut registry = recover_lock(&self.shared.registry);
-            registry.closed = true;
-            self.shared.changed.notify_all();
-            let ids: Vec<String> = registry
-                .slots
-                .iter()
-                .filter(|(_, slot)| matches!(slot, Slot::Idle { .. }))
-                .map(|(id, _)| id.clone())
-                .collect();
-            let mut ending: Vec<LiveProcess> = ids
-                .into_iter()
-                .filter_map(|id| match registry.slots.remove(&id) {
-                    Some(Slot::Idle { live, .. }) => Some(live),
-                    _ => None,
-                })
-                .collect();
-            // Closed under this lock, so the reaper takes nothing more.
-            ending.append(&mut registry.retired);
-            ending
-        };
-        end_all(ending);
-        if let Some(reaper) = recover_lock(&self.reaper).take()
-            && reaper.join().is_err()
-        {
-            crate::diagnostics_log::warning(
-                "agent.provider",
-                "the Claude Code process reaper stopped unexpectedly.",
-            );
-        }
-    }
-
-    /// Starts the reaper thread unless it runs. Called with the registry locked, so it starts at
-    /// most once and never after close.
-    fn start_reaper(&self) {
-        let mut reaper = recover_lock(&self.reaper);
-        if reaper.is_some() {
-            return;
-        }
-        let shared = Arc::clone(&self.shared);
-        match std::thread::Builder::new()
-            .name("peer-claude-reaper".into())
-            .spawn(move || reap(&shared))
-        {
-            Ok(handle) => *reaper = Some(handle),
-            // Without a reaper idle processes stay until the cap, a reset or close ends them.
-            Err(error) => crate::diagnostics_log::warning(
-                "agent.provider",
-                format_args!("the Claude Code process reaper did not start: {error}"),
-            ),
-        }
-    }
-
-    /// Changes the idle limit (tests of the idle stop).
-    #[cfg(test)]
-    pub(in crate::agent) fn set_idle_limit(&self, limit: Duration) {
-        recover_lock(&self.shared.registry).idle_limit = limit;
-        self.shared.changed.notify_all();
-    }
-
-    /// How many contexts hold a live or starting process.
-    #[cfg(test)]
-    pub(in crate::agent) fn live_count(&self) -> usize {
-        recover_lock(&self.shared.registry).slots.len()
-    }
-}
-
-/// The reaper: ends retired processes and idle ones past the limit, until close.
-fn reap(shared: &Shared) {
-    let mut registry = recover_lock(&shared.registry);
-    loop {
-        if registry.closed {
-            return;
-        }
-        let now = Instant::now();
-        let limit = registry.idle_limit;
-        let expired: Vec<String> = registry
-            .slots
-            .iter()
-            .filter(|(_, slot)| matches!(slot, Slot::Idle { since, .. } if now.duration_since(*since) >= limit))
-            .map(|(id, _)| id.clone())
-            .collect();
-        let mut ending = std::mem::take(&mut registry.retired);
-        for id in expired {
-            if let Some(Slot::Idle { live, .. }) = registry.slots.remove(&id) {
-                ending.push(live);
-            }
-        }
-        if !ending.is_empty() {
-            drop(registry);
-            end_all(ending);
-            registry = recover_lock(&shared.registry);
-            continue;
-        }
-        let next = registry
-            .slots
-            .values()
-            .filter_map(|slot| match slot {
-                Slot::Idle { since, .. } => Some((*since + limit).saturating_duration_since(now)),
-                Slot::Busy { .. } => None,
-            })
-            .min()
-            .unwrap_or(limit);
-        registry = shared
-            .changed
-            .wait_timeout(registry, next.max(Duration::from_millis(10)))
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .0;
-    }
-}
-
-/// Ends `processes` in parallel, so ending several takes one teardown bound.
-fn end_all(processes: Vec<LiveProcess>) {
-    std::thread::scope(|scope| {
-        for mut live in processes {
-            scope.spawn(move || live.process.terminate());
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::providers::context_process::CAPACITY;
     use crate::test_support::fake_provider;
+    use std::time::{Duration, Instant};
 
     /// A live `fake-claude` turn process for `context`, which exits when its stdin closes.
-    fn started(processes: &ClaudeProcesses, folder: &Path) -> LiveProcess {
+    fn started(folder: &Path) -> LiveProcess {
+        use crate::agent::providers::program_identity::ProgramDigests;
         let program = fake_provider::built_program("fake-claude");
         let mut command = std::process::Command::new(&program);
         command.args(["--session-id", "session"]);
         LiveProcess {
             process: JsonProcess::spawn(command, folder, folder, "Claude Code").unwrap(),
             launch: LaunchIdentity {
-                program: processes.program(&program).unwrap(),
+                program: ProgramDigests::default()
+                    .identity(&program, "Claude Code")
+                    .unwrap(),
                 working_directory: folder.to_owned(),
                 arguments: Vec::new(),
             },
@@ -624,7 +274,7 @@ mod tests {
     fn turn(processes: &ClaudeProcesses, folder: &Path, context: &str) -> u32 {
         let mut lease = processes.checkout(context).unwrap();
         if lease.live.is_none() {
-            lease.live = Some(started(processes, folder));
+            lease.live = Some(started(folder));
         }
         let id = lease.live.as_ref().unwrap().process.tree.child().id();
         lease.keep();
@@ -663,7 +313,7 @@ mod tests {
 
         // Three busy turns and a fourth context: it starts its own process, and stops when it
         // is returned while the others are still busy.
-        let busy: Vec<Lease<'_>> = ["a", "c", "d"]
+        let busy: Vec<Lease<'_, LiveProcess>> = ["a", "c", "d"]
             .iter()
             .map(|context| processes.checkout(context).unwrap())
             .collect();
@@ -709,7 +359,7 @@ mod tests {
         processes.set_idle_limit(Duration::from_millis(200));
         let idle = turn(&processes, &folder, "idle");
         let mut lease = processes.checkout("busy").unwrap();
-        lease.live = Some(started(&processes, &folder));
+        lease.live = Some(started(&folder));
         let busy = lease.live.as_ref().unwrap().process.tree.child().id();
         assert!(eventually(|| crate::platform::fixtures::process_is_gone(
             idle

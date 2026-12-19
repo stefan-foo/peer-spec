@@ -59,7 +59,7 @@
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::scheduling::QueueWakeups;
 use crate::agent::{
-    ClaudeModelCache, ClaudeProcesses, OpenCodeServers, ProviderCache, ProviderLimitsStore,
+    ClaudeModelCache, ClaudeProcesses, CodexProcesses, OpenCodeProcesses, OpenCodeServers, ProviderCache, ProviderLimitsStore,
 };
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::design::views::DesignViews;
@@ -109,6 +109,10 @@ pub(crate) struct CoreState {
     claude_models: ClaudeModelCache,
     /// The agent contexts' long-lived Claude Code processes (SPEC-026 D10), ended on close.
     claude_processes: ClaudeProcesses,
+    /// Verified Codex threads retained only between settled turns of one context.
+    codex_processes: CodexProcesses,
+    /// OpenCode 1.x ACP sessions, each isolated to one agent context.
+    opencode_processes: OpenCodeProcesses,
     /// The shared OpenCode 2.x server, ended on close.
     opencode_servers: OpenCodeServers,
     provider_limits: ProviderLimitsStore,
@@ -257,6 +261,8 @@ impl CoreState {
             provider_cache: ProviderCache::default(),
             claude_models: ClaudeModelCache::default(),
             claude_processes: ClaudeProcesses::default(),
+            codex_processes: CodexProcesses::default(),
+            opencode_processes: OpenCodeProcesses::default(),
             opencode_servers: OpenCodeServers::default(),
             provider_limits: ProviderLimitsStore::default(),
             design_views: DesignViews::default(),
@@ -353,9 +359,33 @@ impl CoreState {
         &self.claude_models
     }
 
+    /// Release every provider's handle before deleting or moving a context's folders.
+    pub(crate) fn stop_context_processes(&self, context_id: &str) {
+        self.claude_processes.stop(context_id);
+        self.codex_processes.stop(context_id);
+        self.opencode_processes.stop(context_id);
+    }
+
+    /// End idle processes concurrently so slow teardown bounds do not add up on quit.
+    pub(crate) fn close_context_processes(&self) {
+        std::thread::scope(|scope| {
+            scope.spawn(|| self.claude_processes.close());
+            scope.spawn(|| self.codex_processes.close());
+            self.opencode_processes.close();
+        });
+    }
+
     /// The agent contexts' live Claude Code processes.
     pub(crate) fn claude_processes(&self) -> &ClaudeProcesses {
         &self.claude_processes
+    }
+
+    pub(crate) fn codex_processes(&self) -> &CodexProcesses {
+        &self.codex_processes
+    }
+
+    pub(crate) fn opencode_processes(&self) -> &OpenCodeProcesses {
+        &self.opencode_processes
     }
 
     /// The shared OpenCode 2.x server.

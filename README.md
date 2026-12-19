@@ -2,7 +2,7 @@
 
 PeerSpec is a desktop app for writing and reviewing software specifications in your repository. Select a passage to discuss it with a teammate or ask a coding agent how the code works today.
 
-[Build and run](#build-and-run) · [Try it out](#try-it-out) · [Feature guide](docs/features/README.md) · [Extension SDK](sdk/plugins/README.md)
+[Getting started](website/docs.html) · [Build and run](#build-and-run) · [Try it out](#try-it-out) · [Feature guide](docs/features/README.md) · [Extension SDK](sdk/plugins/README.md)
 
 [![PeerSpec showing a shipment requirement and the discussion pinned to it](website/assets/workspace-overview-1260.webp)](website/assets/workspace-overview.webp)
 
@@ -43,7 +43,7 @@ See [Installation and upgrade](docs/features/installation-and-upgrade.md) for bu
 
 You can read and comment on PeerSpec’s own specifications without setting up an agent.
 
-1. Choose **Add project…**, select this repository’s root folder, and choose **Keep untrusted**.
+1. Choose **Add project…**, select this repository’s root folder, and choose **Don’t trust**, then **Add**.
 2. Open **SPEC-035** and select `requirements.md`. Find [the rule for Undo](.specs/SPEC-035-agent-access-and-tools/requirements.md#d5-edit-automatically-edits-in-place-with-undo).
 3. In **Read** mode, select a sentence and press **C** to start a discussion. Post a comment such as “What happens if I edit the same file before I click Undo?”
 
@@ -55,7 +55,7 @@ For your own project, put a file such as `requirements.md` in `.specs/my-feature
 
 - **[Review a design](docs/features/design.md).** Open an HTML prototype, point to a control, and ask for a change. Compare versions side by side.
 - **[Work with a teammate](docs/features/collaboration.md).** Share a spec over your private network. PeerSpec shows when you’re on different Git commits or have uncommitted changes.
-- **[Read on Android](android/README.md).** Pair a phone over Wi-Fi and continue a discussion. Your computer runs the agent. The Android app is in development.
+- **[Continue on Android](website/android.html).** Pair your phone over Wi-Fi to read a draft and ask a question about a passage. Your computer runs the agent. [Build and install the Android app](android/README.md).
 - **[Build a viewer](examples/plugins/hello-viewer/README.md).** The Hello viewer example renders each property in a `.hello.json` file as a card you can discuss.
 
 ## Where your data lives

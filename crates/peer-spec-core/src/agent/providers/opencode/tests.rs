@@ -12,7 +12,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 #[test]
-fn opencode_discovers_concrete_efforts_and_replaces_saved_default_on_resume() {
+fn opencode_reapplies_effort_on_warm_follow_ups_and_after_resume() {
     let mut script = with_efforts(script(completed("Answer.")));
     let mut catalog = crate::agent::providers::acp::fixture::catalog();
     catalog["configOptions"][0]["options"]
@@ -70,6 +70,23 @@ fn opencode_discovers_concrete_efforts_and_replaces_saved_default_on_resume() {
         second.error
     );
     assert_eq!(second.effective_reasoning_effort.as_deref(), Some("high"));
+    assert!(
+        !provider
+            .frames()
+            .iter()
+            .any(|frame| frame["method"] == "session/load")
+    );
+    provider
+        .app
+        .core
+        .opencode_processes()
+        .stop(&second.context_id);
+    configuration.reasoning_effort = "low".into();
+    provider.app.save_default_model(&configuration).unwrap();
+    let third = provider.ask(AgentActionIntent::Answer);
+    let third = provider.wait(&third.run_id, |run| !run.status.is_active());
+    assert_eq!(third.status, AgentRunStatus::Completed, "{:?}", third.error);
+    assert_eq!(third.effective_reasoning_effort.as_deref(), Some("low"));
     let frames = provider.frames();
     let efforts: Vec<_> = frames
         .iter()
@@ -79,7 +96,7 @@ fn opencode_discovers_concrete_efforts_and_replaces_saved_default_on_resume() {
         })
         .map(|frame| frame["params"]["value"].as_str().unwrap())
         .collect();
-    assert_eq!(efforts, ["low", "high"]);
+    assert_eq!(efforts, ["low", "high", "low"]);
     assert!(frames.iter().any(|frame| frame["method"] == "session/load"));
 }
 

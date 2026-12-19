@@ -13,6 +13,7 @@
 mod transport;
 mod images;
 mod remembered;
+mod work;
 pub use remembered::RememberedPhoneNetwork;
 
 #[path = "phone_access/pairing.rs"]
@@ -176,6 +177,8 @@ struct Inner {
     discovery: Option<DiscoveryWindow>,
     advertising: bool,
     active_connections: usize,
+    /// Only one above-normal request may occupy a large buffer, including during dispatch.
+    upload_in_progress: bool,
     last_authorized_activity: Option<Instant>,
     /// Serializes admitted phone operations without extending the state lock across workbench
     /// reads or agent preparation.
@@ -239,6 +242,7 @@ impl Default for Inner {
             discovery: None,
             advertising: false,
             active_connections: 0,
+            upload_in_progress: false,
             last_authorized_activity: None,
             dispatch_gate: Arc::new(Mutex::new(())),
             active_cancellation: None,
@@ -1517,7 +1521,7 @@ fn handle_connection(
 ) {
     // The cap is reserved before starting this worker. OS profile checks must never block the
     // listener, the admission mutex or the desktop controls.
-    let _slot = ConnectionSlot(&state);
+    let mut slot = ConnectionSlot { state: &state, uploading: false };
     if !trusted_route_is_current(&state) { return; }
     // A socket cannot inherit a grant issued after its handshake started.
     let next_lease_at_handshake = state
@@ -1527,10 +1531,15 @@ fn handle_connection(
     let result = match transport::Connection::accept(socket, config) {
         Ok(mut connection) => {
             let peer = connection.peer();
-            let request = connection.read_request();
+            let request = connection.read_request(|| {
+                slot.admit_upload(&stop, generation, peer, next_lease_at_handshake)
+            });
             request.and_then(|request| {
                 if !trusted_route_is_current(&state) {
                     return connection.write_response(&error_response("network changed"));
+                }
+                if request.len() > transport::MAX_REQUEST_BYTES && !images::is_upload_frame(&request) {
+                    return connection.write_response(&error_response("invalid request"));
                 }
                 let value = match serde_json::from_slice::<serde_json::Value>(&request) {
                     Ok(value) => value,
@@ -1538,6 +1547,7 @@ fn handle_connection(
                         return connection.write_response(&error_response("invalid request"));
                     }
                 };
+                drop(request);
                 if value.get("op").and_then(serde_json::Value::as_str) == Some("pair_begin_v2") {
                     handle_discovery_pairing(
                         &mut connection,
@@ -1573,11 +1583,38 @@ fn handle_connection(
 }
 
 /// Every listener worker releases its bounded slot, including on a changed network or TLS failure.
-struct ConnectionSlot<'a>(&'a Mutex<Inner>);
+struct ConnectionSlot<'a> {
+    state: &'a Mutex<Inner>,
+    uploading: bool,
+}
+
+impl ConnectionSlot<'_> {
+    /// Reserve before allocating a large request. Keep checking the same grant during transfer.
+    fn admit_upload(
+        &mut self,
+        stop: &AtomicBool,
+        generation: u64,
+        peer: KeyPin,
+        next_lease_at_handshake: u64,
+    ) -> bool {
+        let mut inner = self.state.lock().expect("phone access state is not poisoned");
+        if (inner.upload_in_progress && !self.uploading)
+            || socket_admission(&inner, stop, generation, peer, next_lease_at_handshake).is_none()
+        {
+            return false;
+        }
+        inner.upload_in_progress = true;
+        self.uploading = true;
+        true
+    }
+}
 
 impl Drop for ConnectionSlot<'_> {
     fn drop(&mut self) {
-        let mut inner = self.0.lock().expect("phone access state is not poisoned");
+        let mut inner = self.state.lock().expect("phone access state is not poisoned");
+        if self.uploading {
+            inner.upload_in_progress = false;
+        }
         inner.active_connections = inner.active_connections.saturating_sub(1);
     }
 }
@@ -1781,7 +1818,7 @@ fn handle_discovery_pairing(
         session_id, epoch, host_nonce,
     )))?;
 
-    let bytes = connection.read_request()?;
+    let bytes = connection.read_request(|| false)?;
     let reveal = match serde_json::from_slice(&bytes).and_then(pairing::parse_reveal) {
         Ok(reveal) => reveal,
         Err(_) => return connection.write_response(&error_response("pairing reveal is invalid")),
@@ -2148,9 +2185,45 @@ fn pair_request(
     }))
 }
 
+/// The complete response, shared by transcript sizing and the final transport check.
+#[derive(Serialize)]
+struct Success<'a> {
+    ok: bool,
+    data: &'a serde_json::Value,
+}
+
+/// Count encoded bytes, including JSON string escapes, without allocating an encoded copy.
+fn encoded_size(value: &impl Serialize) -> serde_json::Result<usize> {
+    /// Discards serialized bytes while retaining their exact wire length.
+    #[derive(Default)]
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count::default();
+    serde_json::to_writer(&mut count, value)?;
+    Ok(count.0)
+}
+
 fn success_response(data: serde_json::Value) -> Vec<u8> {
-    serde_json::to_vec(&serde_json::json!({ "ok": true, "data": data }))
-        .unwrap_or_else(|_| error_response("response unavailable"))
+    let response = Success {
+        ok: true,
+        data: &data,
+    };
+    // A valid desktop value can exceed a phone frame. Return a protocol error instead of
+    // failing the socket write and making the phone retry an apparent connection loss.
+    match encoded_size(&response) {
+        Ok(size) if size > transport::MAX_RESPONSE_BYTES => error_response("limit reached"),
+        Ok(_) => serde_json::to_vec(&response)
+            .unwrap_or_else(|_| error_response("response unavailable")),
+        Err(_) => error_response("response unavailable"),
+    }
 }
 
 fn error_response(error: &str) -> Vec<u8> {
@@ -2861,6 +2934,35 @@ mod tests {
         assert!(cancellation.is_cancelled());
         assert_eq!(inner.active_peer, None);
         assert!(inner.active_cancellation.is_none());
+    }
+
+    #[test]
+    fn phone_large_upload_requires_a_current_grant_and_exclusive_slot() {
+        let peer = KeyPin::from([5; 32]);
+        let state = Mutex::new(Inner::default());
+        let stop = AtomicBool::new(false);
+        let mut first = ConnectionSlot { state: &state, uploading: false };
+        let mut second = ConnectionSlot { state: &state, uploading: false };
+        assert!(!first.admit_upload(&stop, 3, peer, 12));
+        {
+            let mut inner = state.lock().unwrap();
+            inner.state = PhoneAccessState::Running;
+            inner.generation = 3;
+            inner.active_connections = 2;
+            inner.paired.insert(peer, PairedEntry {
+                name: "test phone".into(),
+                phone_address: None,
+                finished_attempt: None,
+            });
+            inner.admission_leases.insert(peer, 11);
+        }
+        assert!(!first.admit_upload(&stop, 3, peer, 11));
+        assert!(first.admit_upload(&stop, 3, peer, 12));
+        assert!(!second.admit_upload(&stop, 3, peer, 12));
+        drop(first);
+        assert!(second.admit_upload(&stop, 3, peer, 12));
+        state.lock().unwrap().admission_leases.remove(&peer);
+        assert!(!second.admit_upload(&stop, 3, peer, 12));
     }
 
     #[test]

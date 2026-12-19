@@ -32,7 +32,7 @@ pub(in crate::agent) mod model_cache;
 pub(in crate::agent) mod models;
 mod stream;
 pub(in crate::agent) mod turn;
-mod turn_folder;
+use super::turn_folder;
 mod usage;
 
 #[cfg(test)]

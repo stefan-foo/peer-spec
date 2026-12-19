@@ -11,14 +11,14 @@ import android.widget.ImageButton;
 
 /** A 48dp platform button with a 24dp line icon. The computer icon can show live connection state. */
 final class PhoneIconButton extends ImageButton {
-    enum Kind { BACK, COMPUTER, ADD_COMPUTER, OUTLINE, DISCUSS, SEND, DICTATE, CANCEL, STOP, NEW_CHAT, FILE, FOLDER, CHEVRON, SEARCH, MORE, SCAN, REFRESH, THEME }
+    enum Kind { BACK, COMPUTER, ADD_COMPUTER, OUTLINE, DISCUSS, SEND, DICTATE, CANCEL, STOP, NEW_CHAT, FILE, FOLDER, CHEVRON, SEARCH, MORE, SCAN, REFRESH, THEME, LATEST, ATTACH, WORK }
 
     private final Kind kind;
     private final int ink;
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private int indicator;
-    private boolean busy;
+    private MainActivity.Connection connection;
 
     PhoneIconButton(Context context, Kind kind, String description, int ink) {
         super(context);
@@ -39,9 +39,12 @@ final class PhoneIconButton extends ImageButton {
         pen.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    void setIndicator(int color, boolean busy) {
+    void setIndicator(MainActivity.Connection state, int color, String label) {
+        if (connection == state && indicator == color) return;
         this.indicator = color;
-        this.busy = busy;
+        this.connection = state;
+        setContentDescription(label);
+        setTooltipText(label);
         invalidate();
     }
 
@@ -75,19 +78,39 @@ final class PhoneIconButton extends ImageButton {
                 line(canvas, 19, 12, 5, 12);
                 polyline(canvas, 11, 6, 5, 12, 11, 18);
                 break;
+            case LATEST:
+                line(canvas, 12, 3, 12, 16);
+                polyline(canvas, 6, 10, 12, 16, 18, 10);
+                polyline(canvas, 6, 15, 12, 21, 18, 15);
+                break;
+            case ATTACH:
+                line(canvas, 4, 12, 20, 12);
+                line(canvas, 12, 4, 12, 20);
+                break;
+            case WORK:
+                polyline(canvas, 2, 12, 6, 12, 9, 4);
+                polyline(canvas, 9, 4, 14, 20, 17, 12);
+                line(canvas, 17, 12, 22, 12);
+                break;
             case COMPUTER:
                 canvas.drawRoundRect(2.5f, 4, 21, 16.5f, 2, 2, pen);
                 line(canvas, 11.75f, 17, 11.75f, 20);
                 line(canvas, 7.5f, 20, 15.5f, 20);
-                if (indicator != 0) {
+                if (connection != null) {
                     pen.setColor(indicator);
-                    if (busy && ValueAnimator.areAnimatorsEnabled()) {
-                        float angle = (SystemClock.uptimeMillis() % 1200L) * .3f;
-                        canvas.drawArc(17, 16.5f, 23, 22.5f, angle, 245, false, pen);
-                        if (isShown()) postInvalidateOnAnimation();
-                    } else {
-                        pen.setStyle(Paint.Style.FILL);
-                        canvas.drawCircle(20.5f, 20, 3, pen);
+                    switch (connection) {
+                        case ONLINE -> polyline(canvas, 7.75f, 10, 10.5f, 12.75f, 16, 7.5f);
+                        case IDLE -> line(canvas, 8, 10.25f, 15.5f, 10.25f);
+                        case ERROR -> {
+                            line(canvas, 11.75f, 7.25f, 11.75f, 10.5f);
+                            canvas.drawPoint(11.75f, 13.25f, pen);
+                        }
+                        case CONNECTING -> {
+                            boolean animate = ValueAnimator.areAnimatorsEnabled();
+                            float angle = animate ? (SystemClock.uptimeMillis() % 1200L) * .3f : -90;
+                            canvas.drawArc(8.5f, 7, 15, 13.5f, angle, 245, false, pen);
+                            if (animate && isShown()) postInvalidateOnAnimation();
+                        }
                     }
                 }
                 break;

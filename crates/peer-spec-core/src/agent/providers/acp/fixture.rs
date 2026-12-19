@@ -168,6 +168,8 @@ impl Drop for FakeAgent {
                 .wait_for_agents_to_stop(Duration::from_secs(10))
                 .unwrap()
         );
+        // An idle workspace can still own the fake executable after its worker exits.
+        self.app.core.opencode_processes().close();
         std::fs::remove_dir_all(&self.folder).unwrap();
     }
 }

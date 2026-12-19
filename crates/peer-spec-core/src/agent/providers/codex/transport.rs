@@ -3,7 +3,7 @@ use crate::WorkbenchError;
 use crate::agent::{AgentRun, stop::StopCheckpoint, unavailable};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering;
@@ -81,6 +81,9 @@ pub(in crate::agent) struct Transport {
     stop: StopCheckpoint,
     trace: super::diagnostics::StartupTrace,
     turn_submitted: bool,
+    /// Commands still awaiting exit evidence. None means the process may have
+    /// independent work that cannot safely be kept alive after the turn.
+    pending_commands: Option<HashSet<String>>,
     /// Frames already taken from the reader and returned by the next receives, in order.
     held: VecDeque<Frame>,
     /// The `userAgent` Codex reported when it initialized (`codex_cli_rs/0.130.0 (...)`).
@@ -99,6 +102,7 @@ impl Transport {
             executable,
             cwd,
             scratch,
+            scratch,
             overrides,
             &[],
             stop,
@@ -108,17 +112,19 @@ impl Transport {
 
     /// [`Self::spawn`] with `environment` added to the app server's environment (a secret its
     /// configuration names, which must not be on its command line). The trace never records it.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_environment(
         executable: &Path,
         cwd: &Path,
         scratch: &Path,
+        trace_directory: &Path,
         overrides: &[(String, String)],
         environment: &[(&str, String)],
         stop: &StopCheckpoint,
         debug_diagnostics: bool,
     ) -> Result<Self, WorkbenchError> {
         stop.check()?;
-        let mut trace = super::diagnostics::StartupTrace::new(scratch, debug_diagnostics)?;
+        let mut trace = super::diagnostics::StartupTrace::new(trace_directory, debug_diagnostics)?;
         trace.record(
             "spawn_requested",
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
@@ -131,6 +137,7 @@ impl Transport {
             stop: stop.clone(),
             trace,
             turn_submitted: false,
+            pending_commands: Some(HashSet::new()),
             held: VecDeque::new(),
             user_agent: None,
         };
@@ -145,6 +152,87 @@ impl Transport {
             .map(str::to_owned);
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
+    }
+
+    /// Release the run's stop reservation (which owns an Arc to the workbench)
+    /// and its diagnostic file before the process returns to the workbench.
+    pub(super) fn park(&mut self) {
+        self.stop = StopCheckpoint::from(&crate::Cancellation::new());
+        self.trace = super::diagnostics::StartupTrace::disabled();
+    }
+
+    /// Late status notifications are harmless. Unexpected traffic, requests or
+    /// a dead pipe require a fresh connection before another message is sent.
+    pub(super) fn idle(&mut self) -> bool {
+        if !self
+            .pending_commands
+            .as_ref()
+            .is_some_and(HashSet::is_empty)
+            || !self.held.is_empty()
+            || !matches!(self.process.tree.child_mut().try_wait(), Ok(None))
+        {
+            return false;
+        }
+        for _ in 0..LATE_FRAME_BOUND {
+            match self.process.receiver.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(Ok(frame)) if frame.id.is_none() => match frame.method.as_deref() {
+                    Some("thread/status/changed") if frame.params["status"]["type"] == "idle" => {}
+                    Some(
+                        "account/rateLimits/updated"
+                        | "thread/tokenUsage/updated"
+                        | "thread/name/updated",
+                    ) => {}
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// A terminal answer alone does not prove an interactive shell or a
+    /// delegated agent has stopped. Retire the tree if work may outlive it.
+    fn observe_work(&mut self, method: &str, item: &Value) {
+        let Some(pending) = &mut self.pending_commands else {
+            return;
+        };
+        match item["type"].as_str() {
+            Some("commandExecution") => {
+                let id = item["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 1024);
+                match (method, id) {
+                    ("item/started", Some(id)) if pending.len() < 1024 => {
+                        pending.insert(id.to_owned());
+                    }
+                    ("item/completed", Some(id)) if item["exitCode"].is_number() => {
+                        pending.remove(id);
+                    }
+                    _ => self.pending_commands = None,
+                }
+            }
+            Some("collabAgentToolCall") => self.pending_commands = None,
+            _ => {}
+        }
+    }
+
+    /// Keep the connection's request sequence, but use this run's cancellation
+    /// token and write diagnostics only into this run's private scratch.
+    pub(super) fn begin_run(
+        &mut self,
+        stop: &StopCheckpoint,
+        scratch: &Path,
+        debug: bool,
+    ) -> Result<(), WorkbenchError> {
+        stop.check()?;
+        self.stop = stop.clone();
+        self.turn_submitted = false;
+        self.trace = super::diagnostics::StartupTrace::new(scratch, debug)?;
+        self.trace.record(
+            "process_reused",
+            json!({"pid":self.process.tree.child().id()}),
+        )
     }
     /// The Codex version in the `userAgent` it reported when it initialized, if it reported one.
     pub fn version(&self) -> Option<String> {
@@ -190,8 +278,8 @@ impl Transport {
     }
     /// Sends one setup request and waits for its response within the phase's deadline, observing
     /// the stop checkpoint between waits. Fails without retrying on rejection, timeout, stop or
-    /// disconnect. A short RPC timeout can be retried by the run owner. Exhausting the cold
-    /// thread-opening budget requires a manual retry.
+    /// disconnect. A short RPC timeout can be retried by the run owner. Exhausting the sandbox
+    /// check or thread-opening budget requires a manual retry.
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, WorkbenchError> {
         self.request_with_timeout(method, params, setup_timeout(method))
     }
@@ -303,6 +391,14 @@ impl Transport {
             "request_timeout",
             json!({"id":id,"method":method,"timeout_seconds":timeout.as_secs()}),
         )?;
+        // Only the preflight probe uses command/exec. Replaying the run here can leave
+        // the person waiting on a second Windows sandbox setup before any model call.
+        if method == "command/exec" {
+            return Err(WorkbenchError::ProviderSetupRequired(format!(
+                "Codex timed out checking its sandbox ({method}) after {} seconds. No agent turn was started. Check the sandbox setup for the Codex installation selected in Settings → Providers, then retry.",
+                timeout.as_secs()
+            )));
+        }
         if matches!(method, "thread/start" | "thread/resume" | "thread/fork") {
             return Err(WorkbenchError::ProviderSetupRequired(format!(
                 "Codex timed out opening the session ({method}) after {} seconds, before the new turn was sent. Check the Codex installation in Settings → Providers, then retry.",
@@ -326,6 +422,10 @@ impl Transport {
         };
         match received {
             Ok(Ok(frame)) => {
+                if let Some(method @ ("item/started" | "item/completed")) = frame.method.as_deref()
+                {
+                    self.observe_work(method, &frame.params["item"]);
+                }
                 // Deltas and tool output are high-volume and irrelevant to startup diagnosis.
                 if !self.turn_submitted
                     || frame.method.is_none()
@@ -793,6 +893,34 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_answer_cannot_park_an_open_command_or_delegated_agent() {
+        let provider = DelayedProvider::with_requests(json!([]));
+        let mut transport = provider.spawn(&Cancellation::new());
+        let mut item = json!({"type":"commandExecution","id":"shell"});
+        transport.observe_work("item/started", &item);
+        assert!(!transport.idle());
+        item["exitCode"] = json!(0);
+        transport.observe_work("item/completed", &item);
+        assert!(transport.idle());
+        transport.observe_work("item/started", &json!({"type":"collabAgentToolCall"}));
+        assert!(!transport.idle());
+    }
+
+    #[test]
+    fn a_late_request_or_a_dead_server_cannot_be_reused_for_another_turn() {
+        let provider = DelayedProvider::with_requests(json!([
+            {"respond": {"ready":true}},
+            {"emit":{"method":"item/commandExecution/requestApproval","id":71,"params":{}}}
+        ]));
+        let mut transport = provider.spawn(&Cancellation::new());
+        transport.request("thread/resume", json!({})).unwrap();
+        transport.hold_received(1, Duration::from_secs(5));
+        assert!(!transport.idle());
+        transport.terminate();
+        assert!(!transport.idle());
+    }
+
+    #[test]
     fn explicit_rejection_is_distinct_from_the_next_unacknowledged_request() {
         let provider = DelayedProvider::with_requests(
             json!([{"error": {"code": -32602, "message": "SECRET"}}]),
@@ -871,6 +999,7 @@ mod tests {
         assert_eq!(setup_timeout("command/exec"), Duration::from_secs(120));
         for (method, kind) in [
             ("initialize", crate::agent::RunFailureKind::Transient),
+            ("command/exec", crate::agent::RunFailureKind::ProviderSetup),
             ("thread/start", crate::agent::RunFailureKind::ProviderSetup),
             ("thread/resume", crate::agent::RunFailureKind::ProviderSetup),
             ("thread/fork", crate::agent::RunFailureKind::ProviderSetup),

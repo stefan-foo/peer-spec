@@ -82,7 +82,12 @@ final class ConnectionGroup extends LinearLayout {
     }
 
     Row addRow(PhoneIconButton.Kind kind, String label, View.OnClickListener listener) {
-        Row row = new Row(kind, label, null);
+        return addRow(kind, label, null, listener);
+    }
+
+    Row addRow(PhoneIconButton.Kind kind, String label, String detail, View.OnClickListener listener) {
+        Row row = new Row(kind, label, detail);
+        if (detail != null) row.setContentDescription(label + ", " + detail);
         row.setOnClickListener(listener);
         addView(row, new LayoutParams(-1, -2));
         return row;

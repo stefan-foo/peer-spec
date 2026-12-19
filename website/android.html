@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Read specifications, preview web designs and discuss changes from your Android phone. Connect to PeerSpec on a paired PC over your private network.">
+  <title>PeerSpec on Android</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="screenshot-viewer.css">
+  <script src="screenshot-viewer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="android.html" aria-current="page">Android</a>
+        <a href="research.html">Compare tools</a>
+        <a href="docs.html">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main" class="android-companion wrap">
+    <header class="feature-copy">
+      <h1>PeerSpec on Android</h1>
+      <p class="lede">PeerSpec is available on Android as a companion to the desktop app. Once you <a href="download.html#android">pair your phone and PC</a> over local Wi-Fi or your phone’s hotspot, you can read specifications, preview web designs and continue discussions on your phone.</p>
+      <p>Keep your PC awake with PeerSpec open. That’s where your project lives, your agent runs and you approve commands.</p>
+    </header>
+    <figure class="capture">
+      <a href="assets/android-guest-checkout.webp" aria-label="Open the full Android checkout discussion">
+        <img src="assets/android-guest-checkout-detail.webp" width="1080" height="1424" alt="The agent explains that creating an account is optional. Screenshots of a successful payment and a declined card accompany the draft question “Do both payment screens match the requirements?”">
+      </a>
+    </figure>
+    <div class="feature-copy">
+      <p>Can a guest retry a declined payment without creating an account? Attach the checkout screens to a discussion and ask your agent to check them against the requirement. If the rule needs a revision, you can inspect the edit in <strong>Review changes</strong>.</p>
+      <section id="computers" aria-labelledby="computers-title">
+        <h2 id="computers-title">Switch between PCs</h2>
+        <p>When you’ve paired more than one PC, the monitor icon lets you switch between them. Only the selected PC receives requests. Agents on the others keep working.</p>
+      </section>
+    </div>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

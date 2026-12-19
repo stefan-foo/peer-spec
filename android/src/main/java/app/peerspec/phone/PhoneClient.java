@@ -20,7 +20,6 @@ import org.json.JSONObject;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -35,9 +34,13 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ScheduledFuture;
@@ -61,7 +64,6 @@ import android.security.keystore.KeyProperties;
  * transcript data and never logs pairing material.
  */
 final class PhoneClient {
-    static final int MAX_REQUEST_BYTES = 64 * 1024;
     static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 8_000;
     private static final int READ_TIMEOUT_MS = 15_000;
@@ -102,10 +104,18 @@ final class PhoneClient {
     private static final String PREF_FINISH_PIN = "finish_pin";
     private static final String PREF_FINISH_SESSION = "finish_session";
     private static final String PREF_PAUSED_PIN = "paused_pin";
+    // Existing single-PC installations already have a selected slot. Only non-selected
+    // computers need additional slots, keyed by their approved TLS pin at the fixed port.
+    private static final String OTHER_HOST = "other_host:";
+    private static final String OTHER_NAME = "other_name:";
+    private static final String OTHER_PAUSED = "other_paused:";
     private static final String PREF_UNPAIR_HOST = "unpair_host";
     private static final String PREF_UNPAIR_PORT = "unpair_port";
     private static final String PREF_UNPAIR_PIN = "unpair_pin";
     private static final int IDENTITY_VERSION = 2;
+
+    /** Only the explicit pairing flow may contact a PC that is not selected. */
+    private enum SocketUse { WORKSPACE, UPLOAD, MANAGE_SELECTED, PAIRING }
 
     private final SharedPreferences preferences;
     private final ContentResolver settings;
@@ -132,18 +142,8 @@ final class PhoneClient {
         if (identityMissing || preferences.getInt(PREF_IDENTITY_VERSION, 0) != IDENTITY_VERSION) {
             // Clear old admission and receipts before generating a replacement key. A failed
             // preference write must remain retryable on the next launch with the old key still absent.
-            if (!preferences.edit()
-                    .remove(PREF_HOST)
-                    .remove(PREF_PORT)
-                    .remove(PREF_PIN)
-                    .remove(PREF_COMPUTER_NAME)
-                    .remove(PREF_PAUSED_PIN)
-                    .remove(PREF_UNPAIR_HOST)
-                    .remove(PREF_UNPAIR_PORT)
-                    .remove(PREF_UNPAIR_PIN)
-                    .remove(PREF_FINISH_HOST)
-                    .remove(PREF_FINISH_PIN)
-                    .remove(PREF_FINISH_SESSION)
+            // This private preferences file contains only pairings and recovery records.
+            if (!preferences.edit().clear()
                     .putInt(PREF_IDENTITY_VERSION, IDENTITY_VERSION)
                     .commit()) {
                 throw new IOException("The phone could not update its saved identity.");
@@ -168,7 +168,11 @@ final class PhoneClient {
 
     /** Whether this exact saved pairing has been locally disconnected. */
     boolean isPaused(SavedConnection connection) {
-        return connection != null && connection.hostPin.equals(preferences.getString(PREF_PAUSED_PIN, null));
+        synchronized (socketLock) {
+            if (connection == null) return false;
+            if (isSavedPin(connection)) return isPausedPinLocked(connection.hostPin);
+            return preferences.getBoolean(OTHER_PAUSED + connection.hostPin, false);
+        }
     }
 
     /** Applies the persisted disconnect state before the activity restores a screen. */
@@ -183,9 +187,8 @@ final class PhoneClient {
     void pause(SavedConnection expected) throws IOException {
         synchronized (socketLock) {
             requireCurrentConnectionLocked(expected);
-            if (!preferences.edit().putString(PREF_PAUSED_PIN, expected.hostPin).commit()) {
-                throw new IOException("The phone could not save the disconnected state.");
-            }
+            commitPairing(preferences.edit().putString(PREF_PAUSED_PIN, expected.hostPin),
+                    "The phone could not save the disconnected state.");
             networkPaused = true;
             closeActiveSocketsLocked();
         }
@@ -199,9 +202,7 @@ final class PhoneClient {
             if (expected.hostPin.equals(preferences.getString(PREF_UNPAIR_PIN, null))) {
                 resume.remove(PREF_UNPAIR_HOST).remove(PREF_UNPAIR_PORT).remove(PREF_UNPAIR_PIN);
             }
-            if (!resume.commit()) {
-                throw new IOException("The phone could not save the reconnected state.");
-            }
+            commitPairing(resume, "The phone could not save the reconnected state.");
             networkPaused = false;
         }
     }
@@ -217,11 +218,10 @@ final class PhoneClient {
     void markUnpairPending(SavedConnection expected) throws IOException {
         synchronized (socketLock) {
             requireCurrentConnectionLocked(expected);
-            if (!preferences.edit().putString(PREF_UNPAIR_HOST, expected.host)
+            commitPairing(preferences.edit().putString(PREF_UNPAIR_HOST, expected.host)
                     .putInt(PREF_UNPAIR_PORT, expected.port)
-                    .putString(PREF_UNPAIR_PIN, expected.hostPin).commit()) {
-                throw new IOException("The phone could not save the unpair request.");
-            }
+                    .putString(PREF_UNPAIR_PIN, expected.hostPin),
+                    "The phone could not save the unpair request.");
         }
     }
 
@@ -237,6 +237,12 @@ final class PhoneClient {
     }
 
     SavedConnection savedConnection() {
+        synchronized (socketLock) {
+            return selectedConnection();
+        }
+    }
+
+    private SavedConnection selectedConnection() {
         String host = preferences.getString(PREF_HOST, null);
         String pin = preferences.getString(PREF_PIN, null);
         int port = preferences.getInt(PREF_PORT, 0);
@@ -249,11 +255,47 @@ final class PhoneClient {
         return new SavedConnection(host, port, pin);
     }
 
+    /** The selected PC first, then other approved computers in stable pin order. No network access. */
+    List<SavedConnection> savedComputers() {
+        synchronized (socketLock) {
+            SavedConnection selected = selectedConnection();
+            List<SavedConnection> result = new ArrayList<>();
+            for (String key : preferences.getAll().keySet()) {
+                if (!key.startsWith(OTHER_HOST)) continue;
+                String pin = key.substring(OTHER_HOST.length());
+                String host = preferences.getString(key, null);
+                if (PairingInvite.isValidStoredEndpoint(host, PairingInvite.PORT, pin)
+                        && (selected == null || !pin.equals(selected.hostPin))) {
+                    result.add(new SavedConnection(host, PairingInvite.PORT, pin));
+                }
+            }
+            result.sort(Comparator.comparing(pc -> pc.hostPin));
+            if (selected != null) result.add(0, selected);
+            return result;
+        }
+    }
+
+    /** Selects exactly the stored endpoint without reconnecting or changing its pause state. */
+    void selectComputer(SavedConnection expected) throws IOException {
+        synchronized (socketLock) {
+            if (sameConnection(selectedConnection(), expected)) return;
+            if (expected == null || !PairingInvite.isValidStoredEndpoint(expected.host, expected.port, expected.hostPin)
+                    || !expected.host.equals(preferences.getString(OTHER_HOST + expected.hostPin, null))) {
+                throw new IOException("The saved computer changed. Choose it again.");
+            }
+            if (pendingFinish() != null || pendingUnpair() != null) {
+                throw new IOException("Finish the pending pairing or removal before switching computers.");
+            }
+            saveSelection(expected, false);
+        }
+    }
+
     /** The last name reported by this saved PC over pinned TLS, including while it is offline. */
     String computerName(SavedConnection expected) {
         synchronized (socketLock) {
-            if (!isSavedPin(expected)) return null;
-            return ComputerName.from(preferences.getString(PREF_COMPUTER_NAME, null));
+            if (expected == null) return null;
+            String key = isSavedPin(expected) ? PREF_COMPUTER_NAME : OTHER_NAME + expected.hostPin;
+            return ComputerName.from(preferences.getString(key, null));
         }
     }
 
@@ -273,22 +315,60 @@ final class PhoneClient {
         return expected != null && expected.hostPin.equals(preferences.getString(PREF_PIN, null));
     }
 
-    void remember(SavedConnection approved) {
+    void remember(SavedConnection approved) throws IOException {
         synchronized (socketLock) {
-            SharedPreferences.Editor save = preferences.edit()
-                    .remove(PREF_FINISH_HOST).remove(PREF_FINISH_PIN).remove(PREF_FINISH_SESSION)
-                    .remove(PREF_PAUSED_PIN)
-                    .putString(PREF_HOST, approved.host)
-                    .putInt(PREF_PORT, approved.port)
-                    .putString(PREF_PIN, approved.hostPin)
-                    .putInt(PREF_IDENTITY_VERSION, IDENTITY_VERSION);
-            if (!isSavedPin(approved)) save.remove(PREF_COMPUTER_NAME);
-            if (approved.hostPin.equals(preferences.getString(PREF_UNPAIR_PIN, null))) {
-                save.remove(PREF_UNPAIR_HOST).remove(PREF_UNPAIR_PORT).remove(PREF_UNPAIR_PIN);
+            if (!PairingInvite.isValidStoredEndpoint(approved.host, approved.port, approved.hostPin)) {
+                throw new IOException("The computer address or identity is invalid.");
             }
-            save.apply();
-            networkPaused = false;
+            PendingFinish finish = pendingFinish();
+            PendingUnpair removal = pendingUnpair();
+            if ((finish != null && !approved.hostPin.equals(finish.endpoint().hostPin))
+                    || (removal != null && !approved.hostPin.equals(removal.endpoint().hostPin))) {
+                throw new IOException("Finish the pending pairing or removal before adding another computer.");
+            }
+            saveSelection(approved, true);
         }
+    }
+
+    /** Atomically exchange the selected and inactive slots. Only fresh approval clears a pause. */
+    private void saveSelection(SavedConnection next, boolean approved) throws IOException {
+        SavedConnection current = selectedConnection();
+        boolean paused = !approved && isPaused(next);
+        SharedPreferences.Editor save = preferences.edit();
+        if (current != null && !current.hostPin.equals(next.hostPin)) {
+            save.putString(OTHER_HOST + current.hostPin, current.host)
+                    .putString(OTHER_NAME + current.hostPin, computerName(current))
+                    .putBoolean(OTHER_PAUSED + current.hostPin, isPaused(current));
+        }
+        save.remove(OTHER_HOST + next.hostPin).remove(OTHER_NAME + next.hostPin).remove(OTHER_PAUSED + next.hostPin)
+                .putString(PREF_HOST, next.host).putInt(PREF_PORT, next.port).putString(PREF_PIN, next.hostPin)
+                .putString(PREF_COMPUTER_NAME, computerName(next))
+                .putString(PREF_PAUSED_PIN, paused ? next.hostPin : null);
+        if (approved) {
+            save.remove(PREF_FINISH_HOST).remove(PREF_FINISH_PIN).remove(PREF_FINISH_SESSION)
+                    .remove(PREF_UNPAIR_HOST).remove(PREF_UNPAIR_PORT).remove(PREF_UNPAIR_PIN);
+        }
+        closeActiveSocketsLocked();
+        commitPairing(save, "The computer selection could not be saved.");
+        networkPaused = paused;
+    }
+
+    /** Called under socketLock. Android changes the in-memory map before writing to disk.
+     * Restore the prior pairing and receipts on failure so a retry sees the same state. */
+    private void commitPairing(SharedPreferences.Editor save, String failure) throws IOException {
+        Map<String, ?> previous = preferences.getAll();
+        if (save.commit()) return;
+        SharedPreferences.Editor restore = preferences.edit();
+        for (String key : preferences.getAll().keySet()) {
+            if (!previous.containsKey(key)) restore.remove(key);
+        }
+        previous.forEach((key, value) -> {
+            if (value instanceof String text) restore.putString(key, text);
+            else if (value instanceof Integer number) restore.putInt(key, number);
+            else if (value instanceof Boolean flag) restore.putBoolean(key, flag);
+        });
+        restore.apply();
+        throw new IOException(failure);
     }
 
     /**
@@ -308,9 +388,8 @@ final class PhoneClient {
             if (!PairingInvite.isValidStoredEndpoint(host, expected.port, expected.hostPin)) {
                 throw new IllegalArgumentException("Use a private IPv4 address such as 192.168.1.20.");
             }
-            if (!preferences.edit().putString(PREF_HOST, host).commit()) {
-                throw new IOException("The new computer address could not be saved.");
-            }
+            commitPairing(preferences.edit().putString(PREF_HOST, host),
+                    "The new computer address could not be saved.");
         }
         return new SavedConnection(host, expected.port, expected.hostPin);
     }
@@ -318,12 +397,7 @@ final class PhoneClient {
     /** Clears only the exact saved pairing, preserving the phone identity and other local data. */
     void forget(SavedConnection expected) throws IOException {
         synchronized (socketLock) {
-            // A failed SharedPreferences commit can already have removed the keys in memory.
-            // Permit the durable removal to be retried, while fencing any replacement pairing.
-            if (preferences.contains(PREF_PIN) || preferences.contains(PREF_HOST)
-                    || preferences.contains(PREF_PORT)) {
-                requireCurrentConnectionLocked(expected);
-            }
+            requireCurrentConnectionLocked(expected);
             String pendingPin = preferences.getString(PREF_FINISH_PIN, null);
             SharedPreferences.Editor clear = preferences.edit()
                     .remove(PREF_HOST).remove(PREF_PORT).remove(PREF_PIN)
@@ -334,9 +408,7 @@ final class PhoneClient {
             if (expected.hostPin.equals(preferences.getString(PREF_UNPAIR_PIN, null))) {
                 clear.remove(PREF_UNPAIR_HOST).remove(PREF_UNPAIR_PORT).remove(PREF_UNPAIR_PIN);
             }
-            if (!clear.commit()) {
-                throw new IOException("The phone could not forget this computer.");
-            }
+            commitPairing(clear, "The phone could not forget this computer.");
             networkPaused = false;
             closeActiveSocketsLocked();
         }
@@ -356,22 +428,32 @@ final class PhoneClient {
     JSONObject requestPairing(PairingInvite invite) throws Exception {
         JSONObject request = new JSONObject().put("op", "pair").put("token", invite.secret)
                 .put("name", pairingName());
-        return request(invite.host, invite.port, invite.hostPin, request, null, true);
+        return request(invite.host, invite.port, invite.hostPin, request, null, SocketUse.PAIRING);
     }
 
     JSONObject request(SavedConnection connection, JSONObject request) throws Exception {
         return request(connection, request, null);
     }
 
+    JSONObject send(SavedConnection pc, JSONObject request, List<ChatAttachment> attachments) throws Exception {
+        List<PhoneRequestFrame.Part> parts = new ArrayList<>(attachments.size());
+        for (ChatAttachment attachment : attachments) {
+            String name = attachment.name();
+            parts.add(new PhoneRequestFrame.Part(attachment.bytes(), name == null ? null : JSONObject.quote(name)));
+        }
+        return withLocalSocket(pc.host, pc.port, pc.hostPin, null, parts.isEmpty() ? SocketUse.WORKSPACE : SocketUse.UPLOAD,
+                socket -> exchange(socket, request, MAX_RESPONSE_BYTES, parts));
+    }
+
     JSONObject request(SavedConnection connection, JSONObject request, CancellationSignal cancellation) throws Exception {
-        return request(connection.host, connection.port, connection.hostPin, request, cancellation);
+        return request(connection.host, connection.port, connection.hostPin, request, cancellation, SocketUse.WORKSPACE);
     }
 
     /** Sends the one-shot self-unpair command while the phone remains locally disconnected. */
     JSONObject unpair(SavedConnection expected) throws Exception {
         requireCurrentConnection(expected);
         JSONObject request = new JSONObject().put("op", "unpair");
-        JSONObject response = request(expected.host, expected.port, expected.hostPin, request, null, true);
+        JSONObject response = request(expected.host, expected.port, expected.hostPin, request, null, SocketUse.MANAGE_SELECTED);
         if (!explicitTrue(response, "ok")) {
             throw new IOException(response.optString("error", "The computer did not confirm removing this phone."));
         }
@@ -390,7 +472,8 @@ final class PhoneClient {
         }
         SavedConnection candidate = new SavedConnection(host, expected.port, expected.hostPin);
         JSONObject request = new JSONObject().put("op", "catalog");
-        JSONObject response = request(candidate.host, candidate.port, candidate.hostPin, request, cancellation, true);
+        JSONObject response = request(candidate.host, candidate.port, candidate.hostPin, request, cancellation,
+                SocketUse.MANAGE_SELECTED);
         if (Boolean.FALSE.equals(response.opt("ok")) && "phone is not admitted".equals(response.opt("error"))) {
             throw new AdmissionRequired();
         }
@@ -398,13 +481,8 @@ final class PhoneClient {
     }
 
     private JSONObject request(String host, int port, String hostPin, JSONObject request,
-            CancellationSignal cancellation) throws Exception {
-        return request(host, port, hostPin, request, cancellation, false);
-    }
-
-    private JSONObject request(String host, int port, String hostPin, JSONObject request,
-            CancellationSignal cancellation, boolean allowPaused) throws Exception {
-        return withLocalSocket(host, port, hostPin, cancellation, allowPaused,
+            CancellationSignal cancellation, SocketUse use) throws Exception {
+        return withLocalSocket(host, port, hostPin, cancellation, use,
                 socket -> exchange(socket, request, MAX_RESPONSE_BYTES));
     }
 
@@ -413,7 +491,7 @@ final class PhoneClient {
         if (android.os.Build.VERSION.SDK_INT < 31) {
             throw new ConnectionFailure("Use a pairing link on this version of Android.");
         }
-        return withLocalSocket(endpoint.host, endpoint.port, endpoint.hostPin, null, true, socket -> {
+        return withLocalSocket(endpoint.host, endpoint.port, endpoint.hostPin, null, SocketUse.PAIRING, socket -> {
             byte[] nonce = new byte[16];
             new SecureRandom().nextBytes(nonce);
             byte[] exporter = SSLSockets.exportKeyingMaterial(socket, PairingCode.EXPORTER_LABEL, new byte[0], 32);
@@ -458,19 +536,26 @@ final class PhoneClient {
     }
 
     void discardPendingFinish() {
-        preferences.edit().remove(PREF_FINISH_HOST).remove(PREF_FINISH_PIN).remove(PREF_FINISH_SESSION).apply();
+        synchronized (socketLock) {
+            preferences.edit().remove(PREF_FINISH_HOST).remove(PREF_FINISH_PIN).remove(PREF_FINISH_SESSION).apply();
+        }
     }
 
     PairingState pairingStatus(PendingFinish pending) throws Exception {
-        return pairingRequest(pending.endpoint(), pending.session(), "pair_status", null, false);
+        PendingFinish current = pendingFinish();
+        if (current == null || !current.session().equals(pending.session())
+                || !sameConnection(current.endpoint(), pending.endpoint()) || isPaused(pending.endpoint())) {
+            throw new IOException("The pending pairing changed or was disconnected.");
+        }
+        return pairingRequest(pending.endpoint(), pending.session(), "pair_status", null);
     }
 
     PairingState pairingStatus(PairingAttempt attempt) throws Exception {
-        return pairingRequest(attempt.endpoint, attempt.session, "pair_status", null, true);
+        return pairingRequest(attempt.endpoint, attempt.session, "pair_status", null);
     }
 
     void cancelPairing(PairingAttempt attempt) throws Exception {
-        PairingState state = pairingRequest(attempt.endpoint, attempt.session, "pair_cancel", null, true);
+        PairingState state = pairingRequest(attempt.endpoint, attempt.session, "pair_cancel", null);
         if (state != PairingState.CANCELLED && state != PairingState.UNAVAILABLE) {
             throw new IOException("The computer could not withdraw the pairing request.");
         }
@@ -478,7 +563,7 @@ final class PhoneClient {
 
     /** The caller must still own the live, visible attempt when the pinned connection is ready. */
     PairingState finishPairing(PairingAttempt attempt) throws Exception {
-        PairingState result = pairingRequest(attempt.endpoint, attempt.session, "pair_finish", attempt, true);
+        PairingState result = pairingRequest(attempt.endpoint, attempt.session, "pair_finish", attempt);
         if (result != PairingState.APPROVED && result != PairingState.UNAVAILABLE) {
             throw new IOException("The computer did not confirm this pairing.");
         }
@@ -486,16 +571,17 @@ final class PhoneClient {
     }
 
     private PairingState pairingRequest(SavedConnection endpoint, String session, String operation,
-            PairingAttempt finish, boolean allowPaused) throws Exception {
+            PairingAttempt finish) throws Exception {
         JSONObject request = new JSONObject().put("op", operation).put("session_id", session);
         if (finish != null && finish.acceptsName) request.put("name", pairingName());
-        return withLocalSocket(endpoint.host, endpoint.port, endpoint.hostPin, null, allowPaused, socket -> {
+        return withLocalSocket(endpoint.host, endpoint.port, endpoint.hostPin, null, SocketUse.PAIRING, socket -> {
             if (finish != null) {
-                if (!finish.claimFinish()) throw new IOException("The pairing request is no longer active.");
-                if (!preferences.edit().putString(PREF_FINISH_HOST, endpoint.host)
-                        .putString(PREF_FINISH_PIN, endpoint.hostPin)
-                        .putString(PREF_FINISH_SESSION, session).commit()) {
-                    throw new IOException("The phone could not save the pairing receipt.");
+                synchronized (socketLock) {
+                    if (!finish.claimFinish()) throw new IOException("The pairing request is no longer active.");
+                    commitPairing(preferences.edit().putString(PREF_FINISH_HOST, endpoint.host)
+                            .putString(PREF_FINISH_PIN, endpoint.hostPin)
+                            .putString(PREF_FINISH_SESSION, session),
+                            "The phone could not save the pairing receipt.");
                 }
             }
             JSONObject response = exchange(socket, request, 2048);
@@ -532,9 +618,9 @@ final class PhoneClient {
     private interface SocketExchange<T> { T perform(SSLSocket socket) throws Exception; }
 
     private <T> T withLocalSocket(String host, int port, String hostPin, CancellationSignal cancellation,
-            boolean allowPaused, SocketExchange<T> action) throws Exception {
+            SocketUse use, SocketExchange<T> action) throws Exception {
         try {
-            return exchangeOnLocalLink(host, port, hostPin, cancellation, allowPaused, action);
+            return exchangeOnLocalLink(host, port, hostPin, cancellation, use, action);
         } catch (ConnectionFailure failure) {
             throw failure;
         } catch (java.net.SocketTimeoutException error) {
@@ -553,8 +639,8 @@ final class PhoneClient {
     }
 
     private <T> T exchangeOnLocalLink(String host, int port, String hostPin, CancellationSignal cancellation,
-            boolean allowPaused, SocketExchange<T> action) throws Exception {
-        long generation = beginSocketRequest(hostPin, allowPaused);
+            SocketUse use, SocketExchange<T> action) throws Exception {
+        long generation = beginSocketRequest(hostPin, use);
         if (cancellation != null) cancellation.throwIfCanceled();
         if (!PairingInvite.isValidStoredEndpoint(host, port, hostPin)) {
             throw new IOException("The computer address or identity is invalid.");
@@ -572,7 +658,7 @@ final class PhoneClient {
         SSLContext context = sslContext(hostPin);
         try (Socket plain = joinedWifi ? network.getSocketFactory().createSocket() : new Socket(Proxy.NO_PROXY)) {
             registerSocket(plain, generation);
-            ScheduledFuture<?> deadline = watchSocket(plain, cancellation);
+            ScheduledFuture<?> deadline = watchSocket(plain, cancellation, use == SocketUse.UPLOAD ? 85 : 30);
             try {
                 if (cancellation != null) cancellation.throwIfCanceled();
                 if (hotspot != null) {
@@ -607,9 +693,13 @@ final class PhoneClient {
         }
     }
 
-    private long beginSocketRequest(String hostPin, boolean allowPaused) throws IOException {
+    private long beginSocketRequest(String hostPin, SocketUse use) throws IOException {
         synchronized (socketLock) {
-            if (networkPaused && !allowPaused && isPausedPinLocked(hostPin)) {
+            // A queued task can start after a switch has already closed the former PC's sockets.
+            if (use != SocketUse.PAIRING && (hostPin == null || !hostPin.equals(preferences.getString(PREF_PIN, null)))) {
+                throw new ConnectionFailure("Choose this computer in Connections first.");
+            }
+            if ((use == SocketUse.WORKSPACE || use == SocketUse.UPLOAD) && (networkPaused || isPausedPinLocked(hostPin))) {
                 throw new ConnectionFailure("This computer is disconnected. Tap Reconnect to continue.");
             }
             return socketGeneration;
@@ -674,12 +764,12 @@ final class PhoneClient {
 
     /** Close this request's transport off the UI thread on cancellation or the total deadline.
      * CancellationSignal also invokes listeners installed after cancellation. */
-    private static ScheduledFuture<?> watchSocket(Socket plain, CancellationSignal cancellation) {
+    private static ScheduledFuture<?> watchSocket(Socket plain, CancellationSignal cancellation, int seconds) {
         Callable<Void> close = () -> {
             plain.close();
             return null;
         };
-        ScheduledFuture<?> deadline = DEADLINES.schedule(close, 30, TimeUnit.SECONDS);
+        ScheduledFuture<?> deadline = DEADLINES.schedule(close, seconds, TimeUnit.SECONDS);
         if (cancellation != null) cancellation.setOnCancelListener(() -> DEADLINES.submit(close));
         return deadline;
     }
@@ -723,9 +813,12 @@ final class PhoneClient {
     }
 
     private static JSONObject exchange(SSLSocket socket, JSONObject request, int responseLimit) throws IOException {
-        byte[] payload = request.toString().getBytes(StandardCharsets.UTF_8);
-        if (payload.length > MAX_REQUEST_BYTES) throw new IOException("The request is too large.");
-        writeFrame(socket.getOutputStream(), payload);
+        return exchange(socket, request, responseLimit, Collections.emptyList());
+    }
+
+    private static JSONObject exchange(SSLSocket socket, JSONObject request, int responseLimit,
+            List<PhoneRequestFrame.Part> parts) throws IOException {
+        PhoneRequestFrame.write(socket.getOutputStream(), request.toString(), parts);
         byte[] response = readFrame(socket.getInputStream(), responseLimit);
         try {
             return new JSONObject(new String(response, StandardCharsets.UTF_8));
@@ -773,12 +866,6 @@ final class PhoneClient {
     private static String pinOf(Certificate certificate) throws GeneralSecurityException {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(certificate.getPublicKey().getEncoded());
         return PairingCode.hex(digest);
-    }
-
-    private static void writeFrame(OutputStream output, byte[] payload) throws IOException {
-        output.write(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(payload.length).array());
-        output.write(payload);
-        output.flush();
     }
 
     private static byte[] readFrame(InputStream input, int limit) throws IOException {

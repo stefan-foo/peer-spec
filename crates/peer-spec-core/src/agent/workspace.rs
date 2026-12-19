@@ -582,7 +582,7 @@ pub(crate) fn remove_files(data_directory: &Path, context_id: &str) -> Result<()
 /// maintenance, which removes a workspace folder without a record; closing the context never
 /// fails for it.
 pub(crate) fn remove_closed_files(core: &crate::CoreState, context_id: &str) {
-    core.claude_processes().stop(context_id);
+    core.stop_context_processes(context_id);
     if let Err(error) = remove_files(core.directory(), context_id) {
         crate::diagnostics_log::warning(
             "agent workspace",

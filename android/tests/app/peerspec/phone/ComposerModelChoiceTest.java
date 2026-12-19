@@ -30,6 +30,15 @@ public final class ComposerModelChoiceTest {
         var b = new ComposerModelChoice("a", "b:c", "high");
         check(!ComposerModelChoice.retryPayload("refine", "p", a).equals(
                 ComposerModelChoice.retryPayload("refine", "p", b)), "Model ID boundaries are unambiguous");
+        String plain = ComposerModelChoice.retryPayload("explain", "body\ndocument:1:x", null, null, null);
+        String withContext = ComposerModelChoice.retryPayload("explain", "body", null, "x", null);
+        check(!plain.equals(withContext), "Text cannot impersonate a document context");
+        String image = ComposerModelChoice.retryPayload("explain", "body", null, "x", "a".repeat(64));
+        check(!image.equals(withContext), "Removing an image starts a distinct request");
+        check(!image.equals(ComposerModelChoice.retryPayload("explain", "body", null, "x", "b".repeat(64))),
+                "Replacing an image starts a distinct request");
+        check(image.equals(ComposerModelChoice.retryPayload("explain", "body", null, "x", "a".repeat(64))),
+                "Retry with the same image keeps the request identity");
     }
 
     private static void check(boolean condition, String reason) {

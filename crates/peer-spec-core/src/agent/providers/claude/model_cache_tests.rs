@@ -105,6 +105,25 @@ fn discovery_is_cached_by_program_identity_and_refreshed_on_request() {
     assert!(cache.known(&fixture.settings()).is_some());
 }
 
+#[test]
+fn cached_version_is_reused_for_an_unchanged_program_and_invalidated_on_replacement() {
+    let fixture = Fixture::new(json!({}));
+    let cache = ClaudeModelCache::default();
+    let read = || cache.require_ready(&fixture.settings(), &fixture.folder, &Cancellation::new());
+    assert_eq!(read().unwrap(), fixture.executable);
+    // Change only the scripted replies, leaving the executable untouched.
+    // A repeated version check would reject the old version before reading auth.
+    fake_provider::write_script(
+        &fixture.executable,
+        &json!({"version":"1.0.0", "auth":{"loggedIn":false, "authMethod":"none"}}),
+    );
+    assert!(read().unwrap_err().to_string().contains("not signed in"));
+    fake_provider::write_script(&fixture.executable, &json!({"version":"1.0.0"}));
+    assert_eq!(read().unwrap(), fixture.executable);
+    fake_provider::change_bytes(&fixture.executable, "replacement");
+    assert!(read().unwrap_err().to_string().contains("older than"));
+}
+
 /// A focus check republishes cached models; an earlier refresh that subsequently completes
 /// must leave the same list available to new composers and turns.
 #[test]

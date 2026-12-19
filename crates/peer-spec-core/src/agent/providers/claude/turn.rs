@@ -120,9 +120,10 @@ pub(in crate::agent) fn turn(
 ) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
     let settings = persistence::settings_at(state.directory())?;
-    let executable =
-        executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())
-            .map_err(crate::agent::setup_failure)?;
+    let executable = state
+        .claude_models()
+        .require_ready(&settings.claude, &capture.scratch, stop.cancellation())
+        .map_err(crate::agent::setup_failure)?;
     // The models the program lists (cached; discovered on a miss), as Codex's session opening
     // does: a saved level the model no longer offers becomes its default (SPEC-021 REQ-137.2), a
     // model it does not list is refused.
@@ -193,7 +194,12 @@ pub(in crate::agent) fn turn(
         web,
         &policy.denied_reads,
     )?;
-    let folder = turn_folder::prepare(state.directory(), &run.context_id, &capture.directory)?;
+    let folder = turn_folder::folder(
+        turn_folder::Provider::Claude,
+        state.directory(),
+        &run.context_id,
+    )?;
+    let folder = turn_folder::prepare(folder, &capture.directory)?;
     let session = match (continuation.thread_id, fork) {
         (Some(id), _) => Session::Resume(id),
         (None, Some(parent)) => Session::Fork {
@@ -203,7 +209,7 @@ pub(in crate::agent) fn turn(
         (None, None) => Session::New(uuid::Uuid::new_v4().to_string()),
     };
     let launch = SessionLaunch::new(
-        state.claude_processes(),
+        state.claude_models(),
         &executable,
         configuration,
         &session,
@@ -1502,7 +1508,7 @@ impl Live<'_> {
             };
             let id = delivery.receipt.request_id;
             let content = (|| {
-                let folder = turn_folder::folder(state.directory(), &run.context_id)?;
+                let folder = turn_folder::folder(turn_folder::Provider::Claude, state.directory(), &run.context_id)?;
                 let files = crate::agent::capture::attachments::prepare_steering(
                     state.directory(),
                     &folder.context.join("steering").join(&id),

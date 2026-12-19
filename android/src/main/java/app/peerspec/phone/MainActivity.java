@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
     private LinearLayout screen;
     private ScrollView screenScroll;
     private String connectionMessage = "";
-    private enum Connection { IDLE, CONNECTING, ONLINE, ERROR }
+    enum Connection { IDLE, CONNECTING, ONLINE, ERROR }
     private Connection connectionState = Connection.IDLE;
     private android.app.AlertDialog addressDialog;
     private android.app.Dialog connectionsDialog;
@@ -109,8 +109,10 @@ public final class MainActivity extends Activity {
     private TextView pairingInstruction;
     private EditText pairingLinkInput;
     private TextView toolbarTitle;
+    private TextView activeComputer;
     private PhoneIconButton themeButton;
     private PhoneIconButton connectionDot;
+    private PhoneIconButton latestMessage;
     private PhoneIconButton toolbarBack;
     private Runnable backAction;
     private android.window.OnBackInvokedCallback systemBack;
@@ -190,27 +192,36 @@ public final class MainActivity extends Activity {
     private Button messageModeButton;
     private TextView threadStateView;
     private TextView composerFailureView;
+    private TextView approvalNotice;
+    private Boolean commandsAllowed;
+    private ComposerImages composerImages;
     private String pendingQuestionFailure;
     private Button pendingQuestionSubmit;
+    private TextView pendingQuestionHeading;
     private PendingQuestion pendingQuestion;
+    private record QuestionScope(String pcPin, String spec, String discussion) {}
+    private QuestionScope pendingQuestionScope;
+    private final Map<QuestionScope, PendingQuestion> questionDrafts = new HashMap<>();
     private boolean answeringQuestion;
     private ComposerMode composerMode = ComposerMode.ANSWER_ONLY;
     private boolean editingAllowed;
     private boolean chatAvailable;
     private boolean sending;
+    private int pendingSubmissions;
     private boolean composerOptionsLoaded;
     private long composerGeneration;
     private String pendingComposerText;
     private String pendingComposerDocumentPath;
     private String composerDocumentPath;
+    private LinearLayout composerContext;
     // Keep reader context tied to the intended new conversation while draft persistence is active.
     private String pendingComposerTargetKey;
     private enum Page {
-        HOME, NEARBY, OPENING, LINK, PAIR, PAIR_RECOVERY, CATALOG, SPECIFICATION, DOCUMENT, DISCUSSION_CATALOG, DISCUSSIONS, THREAD;
+        HOME, NEARBY, OPENING, LINK, PAIR, PAIR_RECOVERY, CATALOG, SPECIFICATION, DOCUMENT, DISCUSSION_CATALOG, DISCUSSIONS, WORK, THREAD;
 
         boolean catalog() { return this == CATALOG || this == DISCUSSION_CATALOG; }
         boolean reading() { return this == CATALOG || this == SPECIFICATION || this == DOCUMENT; }
-        boolean discussions() { return this == DISCUSSION_CATALOG || this == DISCUSSIONS || this == THREAD; }
+        boolean discussions() { return this == DISCUSSION_CATALOG || this == DISCUSSIONS || this == WORK || this == THREAD; }
     }
     private enum ReaderOrigin { CATALOG, SPECIFICATION }
     private ReaderOrigin readerOrigin;
@@ -244,7 +255,16 @@ public final class MainActivity extends Activity {
     private record WorkbenchLocation(Page page, String spec, String specTitle,
             String document, String documentTitle, String discussion, String toolbarTitle,
             ThreadAnchor threadAnchor, ReaderOrigin readerOrigin, CatalogPosition catalogPosition,
-            DiscussionListPosition listPosition) {}
+            DiscussionListPosition listPosition, List<PreviousDocument> documentTrail, String linkedHeading,
+            Page workOrigin) {}
+
+    private Page workOrigin;
+    private AgentWork activeWork;
+    private View workEntry;
+    private String stoppableRun;
+    private String stoppingRun;
+    private android.app.Dialog changesDialog;
+    private android.app.Dialog diffDialog;
 
     private record CatalogPosition(String query, int scrollY) {}
     private CatalogPosition pendingCatalogPosition;
@@ -261,7 +281,9 @@ public final class MainActivity extends Activity {
     /** The workbench behind Add connection, valid only while this PC remains paired. */
     private record ConnectionOrigin(String pcPin, WorkbenchLocation workbench) {}
     private ConnectionOrigin connectionOrigin;
-    private record RetainedConnectionFlow(ConnectionOrigin origin, Object screen) {}
+    private final Map<String, RetainedWorkbench> computerLocations = new HashMap<>();
+    private record RetainedComputerState(String pcPin, ConnectionOrigin origin, Object screen,
+            Map<QuestionScope, PendingQuestion> questionDrafts, Map<String, RetainedWorkbench> locations) {}
     private record FolderChoices(String pcPin, String specId, Set<String> expanded) {}
     private FolderChoices folderChoices;
 
@@ -285,6 +307,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        composerImages = new ComposerImages(this, state, this::updateSendButton);
         // The launcher is exported, but pairing links are accepted only through the private form.
         // Discard any data supplied by an explicit external intent before restoring the screen.
         setIntent(new Intent(this, MainActivity.class));
@@ -315,22 +338,18 @@ public final class MainActivity extends Activity {
             return;
         }
         Object retained = getLastNonConfigurationInstance();
-        if (retained instanceof RetainedConnectionFlow flow) {
-            boolean samePc = saved != null && saved.hostPin.equals(flow.origin().pcPin());
-            connectionOrigin = samePc ? flow.origin() : null;
-            retained = samePc ? flow.screen() : null;
+        if (retained instanceof RetainedComputerState previous) {
+            boolean samePc = Objects.equals(saved == null ? null : saved.hostPin, previous.pcPin());
+            if (samePc) {
+                connectionOrigin = previous.origin();
+                questionDrafts.putAll(previous.questionDrafts());
+                computerLocations.putAll(previous.locations());
+            }
+            retained = samePc ? previous.screen() : null;
         }
         RetainedWorkbench workbench = retained instanceof RetainedWorkbench previous && saved != null
                 && saved.hostPin.equals(previous.pcPin()) ? previous : null;
-        if (workbench != null) {
-            tabsPcPin = workbench.pcPin();
-            catalogChoices = workbench.choices();
-            readingLocation = workbench.reading();
-            discussionsLocation = workbench.discussions();
-            discussionChooserPosition = workbench.chooser();
-            specificationCatalogPosition = workbench.specifications();
-            folderChoices = workbench.folders();
-        }
+        if (workbench != null) restoreComputerState(workbench);
         PhoneClient.PendingFinish pending;
         try {
             pending = client.pendingFinish();
@@ -368,6 +387,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        composerImages.savePicker(state);
         if (page == Page.PAIR && pairingInvite == null) {
             state.putBoolean("nearby_pairing", true);
             state.putBoolean("pairing_from_link", pairingFromLink);
@@ -377,7 +397,10 @@ public final class MainActivity extends Activity {
 
     @Override public Object onRetainNonConfigurationInstance() {
         Object screen = retainedScreen();
-        return connectionOrigin == null ? screen : new RetainedConnectionFlow(connectionOrigin, screen);
+        if (connectionOrigin == null && questionDrafts.isEmpty() && computerLocations.isEmpty()) return screen;
+        // A Bundle can be written to disk. Keep edited ordinary answers in this process only.
+        return new RetainedComputerState(saved == null ? null : saved.hostPin, connectionOrigin,
+                screen, questionDrafts, computerLocations);
     }
 
     private Object retainedScreen() {
@@ -388,8 +411,31 @@ public final class MainActivity extends Activity {
             return pendingScannedComputer != null ? pendingScannedComputer : nearbyAttempt;
         }
         if (saved == null) return null;
-        return new RetainedWorkbench(saved.hostPin, catalogChoices, captureWorkbenchLocation(),
+        return rememberWorkbench(captureWorkbenchLocation());
+    }
+
+    private RetainedWorkbench rememberWorkbench(WorkbenchLocation location) {
+        return new RetainedWorkbench(saved.hostPin, catalogChoices, location,
                 readingLocation, discussionsLocation, discussionChooserPosition, folderChoices, specificationCatalogPosition);
+    }
+
+    private void restoreComputerState(RetainedWorkbench state) {
+        tabsPcPin = state.pcPin();
+        catalogChoices = state.choices();
+        readingLocation = state.reading();
+        discussionsLocation = state.discussions();
+        discussionChooserPosition = state.chooser();
+        specificationCatalogPosition = state.specifications();
+        folderChoices = state.folders();
+    }
+
+    private void rememberLocation() {
+        if (saved == null) return;
+        WorkbenchLocation location = captureWorkbenchLocation();
+        if (location == null && connectionOrigin != null && saved.hostPin.equals(connectionOrigin.pcPin())) {
+            location = connectionOrigin.workbench();
+        }
+        if (location != null) computerLocations.put(saved.hostPin, rememberWorkbench(location));
     }
 
     private WorkbenchLocation captureWorkbenchLocation() {
@@ -397,16 +443,22 @@ public final class MainActivity extends Activity {
         return new WorkbenchLocation(page, currentSpecification, currentSpecificationTitle,
                 currentDocument, currentDocumentTitle, currentDiscussion, toolbarTitle.getText().toString(),
                 page == Page.THREAD ? visibleThreadAnchor() : null, readerOrigin, page.catalog() ? catalogPosition() : null,
-                discussionListPosition());
+                discussionListPosition(), currentDocument == null ? Collections.emptyList() : new ArrayList<>(documentTrail),
+                page == Page.DOCUMENT ? linkedHeading : null, workOrigin);
     }
 
     private void restoreWorkbenchLocation(WorkbenchLocation location) {
         currentSpecificationTitle = location.specTitle();
+        workOrigin = location.workOrigin();
+        documentTrail.clear();
+        documentTrail.addAll(location.documentTrail());
         switch (location.page()) {
             case CATALOG, DISCUSSION_CATALOG -> openCatalog(location.page(), location.catalogPosition());
             case SPECIFICATION -> showSpecification(location.spec(), location.specTitle());
-            case DOCUMENT -> showDocument(location.spec(), location.document(), location.documentTitle(), location.readerOrigin());
+            case DOCUMENT -> openReaderDocument(location.spec(), location.document(), location.documentTitle(),
+                    location.readerOrigin(), location.linkedHeading());
             case DISCUSSIONS -> showDiscussions(location.spec(), location.specTitle(), location.listPosition());
+            case WORK -> showWork();
             case THREAD -> {
                 readerOrigin = location.readerOrigin();
                 currentDocument = location.document();
@@ -419,7 +471,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectSpecifications() {
-        if (!page.discussions() || saved == null || sending) return;
+        if (!page.discussions() || saved == null || pendingSubmissions > 0) return;
         discussionsLocation = captureWorkbenchLocation();
         if (readingLocation == null) showCatalog();
         else restoreWorkbenchLocation(readingLocation);
@@ -485,11 +537,16 @@ public final class MainActivity extends Activity {
     }
 
     private void leaveRecovery() {
+        long generation = screenGeneration;
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Discard this pairing attempt?")
                 .setMessage("If the PC saved this phone, you can remove it in Remote control.")
                 .setNegativeButton("Keep", null)
-                .setPositiveButton("Discard", (dialog, which) -> { client.discardPendingFinish(); showHome(); })
+                .setPositiveButton("Discard", (dialog, which) -> {
+                    if (generation != screenGeneration) return;
+                    client.discardPendingFinish();
+                    showHome();
+                })
                 .show();
     }
 
@@ -502,6 +559,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (ComposerImages.handles(requestCode)) {
+            composerImages.picked(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != SCAN_NEARBY_QR || resultCode != RESULT_OK || data == null) return;
         NearbyQrInvite qr;
         try {
@@ -513,7 +574,7 @@ public final class MainActivity extends Activity {
         PhoneClient.SavedConnection candidate =
                 new PhoneClient.SavedConnection(qr.host, PairingInvite.PORT, qr.hostPin);
         pairingFromLink = page == Page.LINK;
-        confirmComputerChange(candidate, () -> queueScannedPairing(candidate));
+        queueScannedPairing(candidate);
     }
 
     private void queueScannedPairing(PhoneClient.SavedConnection candidate) {
@@ -521,18 +582,18 @@ public final class MainActivity extends Activity {
         clearScreen();
         cancelPolling();
         pendingScannedComputer = candidate;
-        if (isPausedComputer(candidate)) {
-            PhoneClient.SavedConnection expected = saved;
+        PhoneClient.SavedConnection known = computerWithPin(candidate.hostPin);
+        if (known != null && client.isPaused(known)) {
             updateToolbar("Connections", "Back", this::returnFromPairing);
             connectionState = Connection.IDLE;
             setStatus("Disconnected");
-            LinearLayout prompt = showPairingPrompt(savedComputerName(), "Disconnected");
+            LinearLayout prompt = showPairingPrompt(computerLabel(known), "Disconnected");
             Button reconnect = button("Reconnect");
             reconnect.setBackgroundResource(R.drawable.pairing_primary);
             reconnect.setTextColor(accentColor());
             reconnect.setOnClickListener(v -> {
-                if (pendingScannedComputer == candidate && isPausedComputer(candidate)) {
-                    openSavedComputer(expected, candidate.host);
+                if (pendingScannedComputer == candidate && client.isPaused(known)) {
+                    openKnownComputer(known, candidate.host);
                 }
             });
             LinearLayout.LayoutParams action = matchWrapInline();
@@ -549,7 +610,7 @@ public final class MainActivity extends Activity {
 
     private void resumeScannedPairing() {
         PhoneClient.SavedConnection candidate = pendingScannedComputer;
-        if (candidate == null || !resumed || !pollingActive || isPausedComputer(candidate)) return;
+        if (candidate == null || !resumed || !pollingActive || client.isPaused(candidate)) return;
         HotspotNetwork.Match hotspot = hotspotLinks.matchFor(candidate.host);
         boolean directWifi = currentWifiLink != null && WifiLink.admits(getSystemService(
                 android.net.ConnectivityManager.class).getLinkProperties(currentWifiLink.network()),
@@ -577,20 +638,24 @@ public final class MainActivity extends Activity {
 
     private void startScannedPairing(PhoneClient.SavedConnection candidate) {
         clearPendingScannedPairing();
-        if (saved != null && saved.hostPin.equals(candidate.hostPin)) {
-            if (computerPaused) {
+        PhoneClient.SavedConnection known = computerWithPin(candidate.hostPin);
+        if (known != null) {
+            if (client.isPaused(known)) {
                 queueScannedPairing(candidate);
                 return;
             }
-            openSavedComputer(saved, candidate.host);
+            openKnownComputer(known, candidate.host);
         } else {
             beginNearbyPair(getString(R.string.pair_scanned_computer), candidate,
                     () -> queueScannedPairing(candidate));
         }
     }
 
-    private boolean isPausedComputer(PhoneClient.SavedConnection candidate) {
-        return computerPaused && saved != null && saved.hostPin.equals(candidate.hostPin);
+    private PhoneClient.SavedConnection computerWithPin(String pin) {
+        for (PhoneClient.SavedConnection pc : client.savedComputers()) {
+            if (pin.equals(pc.hostPin)) return pc;
+        }
+        return null;
     }
 
     private void openQrScanner() {
@@ -621,6 +686,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        closeReview();
         if (connectionsDialog != null) connectionsDialog.dismiss();
         backAction = null;
         syncSystemBack();
@@ -630,6 +696,7 @@ public final class MainActivity extends Activity {
         screenGeneration++;
         cancelOpening();
         readerImages.close();
+        composerImages.unbind();
         if (client != null) client.cancelRequests();
         clearPendingScannedPairing();
         if (modelPicker != null) modelPicker.close();
@@ -647,7 +714,7 @@ public final class MainActivity extends Activity {
         resumed = true;
         resumeDictationAfterPermission();
         startOpeningIfVisible();
-        if (!computerPaused) refreshDiscovery();
+        refreshDiscovery();
         resumeScannedPairing();
         if (nearbyAttempt != null) {
             nearbyAttempt.setVisible(true);
@@ -674,14 +741,9 @@ public final class MainActivity extends Activity {
                 .registerDefaultNetworkCallback(networkChanges, main);
         if (client != null) hotspotLinks.start(this::localLinksChanged);
         readerImages.foreground(!computerPaused);
-        if (!computerPaused) {
-            updatePairingNetwork();
-            refreshDiscovery();
-            if (page.catalog()) loadCatalog();
-            else if (delayedPoll != null) main.post(delayedPoll);
-        } else if (pairingInvite != null && delayedPoll != null) {
-            main.post(delayedPoll);
-        }
+        updatePairingNetwork();
+        if (!computerPaused && page.catalog()) loadCatalog();
+        else if (delayedPoll != null && canPoll()) main.post(delayedPoll);
     }
 
     @Override
@@ -751,6 +813,13 @@ public final class MainActivity extends Activity {
         connectionDot.setOnClickListener(v -> showConnectionDetails());
         toolbar.addView(connectionDot, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(toolbar, matchWrap());
+        activeComputer = text("", 13);
+        activeComputer.setTextColor(accentColor());
+        activeComputer.setSingleLine(true);
+        activeComputer.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        activeComputer.setGravity(Gravity.CENTER);
+        activeComputer.setPaddingRelative(dp(8), 0, dp(8), dp(5));
+        root.addView(activeComputer, matchWrap());
         View divider = new View(this);
         divider.setBackgroundColor(dividerColor());
         root.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
@@ -771,9 +840,12 @@ public final class MainActivity extends Activity {
                 rememberReadingPosition(currentSpecification + ":" + currentDocument, scrollY);
             }
             if (page == Page.THREAD && messageList != null && currentDiscussion != null) {
-                discussionPositions.put(currentSpecification + ":" + currentDiscussion, scrollY);
+                discussionPositions.put(readingMemoryKey(currentSpecification + ":" + currentDiscussion), scrollY);
+                updateLatestAction();
             }
         });
+        screen.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> updateLatestAction());
+        screenScroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> updateLatestAction());
         LinearLayout pageArea = vertical();
         root.addView(pageArea, new LinearLayout.LayoutParams(-1, 0, 1f));
         pageArea.addView(screenScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -793,7 +865,8 @@ public final class MainActivity extends Activity {
         composerDock = vertical();
         composerDock.setVisibility(View.GONE);
         root.addView(composerDock, matchWrap());
-        workbenchTabs = new WorkbenchTabs(this, this::selectSpecifications, this::selectDiscussions);
+        workbenchTabs = new WorkbenchTabs(this, this::selectSpecifications, this::selectDiscussions,
+                this::showConnectionDetails);
         root.addView(workbenchTabs, matchWrap());
         setContentView(root);
         updateToolbar("PeerSpec", null, null);
@@ -835,7 +908,7 @@ public final class MainActivity extends Activity {
     }
 
     private int surfaceColor() {
-        return isDarkMode() ? 0xFF17181B : 0xFFFAFAFC;
+        return getColor(R.color.phone_surface);
     }
 
     private int primaryTextColor() {
@@ -858,10 +931,11 @@ public final class MainActivity extends Activity {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
     }
 
-    private void addToolbarAction(PhoneIconButton.Kind kind, String label, View.OnClickListener action) {
+    private PhoneIconButton addToolbarAction(PhoneIconButton.Kind kind, String label, View.OnClickListener action) {
         PhoneIconButton button = new PhoneIconButton(this, kind, label, primaryTextColor());
         button.setOnClickListener(action);
         toolbarActions.addView(button, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return button;
     }
 
     private GradientDrawable roundBackground(int color) {
@@ -915,29 +989,97 @@ public final class MainActivity extends Activity {
             pendingListPosition = null;
         }
         boolean visible = saved != null && !keyboardVisible && (page.reading() || page.discussions());
+        boolean multiple = saved != null && client != null && (page.reading() || page.discussions())
+                && client.savedComputers().size() > 1;
+        workbenchTabs.showComputers(multiple);
+        activeComputer.setVisibility(multiple ? View.VISIBLE : View.GONE);
+        if (multiple) activeComputer.setText(savedComputerName());
         workbenchTabs.setVisibility(visible ? View.VISIBLE : View.GONE);
         workbenchTabs.select(page.discussions());
-        workbenchTabs.setNavigationEnabled(!sending);
+        workbenchTabs.setNavigationEnabled(pendingSubmissions == 0);
     }
 
     private String savedComputerName() {
-        String name = client == null ? null : client.computerName(saved);
+        if (client == null || saved == null) return "Paired computer";
+        return computerLabel(saved);
+    }
+
+    private String computerLabel(PhoneClient.SavedConnection pc) {
+        String name = client.computerName(pc);
+        for (PhoneClient.SavedConnection other : client.savedComputers()) {
+            if (!other.hostPin.equals(pc.hostPin) && Objects.equals(name, client.computerName(other))) {
+                return (name == null ? "Paired computer" : name) + " · " + pc.hostPin.substring(0, 8);
+            }
+        }
         return name == null ? "Paired computer" : name;
+    }
+
+    private void addOtherComputers(ConnectionGroup group) {
+        if (unpairing || pendingUnpair != null) return;
+        for (PhoneClient.SavedConnection pc : client.savedComputers()) {
+            if (saved != null && saved.hostPin.equals(pc.hostPin)) continue;
+            String name = computerLabel(pc);
+            boolean paused = client.isPaused(pc);
+            String label = paused ? "Reconnect to " + name : "Switch to " + name;
+            group.addRow(PhoneIconButton.Kind.COMPUTER, name, paused ? "Disconnected · Reconnect" : "Switch to this PC",
+                    v -> switchComputer(pc)).setContentDescription(label);
+        }
+    }
+
+    private void switchComputer(PhoneClient.SavedConnection pc) {
+        NearbyRoute route = availableRoute(pc.hostPin, pc.host);
+        openKnownComputer(pc, route == null ? pc.host : route.endpoint().host);
+    }
+
+    /** Only store a scanned or discovered address after the selected PC authenticates it. */
+    private void openKnownComputer(PhoneClient.SavedConnection pc, String host) {
+        if (pendingSubmissions != 0 || unpairing || pendingUnpair != null || !resumed) return;
+        if (sameSavedConnection(pc, saved)) {
+            openSavedComputer(saved, host);
+            return;
+        }
+        rememberLocation();
+        invalidateComputerWork();
+        try {
+            client.selectComputer(pc);
+        } catch (IOException failure) {
+            showHome();
+            showError(failure, this::showHome);
+            return;
+        }
+        selectWorkspace(pc);
+        openSavedComputer(pc, host);
+    }
+
+    private void selectWorkspace(PhoneClient.SavedConnection pc) {
+        saved = pc;
+        computerPaused = client.isPaused(pc);
+        catalogChoices = new CatalogProjectChoices();
+        folderChoices = null;
+        currentSpecification = currentSpecificationTitle = currentDocument = currentDocumentTitle = currentDiscussion = null;
+        documentTrail.clear();
+        workOrigin = null;
+        readingLocation = discussionsLocation = null;
+        discussionChooserPosition = specificationCatalogPosition = pendingCatalogPosition = null;
+        threadListPosition = null;
+        restoringThreadAnchor = null;
+        pendingComposerText = pendingComposerTargetKey = pendingComposerDocumentPath = null;
     }
 
     private void showConnectionDetails() {
         PhoneClient.SavedConnection expected = saved;
         boolean workspace = page.reading() || page.discussions();
-        boolean canManage = workspace && expected != null && !unpairing && !sending;
+        boolean canManage = workspace && expected != null && !unpairing && pendingSubmissions == 0;
         android.app.Dialog dialog;
         if (canManage) {
             ConnectionGroup group = new ConnectionGroup(this);
-            dialog = workspaceConnections(group);
+            dialog = workspaceDialog("Connections", group);
             String name = savedComputerName();
             connectionsDeviceStatus = group.device(name, workspaceConnectionStatus(), true, "Disconnect from " + name, () -> {
                 dialog.dismiss();
                 disconnectFromComputer(expected);
             }, "Saved computer options", anchor -> showSavedComputerOptions(anchor, expected, dialog::dismiss));
+            addOtherComputers(group);
             group.action(PhoneIconButton.Kind.ADD_COMPUTER, "Add connection", () -> {
                 connectionOrigin = new ConnectionOrigin(expected.hostPin, captureWorkbenchLocation());
                 dialog.dismiss();
@@ -961,10 +1103,10 @@ public final class MainActivity extends Activity {
     }
 
     /** Keep the reader or chat mounted behind this settings screen, including its scroll position. */
-    private android.app.Dialog workspaceConnections(ConnectionGroup group) {
+    private android.app.Dialog workspaceDialog(String heading, View body) {
         android.app.Dialog dialog = new android.app.Dialog(this, isDarkMode()
                 ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
-        dialog.setTitle("Connections");
+        dialog.setTitle(heading);
         LinearLayout surface = vertical();
         surface.setBackgroundColor(surfaceColor());
         surface.setFitsSystemWindows(true);
@@ -974,7 +1116,10 @@ public final class MainActivity extends Activity {
 
         android.widget.FrameLayout header = new android.widget.FrameLayout(this);
         content.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
-        TextView title = text("Connections", 18);
+        TextView title = text(heading, 18);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPaddingRelative(dp(48), 0, dp(48), 0);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
         title.setAccessibilityHeading(true);
@@ -984,7 +1129,7 @@ public final class MainActivity extends Activity {
         header.addView(back, new android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START));
         ScrollView list = new ScrollView(this);
         list.setPadding(0, dp(12), 0, dp(16));
-        list.addView(group);
+        list.addView(body);
         content.addView(list, matchWrap());
         dialog.setContentView(surface);
         applyWindowAppearance(dialog.getWindow());
@@ -995,7 +1140,8 @@ public final class MainActivity extends Activity {
         return switch (connectionState) {
             case ONLINE -> "Connected";
             case ERROR -> "Connection interrupted";
-            case CONNECTING, IDLE -> "Connecting…";
+            case CONNECTING -> "Connecting…";
+            case IDLE -> "Disconnected";
         };
     }
 
@@ -1195,6 +1341,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showHome() {
+        rememberLocation();
+        workOrigin = null;
         connectionOrigin = null;
         page = Page.HOME;
         connectionState = unpairing ? Connection.CONNECTING : Connection.IDLE;
@@ -1204,6 +1352,7 @@ public final class MainActivity extends Activity {
         currentSpecificationTitle = null;
         currentDocument = null;
         currentDiscussion = null;
+        documentTrail.clear();
         clearScreen();
         updateToolbar("Connections", null, null);
         ConnectionGroup connections = new ConnectionGroup(this);
@@ -1224,7 +1373,16 @@ public final class MainActivity extends Activity {
                         openSavedComputer(expected, route == null ? expected.host : route.endpoint().host);
                     }, "Saved computer options", v -> showSavedComputerOptions(v, expected, () -> {}));
         }
-        connections.action(PhoneIconButton.Kind.ADD_COMPUTER, "Add connection", this::showNearby);
+        addOtherComputers(connections);
+        if (pendingUnpair == null) {
+            connections.action(PhoneIconButton.Kind.ADD_COMPUTER, "Add connection", this::showNearby);
+        }
+        if (saved == null && client.savedComputers().isEmpty()) {
+            TextView setup = text("On your computer, open Settings → Remote control and choose Turn on and pair.", 14);
+            setup.setTextColor(secondaryTextColor());
+            setup.setPaddingRelative(dp(14), dp(12), dp(14), dp(4));
+            screen.addView(setup, matchWrap());
+        }
         if (!computerPaused && android.os.Build.VERSION.SDK_INT >= 31) addDiscoveryControls();
     }
 
@@ -1268,8 +1426,14 @@ public final class MainActivity extends Activity {
     }
 
     private void openApprovedComputer(PhoneClient.SavedConnection approved) {
-        client.remember(approved);
-        saved = approved;
+        rememberLocation();
+        try {
+            client.remember(approved);
+        } catch (IOException error) {
+            showError(error, () -> openApprovedComputer(approved));
+            return;
+        }
+        selectWorkspace(approved);
         pendingUnpair = null;
         unpairing = false;
         computerPaused = false;
@@ -1317,7 +1481,7 @@ public final class MainActivity extends Activity {
                     computerPaused = false;
                 }
                 readerImages.foreground(pollingActive);
-                showCatalog(catalog);
+                openComputerCatalog(catalog);
             } catch (Exception error) {
                 showOpeningFailure(selection, error);
             }
@@ -1371,6 +1535,7 @@ public final class MainActivity extends Activity {
         }
         try {
             client.markUnpairPending(expected);
+            pendingUnpair = client.pendingUnpair();
         } catch (IOException error) {
             showConnectionActionFailure("Couldn’t prepare unpair", error,
                     () -> unpairFromComputer(expected), null, true);
@@ -1504,7 +1669,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showNearby() {
-        if (unpairing) return;
+        if (unpairing || pendingUnpair != null) return;
         if (android.os.Build.VERSION.SDK_INT < 31) {
             showPairingForm();
             return;
@@ -1555,6 +1720,7 @@ public final class MainActivity extends Activity {
         nearbyList = new ConnectionGroup(this);
         nearby.addView(nearbyList, matchWrap());
         nearbyHint = text("", 14);
+        nearbyHint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         nearbyHint.setTextColor(secondaryTextColor());
         nearbyHint.setPaddingRelative(dp(14), 0, dp(14), dp(8));
         nearby.addView(nearbyHint, matchWrap());
@@ -1717,11 +1883,12 @@ public final class MainActivity extends Activity {
     }
 
     private void localLinksChanged() {
-        if ((computerPaused && !nearbySearchRequested) || !pollingActive || client == null) return;
+        if (!pollingActive || client == null) return;
+        updatePairingNetwork();
+        if (computerPaused && !nearbySearchRequested) return;
         wifiRevision++;
         checkingDiscoveredAddress = false;
         cancelReconnect();
-        updatePairingNetwork();
         stopDiscovery();
         refreshDiscovery();
         resumeScannedPairing();
@@ -1759,9 +1926,13 @@ public final class MainActivity extends Activity {
     private void refreshNearbyLabels() {
         if (nearbyList == null) return;
         Map<String, NearbyRoute> devices = new LinkedHashMap<>();
+        HashSet<String> paired = new HashSet<>();
+        if (page == Page.HOME) {
+            for (PhoneClient.SavedConnection pc : client.savedComputers()) paired.add(pc.hostPin);
+        }
         for (NearbyRoute route : nearbyRoutes.values()) {
             String pin = route.endpoint().hostPin;
-            if (page == Page.HOME && saved != null && pin.equals(saved.hostPin)) continue;
+            if (paired.contains(pin)) continue;
             devices.putIfAbsent(pin, route);
         }
         nearbyRows.entrySet().removeIf(entry -> {
@@ -1820,18 +1991,12 @@ public final class MainActivity extends Activity {
 
     private void selectNearbyComputer(View view, String pin) {
         if (!pollingActive || !resumed || nearbyRows.get(pin) != view) return;
-        boolean paired = saved != null && saved.hostPin.equals(pin);
-        NearbyRoute route = availableRoute(pin, paired ? saved.host : null);
+        PhoneClient.SavedConnection known = computerWithPin(pin);
+        NearbyRoute route = availableRoute(pin, known == null ? null : known.host);
         if (route == null) return;
         PhoneClient.SavedConnection endpoint = route.endpoint();
-        if (paired) openSavedComputer(saved, endpoint.host);
-        else confirmComputerChange(endpoint, () -> {
-            if (pollingActive && resumed && nearbyRows.get(pin) == view && route.revision() == wifiRevision
-                    && nearbyRoutes.containsKey(route.advertisementKey())
-                    && admitDiscoveredEndpoint(route.hotspot(), endpoint)) {
-                beginNearbyPair(route.name(), endpoint);
-            }
-        });
+        if (known == null) beginNearbyPair(route.name(), endpoint);
+        else openKnownComputer(known, endpoint.host);
     }
 
     private void updateNearbySearchHint(String fallback) {
@@ -1877,20 +2042,6 @@ public final class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    /** Keep an existing pin until the user explicitly chooses to replace this computer. */
-    private void confirmComputerChange(PhoneClient.SavedConnection candidate, Runnable proceed) {
-        if (saved == null || saved.hostPin.equals(candidate.hostPin)) {
-            proceed.run();
-            return;
-        }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Replace saved computer?")
-                .setMessage("Pairing will replace “" + savedComputerName() + "” on this phone.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Replace", (dialog, which) -> proceed.run())
-                .show();
     }
 
     private void beginNearbyPair(String name, PhoneClient.SavedConnection candidate) {
@@ -1976,14 +2127,7 @@ public final class MainActivity extends Activity {
             return;
         }
         // The final request may already have reached the PC even if its reply was lost.
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Leave pairing?")
-                .setMessage("Your PC may have saved this phone. You can remove it in Remote control.")
-                .setNegativeButton("Keep checking", (dialog, which) -> {
-                    if (nearbyAttempt != null) scheduleNearbyStatus(nearbyAttempt, 0);
-                })
-                .setPositiveButton("Leave", (dialog, which) -> returnFromPairing())
-                .show();
+        leaveRecovery();
     }
 
     private void returnFromPairing() {
@@ -2122,12 +2266,10 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseComputer(PairingInvite invitation) {
-        boolean replacing = saved != null && !saved.hostPin.equals(invitation.hostPin);
         String pin = groupedFingerprint(invitation.hostPin);
         new android.app.AlertDialog.Builder(this)
-                .setTitle(replacing ? "Pair a different computer?" : "Verify your computer")
-                .setMessage("Match this computer fingerprint in PeerSpec on your PC.\n\n" + pin
-                        + (replacing ? "\n\nPairing will replace your saved computer." : ""))
+                .setTitle("Verify your computer")
+                .setMessage("Match this computer fingerprint in PeerSpec on your PC.\n\n" + pin)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Fingerprints match", (dialog, which) -> beginPairing(invitation))
                 .show();
@@ -2205,6 +2347,32 @@ public final class MainActivity extends Activity {
         loadCatalog();
     }
 
+    /** Authenticate and refresh availability before re-opening a previous PC's route. */
+    private void openComputerCatalog(JSONObject data) throws JSONException {
+        RetainedWorkbench previous = computerLocations.get(saved.hostPin);
+        if (previous == null) {
+            showCatalog(data);
+            return;
+        }
+        PhoneCatalog catalog = PhoneCatalog.read(data);
+        client.rememberComputerName(saved, data);
+        computerLocations.remove(saved.hostPin);
+        WorkbenchLocation location = previous.active();
+        if (location.spec() != null && catalog.groups().stream().flatMap(group -> group.specifications().stream())
+                .noneMatch(spec -> spec.id().equals(location.spec()))) {
+            enterCatalog(Page.CATALOG, null);
+            renderCatalog(catalog);
+            return;
+        }
+        restoreComputerState(previous);
+        if (location.page().catalog()) {
+            enterCatalog(location.page(), location.catalogPosition());
+            renderCatalog(catalog);
+        } else {
+            restoreWorkbenchLocation(location);
+        }
+    }
+
     private void showCatalog(JSONObject data) throws JSONException {
         // Pairing and explicit address verification enter the Specifications catalog.
         PhoneCatalog catalog = PhoneCatalog.read(data);
@@ -2215,6 +2383,7 @@ public final class MainActivity extends Activity {
     }
 
     private void enterCatalog(Page destination, CatalogPosition position) {
+        workOrigin = null;
         page = destination;
         pendingCatalogPosition = position;
         currentDocument = null;
@@ -2225,6 +2394,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderCatalog(PhoneCatalog catalog) {
+        updateWorkbenchTabs();
         if (displayedCatalog == null || connectionState != Connection.ONLINE) {
             connectionState = Connection.ONLINE;
             clearStatusActions();
@@ -2237,6 +2407,16 @@ public final class MainActivity extends Activity {
         displayedCatalog = catalog;
         catalogChoices.useComputer(saved.hostPin);
         screen.removeAllViews();
+        workEntry = addIconRow(screen, PhoneIconButton.Kind.WORK, "Active work", v -> {
+            workOrigin = page;
+            if (page == Page.CATALOG) {
+                specificationCatalogPosition = catalogPosition();
+                readingLocation = captureWorkbenchLocation();
+            } else {
+                discussionChooserPosition = catalogPosition();
+            }
+            showWork();
+        });
         catalogRecent = vertical();
         screen.addView(catalogRecent, matchWrap());
         catalogGroups = new ArrayList<>();
@@ -2373,6 +2553,7 @@ public final class MainActivity extends Activity {
                 ? ""
                 : catalogSearchField.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
         boolean searching = !needle.isEmpty();
+        if (workEntry != null) workEntry.setVisibility(searching ? View.GONE : View.VISIBLE);
         if (catalogRecent != null) {
             catalogRecent.setVisibility(!searching && catalogRecent.getChildCount() > 0
                     ? View.VISIBLE : View.GONE);
@@ -2766,6 +2947,7 @@ public final class MainActivity extends Activity {
     private ReaderImages.Source imageSource(String spec) {
         PhoneClient.SavedConnection target = saved;
         return (path, revision, offset, cancellation) -> {
+            if (!ReaderImageData.localImagePath(path)) throw ReaderImageData.invalid();
             JSONObject request = new JSONObject().put("op", "image").put("spec", spec).put("path", path)
                     .put("offset", offset);
             if (revision != null) request.put("revision", revision);
@@ -2885,7 +3067,13 @@ public final class MainActivity extends Activity {
                 if (selected.isEmpty()) return false;
                 ComposerMode target = id == R.id.selection_chat ? ComposerMode.CHAT : ComposerMode.ANSWER_ONLY;
                 mode.finish();
-                getPreferences(MODE_PRIVATE).edit().putInt("mode:" + draftKey(currentSpecification, null), target.stored).apply();
+                String key = draftKey(currentSpecification, null);
+                android.content.SharedPreferences drafts = getPreferences(MODE_PRIVATE);
+                if (drafts.getString(key, "").trim().isEmpty() && !composerImages.hasDraft(key)) {
+                    drafts.edit().putInt("mode:" + key, target.stored).apply();
+                } else {
+                    target = ComposerMode.restored(drafts.getInt("mode:" + key, 0));
+                }
                 openDocumentDiscussion(target.label, "> " + selected.replace("\n", "\n> "), null);
                 return true;
             }
@@ -2950,7 +3138,59 @@ public final class MainActivity extends Activity {
         return new DiscussionListPosition(Math.max(1, discussionPagesLoaded), screenScroll.getScrollY());
     }
 
+    private void showWork() {
+        cancelPolling();
+        clearScreen();
+        page = Page.WORK;
+        currentSpecification = currentSpecificationTitle = currentDiscussion = currentDocument = null;
+        updateToolbar("Active work", "Back", () -> {
+            if (workOrigin == Page.DISCUSSION_CATALOG) openCatalog(Page.DISCUSSION_CATALOG, discussionChooserPosition);
+            else {
+                discussionsLocation = null;
+                showCatalog();
+            }
+        });
+        screen.addView(text("Checking your computer…", 16), matchWrap());
+        loadWork();
+    }
+
+    private void loadWork() {
+        cancelPolling();
+        clearStatusActions();
+        requestFromSavedComputer(new JSONObject(Collections.singletonMap("op", "work")), response -> {
+            try {
+                AgentWork snapshot = AgentWork.read(responseData(response));
+                if (!snapshot.equals(activeWork)) renderWork(snapshot);
+                setStatus("Connected");
+                schedulePoll(this::loadWork, CATALOG_REFRESH_MS);
+            } catch (IOException | JSONException error) {
+                showError(error, this::loadWork);
+            }
+        }, this::loadWork);
+    }
+
+    private void renderWork(AgentWork snapshot) {
+        activeWork = snapshot;
+        screen.removeAllViews();
+        ConnectionGroup rows = new ConnectionGroup(this);
+        screen.addView(rows, matchWrap());
+        for (AgentWork.Item item : snapshot.items()) {
+            rows.addRow(PhoneIconButton.Kind.DISCUSS, item.title(), item.specification() + "\n" + item.state(), v -> {
+                currentSpecificationTitle = item.specification();
+                showThread(item.spec(), item.discussion(), item.title(), null);
+            });
+        }
+        if (snapshot.truncated() || snapshot.items().isEmpty()) {
+            TextView note = text(snapshot.truncated() ? "Open PeerSpec on your PC to see more work."
+                    : "No agents running or questions waiting.", 16);
+            note.setTextColor(secondaryTextColor());
+            note.setPadding(dp(12), dp(16), dp(12), dp(16));
+            screen.addView(note, matchWrap());
+        }
+    }
+
     private void showDiscussions(String spec, String title, DiscussionListPosition position) {
+        workOrigin = null;
         page = Page.DISCUSSIONS;
         currentSpecification = spec;
         currentSpecificationTitle = title;
@@ -3010,7 +3250,15 @@ public final class MainActivity extends Activity {
                             ? "Discussion" : discussionTitleValue;
                     LinearLayout row = addIconRow(screen, PhoneIconButton.Kind.DISCUSS,
                             discussionTitle, v -> showThread(spec, id, discussionTitle, discussionListPosition()));
-                    row.setContentDescription("Conversation: " + discussionTitle);
+                    boolean resolved = discussion.optBoolean("resolved");
+                    if (resolved) {
+                        TextView state = text("Resolved", 13);
+                        state.setTextColor(secondaryTextColor());
+                        state.setPaddingRelative(0, 0, dp(8), 0);
+                        row.addView(state, new LinearLayout.LayoutParams(-2, -2));
+                    }
+                    row.setContentDescription("Conversation: " + discussionTitle + (resolved ? ", resolved" : ""));
+                    row.setTooltipText(discussionTitle);
                 }
                 pendingDiscussionCursor = null;
                 discussionPagesLoaded++;
@@ -3067,13 +3315,204 @@ public final class MainActivity extends Activity {
     }
 
     private void configureThreadToolbar(String title) {
-        updateToolbar(title, currentDocument == null ? "Back to conversations" : "Back to document", this::leaveThread);
+        updateToolbar(title, workOrigin != null ? "Back to active work"
+                : currentDocument == null ? "Back to conversations" : "Back to document", this::leaveThread);
+        if (currentDiscussion != null) {
+            latestMessage = addToolbarAction(PhoneIconButton.Kind.LATEST, "Jump to latest message", v -> {
+                restoringThreadAnchor = null;
+                screenScroll.scrollTo(0, screen.getHeight());
+            });
+            updateLatestAction();
+            addToolbarAction(PhoneIconButton.Kind.MORE, "Conversation actions", this::showConversationActions);
+        }
+    }
+
+    private void updateLatestAction() {
+        if (latestMessage != null) {
+            latestMessage.setVisibility(messageList != null && !isNearLatest() ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void showConversationActions(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        long generation = screenGeneration;
+        menu.getMenu().add("Review changes").setOnMenuItemClickListener(item -> {
+            if (generation == screenGeneration) showChanges();
+            return true;
+        });
+        String run = stoppableRun;
+        if (run != null && stoppingRun == null) {
+            menu.getMenu().add("Stop agent").setEnabled(!sending && !answeringQuestion)
+                    .setOnMenuItemClickListener(item -> {
+                        if (generation == screenGeneration && run.equals(stoppableRun)) confirmStop(run);
+                        return true;
+                    });
+        }
+        menu.show();
+    }
+
+    private void confirmStop(String run) {
+        long generation = screenGeneration;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Stop this agent turn?")
+                .setMessage("Stop work in “" + toolbarTitle.getText() + "”? Changes already made will remain.")
+                .setNegativeButton("Keep running", null)
+                .setPositiveButton("Stop agent", (dialog, which) -> {
+                    if (generation != screenGeneration) return;
+                    if (run.equals(stoppableRun) && stoppingRun == null && pendingSubmissions == 0) {
+                        requestStop(run);
+                    } else {
+                        android.widget.Toast.makeText(this, "The turn changed. Check its status before stopping.",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
+    }
+
+    private void requestStop(String run) {
+        String spec = currentSpecification;
+        String discussion = currentDiscussion;
+        String title = visibleToolbarTitle("Conversation");
+        Runnable refresh = () -> requestThread(spec, discussion, title, false);
+        JSONObject request = conversationRequest("stop");
+        try {
+            request.put("run_id", run);
+        } catch (JSONException error) {
+            showError(error, refresh);
+            return;
+        }
+        PhoneClient.SavedConnection computer = saved;
+        stoppingRun = run;
+        cancelPolling();
+        updateThreadState("working", null);
+        Consumer<Exception> unconfirmed = error -> {
+            stoppingRun = null;
+            stoppableRun = null;
+            threadStateView.setVisibility(View.GONE);
+            showError(error, refresh);
+        };
+        // A lost reply is ambiguous. Re-read the thread, never replay Stop on reconnect.
+        runSubmission(() -> client.request(computer, request), response -> {
+            try {
+                if (!responseData(response).getBoolean("stop_requested")) {
+                    throw new IOException("The computer did not confirm the stop request.");
+                }
+                refresh.run();
+            } catch (IOException | JSONException error) {
+                unconfirmed.accept(error);
+            }
+        }, error -> unconfirmed.accept(new IOException("Couldn’t confirm Stop. Refresh the conversation.")));
+    }
+
+    private JSONObject conversationRequest(String operation) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("op", operation);
+        fields.put("spec", currentSpecification);
+        fields.put("id", currentDiscussion);
+        return new JSONObject(fields);
+    }
+
+    private void showChanges() {
+        LinearLayout body = vertical();
+        android.app.Dialog dialog = workspaceDialog("Changes", body);
+        changesDialog = dialog;
+        dialog.setOnDismissListener(closed -> {
+            if (changesDialog == closed) changesDialog = null;
+        });
+        dialog.show();
+        loadReview(dialog, body, conversationRequest("changes"), data -> renderChanges(body, data));
+    }
+
+    private void renderChanges(LinearLayout body, JSONObject data) throws JSONException {
+        JSONArray changes = data.getJSONArray("changes");
+        for (int index = 0; index < changes.length(); index++) {
+            JSONObject change = changes.getJSONObject(index);
+            String changeId = change.getString("change_id");
+            TextView heading = text("Change " + change.getLong("ordinal") + " · " + change.getString("status"), 15);
+            heading.setAccessibilityHeading(true);
+            heading.setTextColor(secondaryTextColor());
+            heading.setPaddingRelative(dp(12), dp(14), dp(12), dp(6));
+            body.addView(heading, matchWrap());
+            ConnectionGroup files = new ConnectionGroup(this);
+            body.addView(files, matchWrap());
+            JSONArray paths = change.getJSONArray("files");
+            for (int file = 0; file < paths.length(); file++) {
+                String path = paths.getString(file);
+                JSONObject request = conversationRequest("diff").put("change_id", changeId).put("path", path);
+                files.action(PhoneIconButton.Kind.FILE, path, () -> showDiff(path, request));
+            }
+        }
+        if (data.getBoolean("truncated")) body.addView(text("Open PeerSpec on your PC for more changes.", 15));
+        else if (changes.length() == 0) body.addView(text("No changes in this conversation.", 16));
+    }
+
+    private void showDiff(String path, JSONObject request) {
+        LinearLayout body = vertical();
+        android.app.Dialog dialog = workspaceDialog("File changes", body);
+        diffDialog = dialog;
+        dialog.setOnDismissListener(closed -> {
+            if (diffDialog == closed) diffDialog = null;
+        });
+        dialog.show();
+        loadReview(dialog, body, request, data -> renderDiff(body, path, data));
+    }
+
+    private void closeReview() {
+        if (diffDialog != null) diffDialog.dismiss();
+        if (changesDialog != null) changesDialog.dismiss();
+    }
+
+    private void renderDiff(LinearLayout body, String path, JSONObject data) throws JSONException {
+        if (!path.equals(data.getString("path"))) throw new JSONException("The file changed. Reopen the comparison.");
+        TextView heading = text(path + " · " + data.getString("kind"), 16);
+        heading.setAccessibilityHeading(true);
+        heading.setPadding(0, 0, 0, dp(12));
+        body.addView(heading, matchWrap());
+        if (data.isNull("diff")) {
+            body.addView(text(data.getString("reason"), 16));
+            return;
+        }
+        TextView lines = text("", 14);
+        lines.setTypeface(Typeface.MONOSPACE);
+        lines.setTextIsSelectable(true);
+        lines.setText(PhoneDiff.colorLines(this, data.getString("diff")));
+        body.addView(lines, matchWrap());
+    }
+
+    private interface ReviewContent { void render(JSONObject data) throws JSONException; }
+
+    private void loadReview(android.app.Dialog dialog, LinearLayout body, JSONObject request, ReviewContent content) {
+        body.removeAllViews();
+        body.addView(text("Loading changes…", 16));
+        PhoneClient.SavedConnection computer = saved;
+        Consumer<Exception> failed = error -> {
+            if (!dialog.isShowing()) return;
+            body.removeAllViews();
+            body.addView(text(safeMessage(error), 16));
+            Button retry = button("Retry");
+            retry.setOnClickListener(v -> loadReview(dialog, body, request, content));
+            body.addView(retry, matchWrapInline());
+        };
+        runScreenWork(() -> client.request(computer, request), response -> {
+            if (!dialog.isShowing()) return;
+            body.removeAllViews();
+            try {
+                content.render(responseData(response));
+            } catch (IOException | JSONException error) {
+                failed.accept(error);
+            }
+        }, failed);
     }
 
     private void leaveThread() {
-        if (currentDocument != null) {
+        if (pendingSubmissions > 0) {
+            android.widget.Toast.makeText(this, "Waiting for the computer…", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (workOrigin != null) {
+            showWork();
+        } else if (currentDocument != null) {
             discussionsLocation = null;
-            showDocument(currentSpecification, currentDocument, currentDocumentTitle, readerOrigin);
+            openReaderDocument(currentSpecification, currentDocument, currentDocumentTitle, readerOrigin, null);
         } else {
             showDiscussions(currentSpecification, currentSpecificationTitle, threadListPosition);
         }
@@ -3099,7 +3538,7 @@ public final class MainActivity extends Activity {
         requestFromSavedComputer(request, response -> {
             try {
                 JSONObject data = responseData(response);
-                String positionKey = spec + ":" + discussion;
+                String positionKey = readingMemoryKey(spec + ":" + discussion);
                 String threadTitle = data.optString("title", title);
                 boolean firstLoad = messageList == null;
                 boolean wasAtLatest = firstLoad ? !discussionPositions.containsKey(positionKey) : isNearLatest();
@@ -3112,7 +3551,6 @@ public final class MainActivity extends Activity {
                 }
                 TranscriptPage snapshot = threadPage(data);
                 renderMessages(data.getJSONArray("messages"), snapshot, olderPage);
-                if (!olderPage) renderPendingQuestion(data.optJSONObject("question"));
                 renderComposer(spec, discussion);
                 if (!olderPage) {
                     latestPage = snapshot;
@@ -3122,7 +3560,14 @@ public final class MainActivity extends Activity {
                 boolean hasMoreOlder = latestPage != null && latestPage.hasUnloadedHistory(olderCursor)
                         && (!olderPage || snapshot.hasMore);
                 updateOlderMessagesButton(spec, discussion, threadTitle, hasMoreOlder);
-                if (!olderPage) updateThreadState(data.getString("status"), data.optJSONObject("agent_activity"));
+                if (!olderPage) {
+                    updateApprovalStatus(data);
+                    stoppableRun = data.isNull("run_id") ? null : data.getString("run_id");
+                    stoppingRun = data.getBoolean("stop_requested") ? stoppableRun : null;
+                    renderPendingQuestion(data.optJSONObject("question"));
+                    updateThreadState(data.getString("status"), data.optJSONObject("agent_activity"));
+                }
+                clearStatusActions();
                 if (!sending) setStatus("Ready");
                 ThreadAnchor anchor = restoringThreadAnchor;
                 if (!olderPage && anchor != null && !messageViews.containsKey(anchor.key())
@@ -3221,6 +3666,7 @@ public final class MainActivity extends Activity {
         final LinearLayout container;
         final TextView text;
         final Long ordinal;
+        final List<MessageImagePreview> attachments = new ArrayList<>();
         long version;
 
         MessageRow(LinearLayout container, TextView text, Long ordinal, long version) {
@@ -3283,11 +3729,30 @@ public final class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 LinearLayout.LayoutParams params = matchWrap();
                 params.setMargins(0, 0, 0, dp(12));
-                messageViews.put(key, new MessageRow(messageRow, row, ordinal, version));
+                existing = new MessageRow(messageRow, row, ordinal, version);
+                messageViews.put(key, existing);
                 messageList.addView(messageRow, insertionIndex(ordinal, olderPage), params);
             } else if (version >= existing.version) {
                 if (!body.contentEquals(existing.text.getText())) existing.text.setText(body);
                 existing.version = version;
+            } else {
+                continue;
+            }
+            JSONArray attachments = withdrawn ? null : message.optJSONArray("attachments");
+            int count = attachments == null ? 0 : attachments.length();
+            LinearLayout column = (LinearLayout) existing.text.getParent();
+            while (existing.attachments.size() > count) {
+                column.removeView(existing.attachments.remove(existing.attachments.size() - 1));
+            }
+            for (int index = 0; index < count; index++) {
+                if (index == existing.attachments.size()) {
+                    MessageImagePreview preview = new MessageImagePreview(this, readerImages,
+                            MessageImagePreview.source(client, saved, currentSpecification, currentDiscussion),
+                            message.optString("id", "").trim());
+                    column.addView(preview, matchWrapInline());
+                    existing.attachments.add(preview);
+                }
+                existing.attachments.get(index).bind(attachments.getJSONObject(index), false);
             }
         }
         messageViews.entrySet().removeIf(entry -> {
@@ -3298,15 +3763,17 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private QuestionScope questionScope() {
+        return saved == null || currentSpecification == null || currentDiscussion == null ? null
+                : new QuestionScope(saved.hostPin, currentSpecification, currentDiscussion);
+    }
+
     private void renderPendingQuestion(JSONObject wire) throws JSONException {
-        if (wire == null) {
-            clearPendingQuestion();
-            return;
-        }
-        if (wire.has("approval")) {
-            // Approvals are deliberately a PC-only control. The host omits them, but keep this
-            // check at the presentation boundary if an older or incompatible host sends one.
-            renderPendingQuestion(null);
+        QuestionScope scope = questionScope();
+        if (scope == null || wire == null || wire.has("approval")) {
+            // The host omits approvals and secret answers. Never retain or present them here.
+            questionDrafts.remove(scope);
+            detachPendingQuestion();
             return;
         }
         String runId = wire.getString("run_id");
@@ -3350,18 +3817,37 @@ public final class MainActivity extends Activity {
                     rawQuestion.optBoolean("is_other", false),
                     options));
         }
-        boolean sameRequest = pendingQuestion != null
-                && pendingQuestion.isSameRequest(runId, requestId, revision);
-        if (!sameRequest) {
-            pendingQuestion = new PendingQuestion(runId, requestId, revision, questions);
-            pendingQuestionFailure = null;
-            answeringQuestion = false;
+        if (scope.equals(pendingQuestionScope) && pendingQuestion.isSameRequest(runId, requestId, revision)) {
+            // A turn can finish while its asynchronous question stays open. Keep keyboard focus.
+            String heading = questionHeading();
+            if (!heading.contentEquals(pendingQuestionHeading.getText())) pendingQuestionHeading.setText(heading);
+            return;
         }
-        if (sameRequest && pendingQuestionPanel.getVisibility() == View.VISIBLE) return;
+        PendingQuestion draft = questionDrafts.get(scope);
+        if (draft != null && !draft.isSameRequest(runId, requestId, revision)) {
+            questionDrafts.remove(scope);
+            draft = null;
+        }
+        pendingQuestionScope = scope;
+        pendingQuestion = draft != null ? draft : new PendingQuestion(runId, requestId, revision, questions);
+        pendingQuestionFailure = null;
+        answeringQuestion = false;
         renderPendingQuestionView(null);
     }
 
-    private void clearPendingQuestion() {
+    private String questionHeading() {
+        return pendingQuestion.runId.equals(stoppableRun)
+                ? "Your agent has a question" : "Question from an earlier run";
+    }
+
+    private void rememberQuestionAnswer() {
+        questionDrafts.put(pendingQuestionScope, pendingQuestion);
+        pendingQuestionFailure = null;
+    }
+
+    private void detachPendingQuestion() {
+        pendingQuestionHeading = null;
+        pendingQuestionScope = null;
         pendingQuestion = null;
         pendingQuestionFailure = null;
         answeringQuestion = false;
@@ -3375,7 +3861,8 @@ public final class MainActivity extends Activity {
         pendingQuestionDock.removeAllViews();
         pendingQuestionPanel.setVisibility(View.VISIBLE);
 
-        TextView heading = text("Your agent has a question", 16);
+        TextView heading = text(questionHeading(), 16);
+        pendingQuestionHeading = heading;
         heading.setTextColor(primaryTextColor());
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setPadding(dp(14), dp(10), dp(14), dp(4));
@@ -3406,9 +3893,9 @@ public final class MainActivity extends Activity {
                 choice.setChecked(values.size() == 1 && option.label.equals(values.get(0)));
                 choice.setEnabled(!answeringQuestion);
                 choice.setOnClickListener(view -> {
-                    if (question != pendingQuestion || answeringQuestion) return;
+                    if (pendingQuestionHeading != heading || answeringQuestion) return;
                     question.choose(item, option.label);
-                    pendingQuestionFailure = null;
+                    rememberQuestionAnswer();
                     renderPendingQuestionView(null);
                 });
                 pendingQuestionDock.addView(choice, matchWrap());
@@ -3417,6 +3904,8 @@ public final class MainActivity extends Activity {
             boolean hasOtherAnswer = !values.isEmpty() && (item.options.isEmpty() || !item.offers(values.get(0)));
             if (item.options.isEmpty() || (item.allowsOther && hasOtherAnswer)) {
                 EditText answer = edit(item.options.isEmpty() ? "Your answer" : "Other answer", true);
+                answer.setSaveEnabled(false);
+                answer.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
                 answer.setMinLines(1);
                 answer.setMaxLines(4);
                 answer.setFilters(new InputFilter[]{utf8LengthFilter(PendingQuestion.MAX_ANSWER_BYTES)});
@@ -3427,9 +3916,9 @@ public final class MainActivity extends Activity {
                 answer.addTextChangedListener(new TextWatcher() {
                     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
                     @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                        if (question != pendingQuestion || answeringQuestion) return;
+                        if (pendingQuestionHeading != heading || answeringQuestion) return;
                         question.setOther(item, s.toString());
-                        pendingQuestionFailure = null;
+                        rememberQuestionAnswer();
                         pendingQuestionSubmit.setEnabled(question.canSubmit());
                     }
                     @Override public void afterTextChanged(Editable s) { }
@@ -3450,9 +3939,9 @@ public final class MainActivity extends Activity {
                 other.setContentDescription("Answer something else");
                 other.setEnabled(!answeringQuestion);
                 other.setOnClickListener(view -> {
-                    if (question != pendingQuestion || answeringQuestion) return;
+                    if (pendingQuestionHeading != heading || answeringQuestion) return;
                     question.setOther(item, "");
-                    pendingQuestionFailure = null;
+                    rememberQuestionAnswer();
                     renderPendingQuestionView(item);
                 });
                 pendingQuestionDock.addView(other, matchWrap());
@@ -3473,7 +3962,7 @@ public final class MainActivity extends Activity {
     private void sendPendingQuestion() {
         PendingQuestion submitted = pendingQuestion;
         if (submitted == null || answeringQuestion || !submitted.canSubmit()
-                || currentSpecification == null || currentDiscussion == null || saved == null) {
+                || !pendingQuestionScope.equals(questionScope())) {
             return;
         }
         JSONObject request = new JSONObject();
@@ -3503,22 +3992,23 @@ public final class MainActivity extends Activity {
         renderPendingQuestionView(null);
         setStatus("Sending answer…");
         PhoneClient.SavedConnection target = saved;
-        runRequestWithFailure(() -> client.request(target, request), response -> {
+        runSubmission(() -> client.request(target, request), response -> {
             try {
                 responseData(response);
                 finishQuestionSubmission(submitted, null);
             } catch (IOException error) {
                 finishQuestionSubmission(submitted, safeMessage(error));
             }
-        }, error -> finishQuestionSubmission(submitted,
-                "Couldn’t send the answer. Check the PC connection, then tap Send answers to retry."));
+        }, error -> finishQuestionSubmission(submitted, error instanceof PhoneRequestFrame.TooLarge
+                ? error.getMessage() : "Couldn’t send the answer. Check the PC connection, then tap Send answers to retry."));
     }
 
     private void finishQuestionSubmission(PendingQuestion submitted, String message) {
         // A thread poll can already have shown a different question while this reply was in transit.
         if (pendingQuestion != submitted) return;
         if (message == null) {
-            clearPendingQuestion();
+            questionDrafts.remove(pendingQuestionScope);
+            detachPendingQuestion();
             requestThread(currentSpecification, currentDiscussion, visibleToolbarTitle("Conversation"), false);
             return;
         }
@@ -3560,17 +4050,43 @@ public final class MainActivity extends Activity {
         threadStateView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         threadStateView.setVisibility(View.GONE);
         composerDock.addView(threadStateView, matchWrap());
+        approvalNotice = text("Turn off command auto-approval on your PC to send to your agent.", 14);
+        approvalNotice.setPadding(dp(14), dp(6), dp(14), 0);
+        approvalNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        approvalNotice.setVisibility(View.GONE);
+        composerDock.addView(approvalNotice, matchWrap());
         composerFailureView = text("", 13);
         composerFailureView.setPadding(dp(14), dp(6), dp(14), 0);
         composerFailureView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         composerFailureView.setVisibility(View.GONE);
         composerDock.addView(composerFailureView, matchWrap());
         final String draftKey = draftKey(spec, discussion);
+        PhoneIconButton attach = composerImages.bind(draftKey, composerDock);
+        attach.setTooltipText("Add attachment");
         composerMode = ComposerMode.restored(getPreferences(MODE_PRIVATE).getInt("mode:" + draftKey, 0));
         chatAvailable = true;
         editingAllowed = true;
         composerOptionsLoaded = false;
-        composerView = edit("Message your agent…", true);
+        composerView = new EditText(this) {
+            @Override public boolean onTextContextMenuItem(int id) {
+                if (id == android.R.id.paste && pasteImage()) return true;
+                return super.onTextContextMenuItem(id);
+            }
+
+            @Override public boolean onKeyShortcut(int keyCode, android.view.KeyEvent event) {
+                if (keyCode == android.view.KeyEvent.KEYCODE_V && event.hasModifiers(android.view.KeyEvent.META_CTRL_ON)
+                        && pasteImage()) return true;
+                return super.onKeyShortcut(keyCode, event);
+            }
+
+            private boolean pasteImage() {
+                return android.os.Build.VERSION.SDK_INT < 31 && composerInstance == composerGeneration
+                        && !sending && composerImages.pasteImage();
+            }
+        };
+        composerImages.enableImagePaste(composerView);
+        composerView.setTextSize(16);
+        composerView.setSingleLine(false);
         String draft = getPreferences(MODE_PRIVATE).getString(draftKey, "");
         boolean samePendingTarget = discussion == null && draftKey.equals(pendingComposerTargetKey);
         boolean hasPendingContext = samePendingTarget
@@ -3596,8 +4112,27 @@ public final class MainActivity extends Activity {
             pendingComposerDocumentPath = null;
             pendingComposerTargetKey = null;
         }
-        composerDocumentPath = discussion == null && currentDocument != null
+        composerDocumentPath = discussion == null
                 ? getPreferences(MODE_PRIVATE).getString(contextKey, null) : null;
+        if (composerDocumentPath != null) {
+            composerContext = new LinearLayout(this);
+            composerContext.setGravity(Gravity.CENTER_VERTICAL);
+            TextView context = text("Agent context · " + composerDocumentPath, 13);
+            context.setPadding(dp(12), dp(4), dp(12), 0);
+            context.setMaxLines(2);
+            context.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            composerContext.addView(context, new LinearLayout.LayoutParams(0, -2, 1f));
+            PhoneIconButton remove = new PhoneIconButton(this, PhoneIconButton.Kind.CANCEL,
+                    "Remove document context", secondaryTextColor());
+            remove.setOnClickListener(v -> {
+                if (sending || composerInstance != composerGeneration) return;
+                getPreferences(MODE_PRIVATE).edit().remove(contextKey).apply();
+                composerDocumentPath = null;
+                composerContext.setVisibility(View.GONE);
+            });
+            composerContext.addView(remove, dp(48), dp(48));
+            composerDock.addView(composerContext, matchWrap());
+        }
         composerView.setText(draft);
         composerView.setMinLines(1);
         composerView.setMaxLines(5);
@@ -3617,24 +4152,23 @@ public final class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().putString(draftKey, draft).apply();
         composerDock.addView(composerView, matchWrap());
 
-        messageModeButton = inlineButton(secondaryTextColor());
+        messageModeButton = inlineButton(primaryTextColor());
         messageModeButton.setOnClickListener(v -> showMessageModes(draftKey));
-        Button modelButton = inlineButton(primaryTextColor());
-        modelButton.setMaxWidth(dp(156));
+        Button modelButton = inlineButton(secondaryTextColor());
         modelPicker = new ComposerModelPicker(this, getPreferences(MODE_PRIVATE), draftKey,
                 modelButton, () -> {
                     if (composerInstance == composerGeneration) updateSendButton();
                 });
         modelButton.setOnClickListener(v -> refreshComposerOptions(spec, discussion, true));
         sendButton = new PhoneIconButton(
-                this, PhoneIconButton.Kind.SEND, "Send request", accentColor());
+                this, PhoneIconButton.Kind.SEND, "Send request", getColor(R.color.phone_surface));
         sendButton.setOnClickListener(v -> sendMessage(spec, discussion, composerView));
         microphoneButton = new PhoneIconButton(this, PhoneIconButton.Kind.DICTATE, "Dictate", secondaryTextColor());
         PhoneIconButton cancel = new PhoneIconButton(this, PhoneIconButton.Kind.CANCEL,
                 "Cancel dictation", secondaryTextColor());
         PhoneIconButton stop = new PhoneIconButton(this, PhoneIconButton.Kind.STOP,
                 "Stop dictation and keep the text", accentColor());
-        ComposerFooter footer = new ComposerFooter(this, microphoneButton, modelButton, messageModeButton,
+        ComposerFooter footer = new ComposerFooter(this, attach, microphoneButton, modelButton, messageModeButton,
                 sendButton, cancel, stop);
         dictation = new ComposerDictation(this, composerView, this::showComposerFailure,
                 phase -> {
@@ -3643,6 +4177,11 @@ public final class MainActivity extends Activity {
                 }, footer::showSoundLevel);
         cancel.setOnClickListener(v -> dictation.discard());
         stop.setOnClickListener(v -> dictation.finish());
+        microphoneButton.setTooltipText("Dictate · Hold to choose language");
+        microphoneButton.setOnLongClickListener(v -> {
+            if (!sending && microphonePermissionOwner == null) dictation.chooseLanguage(v);
+            return true;
+        });
         microphoneButton.setOnClickListener(v -> {
             if (sending || microphonePermissionOwner != null) return;
             clearComposerFailure();
@@ -3709,6 +4248,7 @@ public final class MainActivity extends Activity {
                     if (composerInstance != composerGeneration || modelPicker == null
                             || composerView == null) return;
                     composerOptionsLoaded = true;
+                    updateApprovalStatus(options);
                     chatAvailable = options.optBoolean("chat_available", false);
                     editingAllowed = options.isNull("editing_allowed") || options.optBoolean("editing_allowed");
                     if (!editingAllowed && composerMode == ComposerMode.REQUEST_EDIT) {
@@ -3717,16 +4257,22 @@ public final class MainActivity extends Activity {
                                 composerMode.stored).apply();
                     }
                     boolean chatUnavailable = !chatAvailable && composerMode == ComposerMode.CHAT;
-                    if (chatUnavailable) {
-                        composerMode = ComposerMode.ANSWER_ONLY;
-                        getPreferences(MODE_PRIVATE).edit().putInt("mode:" + draftKey(spec, discussion),
-                                composerMode.stored).apply();
-                    }
                     updateComposerControls();
                     if (chatUnavailable) {
                         showComposerFailure("Update PeerSpec on your PC to send to Chat from this phone.");
                     }
                 }, openPicker);
+    }
+
+    private void updateApprovalStatus(JSONObject data) {
+        Boolean next = data.opt("commands_allowed") instanceof Boolean value ? value : null;
+        if (Objects.equals(commandsAllowed, next)) return;
+        commandsAllowed = next;
+        updateComposerControls();
+    }
+
+    private boolean agentBlocked() {
+        return composerMode != ComposerMode.CHAT && Boolean.TRUE.equals(commandsAllowed);
     }
 
     private void showMessageModes(String draftKey) {
@@ -3747,6 +4293,16 @@ public final class MainActivity extends Activity {
                                 ? ComposerMode.REQUEST_EDIT : ComposerMode.ANSWER_ONLY, draftKey);
                         return true;
                     });
+            String policy = commandsAllowed == null ? "Approvals on PC"
+                    : commandsAllowed ? "Auto-approval on · PC" : "Auto-approval off · PC";
+            menu.add(3, 4, 3, policy).setOnMenuItemClickListener(item -> {
+                String detail = Boolean.TRUE.equals(commandsAllowed)
+                        ? "Turn off command auto-approval in this discussion on your PC. You can still send to Chat."
+                        : "Commands that need approval must be reviewed on your PC. Phone requests can’t use auto-approval.";
+                new android.app.AlertDialog.Builder(this).setTitle("Command approvals")
+                        .setMessage(detail).setPositiveButton("OK", null).show();
+                return true;
+            });
         }
         popup.show();
     }
@@ -3772,6 +4328,10 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean chat = composerMode == ComposerMode.CHAT;
+        approvalNotice.setVisibility(agentBlocked() ? View.VISIBLE : View.GONE);
+        if (composerContext != null) {
+            composerContext.setVisibility(chat || composerDocumentPath == null ? View.GONE : View.VISIBLE);
+        }
         messageModeButton.setText(composerMode.label);
         messageModeButton.setContentDescription("Send to " + composerMode.label
                 + (composerMode == ComposerMode.ANSWER_ONLY ? ", answer only" : ""));
@@ -3780,6 +4340,7 @@ public final class MainActivity extends Activity {
         modelPicker.setVisible(!chat);
         modelPicker.setEnabled(!sending);
         if (microphoneButton != null) microphoneButton.setEnabled(!sending);
+        composerImages.setSending(sending);
         updateSendButton();
     }
 
@@ -3802,22 +4363,38 @@ public final class MainActivity extends Activity {
             updateSendButton();
             return;
         }
+        String messageError = PhoneText.messageError(body);
+        if (messageError != null) {
+            showComposerFailure(messageError);
+            return;
+        }
         String key = draftKey(spec, discussion);
         ComposerMode operation = composerMode;
         ComposerModelChoice choice = operation == ComposerMode.CHAT ? null : modelPicker.pending();
         String documentPath = discussion == null && operation != ComposerMode.CHAT
                 ? composerDocumentPath : null;
         long sendGeneration = screenGeneration;
-        String payload = ComposerModelChoice.retryPayload(operation.wire, body, choice, documentPath);
-        String requestId = payload.equals(getPreferences(MODE_PRIVATE).getString("payload:" + key, null))
+        List<ChatAttachment> attachments = composerImages.selected();
+        StringJoiner revisions = new StringJoiner(",");
+        for (ChatAttachment part : attachments) {
+            String name = part.name();
+            revisions.add(name == null ? part.revision() : part.revision() + ":" + name.length() + ":" + name);
+        }
+        String payload = ComposerModelChoice.retryPayload(operation.wire, body, choice, documentPath,
+                attachments.isEmpty() ? null : revisions.toString());
+        String prior = getPreferences(MODE_PRIVATE).getString("payload:" + key, null);
+        // Keep a pre-upgrade retry bound to its original ID. The PC validates the entire submission.
+        boolean legacy = attachments.isEmpty() && ComposerModelChoice.retryPayload(operation.wire, body, choice, documentPath)
+                .equals(prior);
+        String requestId = payload.equals(prior) || legacy
                 ? getPreferences(MODE_PRIVATE).getString(requestKey(key), null) : null;
-        if (requestId == null) {
-            requestId = UUID.randomUUID().toString();
-            if (!getPreferences(MODE_PRIVATE).edit().putString(requestKey(key), requestId)
-                    .putString("payload:" + key, payload).commit()) {
-                showComposerFailure("Could not save this draft for a safe retry.");
-                return;
-            }
+        if (requestId == null) requestId = UUID.randomUUID().toString();
+        // A failed commit can still update Android's in-memory map. Check the disk write
+        // on every attempt before relying on the receipt across a process restart.
+        if (!getPreferences(MODE_PRIVATE).edit().putString(requestKey(key), requestId)
+                .putString("payload:" + key, payload).commit()) {
+            showComposerFailure("Could not save this draft for a safe retry.");
+            return;
         }
         JSONObject request = new JSONObject();
         try {
@@ -3838,7 +4415,7 @@ public final class MainActivity extends Activity {
         setSending(true);
         setStatus("Sending…");
         PhoneClient.SavedConnection target = saved;
-        runRequestWithFailure(() -> client.request(target, request), response -> {
+        runSubmission(() -> client.send(target, request, attachments), response -> {
             if (sendGeneration != screenGeneration) return;
             try {
                 JSONObject data = responseData(response);
@@ -3849,6 +4426,7 @@ public final class MainActivity extends Activity {
                 android.content.SharedPreferences.Editor cleanup = getPreferences(MODE_PRIVATE).edit()
                         .remove(key).remove(requestKey(key)).remove("payload:" + key)
                         .remove(documentContextKey(key));
+                if (!attachments.isEmpty()) composerImages.clearAfterSend(cleanup);
                 if (operation != ComposerMode.CHAT || discussion == null) modelPicker.clearAfterSend(cleanup);
                 if (discussion == null) {
                     cleanup.remove("mode:" + key).putInt("mode:" + draftKey(spec, newDiscussion), operation.stored);
@@ -3863,8 +4441,8 @@ public final class MainActivity extends Activity {
                     requestThread(spec, discussion, visibleToolbarTitle("Conversation"), false);
                 }
             } catch (IOException error) {
-                String message = operation == ComposerMode.CHAT && "invalid request".equals(error.getMessage())
-                        ? "Update PeerSpec on your PC to send to Chat from this phone."
+                String message = "invalid request".equals(error.getMessage())
+                        ? "The PC rejected this message. Check the text and attachments."
                         : safeMessage(error);
                 sendFailed(spec, discussion, message);
             } catch (JSONException error) {
@@ -3872,8 +4450,8 @@ public final class MainActivity extends Activity {
             }
         }, error -> {
             if (sendGeneration == screenGeneration) {
-                sendFailed(spec, discussion,
-                        "Couldn’t confirm delivery. Check the PC connection, then tap Send to retry safely.");
+                sendFailed(spec, discussion, error instanceof PhoneRequestFrame.TooLarge
+                        ? error.getMessage() : "Couldn’t confirm delivery. Check the PC connection, then tap Send to retry safely.");
             }
         });
     }
@@ -3902,7 +4480,6 @@ public final class MainActivity extends Activity {
 
     private void setSending(boolean value) {
         sending = value;
-        workbenchTabs.setNavigationEnabled(!value);
         if (composerView != null) composerView.setEnabled(!value);
         if (messageModeButton != null) updateComposerControls();
     }
@@ -3915,6 +4492,7 @@ public final class MainActivity extends Activity {
 
     private boolean canSend(CharSequence draft) {
         if (draft == null || sending || saved == null || modelPicker == null) return false;
+        if (agentBlocked() || composerImages.blocksSend()) return false;
         if (dictation != null && dictation.active()) return false;
         if (composerMode == ComposerMode.CHAT ? !chatAvailable : modelPicker.blocksSend()) return false;
         for (int i = 0; i < draft.length(); i++) {
@@ -3936,26 +4514,16 @@ public final class MainActivity extends Activity {
     private void updateThreadState(String runStatus, JSONObject activity) {
         String phase = activity == null ? "" : activity.optString("phase");
         String provider = activity == null ? "" : activity.optString("provider");
-        String message = pendingQuestion != null && !"waiting_for_approval".equals(phase)
-                ? ""
-                : switch (phase) {
-                    case "queued" -> "Queued";
-                    case "preparing" -> "Preparing…";
-                    case "running" -> "Working…";
-                    case "applying" -> "Applying changes…";
-                    case "retrying" -> "Retrying…";
-                    case "failed" -> "Agent failed · See run details on your computer";
-                    case "stopped" -> "Agent stopped";
-                    case "interrupted" -> "Agent interrupted";
-                    case "waiting_for_approval" -> "Approve your agent’s request on your PC";
-                    case "waiting_for_answer" -> "Answer your agent’s question on your PC";
-                    default -> switch (runStatus) {
-                        case "waiting_on_pc" -> "Waiting for you on your PC";
-                        case "working" -> "Working…";
-                        case "resolved" -> "Resolved";
-                        default -> "";
-                    };
-                };
+        String message = AgentWork.phaseLabel(phase);
+        if (stoppingRun != null) message = "Stopping…";
+        else if (pendingQuestion != null && pendingQuestion.runId.equals(stoppableRun)
+                && "waiting_for_answer".equals(phase)) message = "";
+        else if (message.isEmpty()) message = switch (runStatus) {
+            case "waiting_on_pc" -> "Waiting for you on your PC";
+            case "working" -> "Working…";
+            case "resolved" -> "Resolved";
+            default -> "";
+        };
         if (!message.isEmpty() && !provider.isEmpty()) message += " · " + provider;
         if (!message.contentEquals(threadStateView.getText())) {
             threadStateView.setText(message);
@@ -3971,6 +4539,25 @@ public final class MainActivity extends Activity {
 
     private void runRequest(Callable<JSONObject> request, Consumer<JSONObject> success, Runnable retry) {
         runRequestWithFailure(request, success, error -> showError(error, retry));
+    }
+
+    // A queued write must reach the PC before navigation invalidates this screen's network work.
+    private void runSubmission(Callable<JSONObject> request, Consumer<JSONObject> success,
+            Consumer<Exception> failure) {
+        pendingSubmissions++;
+        workbenchTabs.setNavigationEnabled(false);
+        runRequestWithFailure(request, response -> {
+            submissionFinished();
+            success.accept(response);
+        }, error -> {
+            submissionFinished();
+            failure.accept(error);
+        });
+    }
+
+    private void submissionFinished() {
+        pendingSubmissions--;
+        workbenchTabs.setNavigationEnabled(pendingSubmissions == 0);
     }
 
     private void runRequestWithFailure(Callable<JSONObject> request, Consumer<JSONObject> success,
@@ -4008,8 +4595,13 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private static final class PhoneLimit extends IOException {
+        PhoneLimit() { super("This exceeds the phone’s size limit. Open it on your PC."); }
+    }
+
     private JSONObject responseData(JSONObject response) throws IOException {
         if (!response.optBoolean("ok", false)) {
+            if ("limit reached".equals(response.optString("error"))) throw new PhoneLimit();
             throw new IOException(response.optString("error", "The computer rejected the request."));
         }
         JSONObject data = response.optJSONObject("data");
@@ -4021,12 +4613,20 @@ public final class MainActivity extends Activity {
 
     private void showError(Exception error, Runnable retry) {
         closeDesignPreview();
-        connectionState = Connection.ERROR;
+        closeReview();
+        if (error instanceof PhoneLimit) {
+            connectionState = Connection.ONLINE;
+            cancelReconnect();
+            stopDiscovery();
+        } else {
+            connectionState = Connection.ERROR;
+        }
         setStatus(safeMessage(error));
         clearStatusActions();
         TextView detail = text(safeMessage(error), 14);
         detail.setPadding(dp(8), dp(8), dp(8), dp(8));
         statusActions.addView(detail, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (error instanceof PhoneLimit) return;
         if (retry != null) {
             Button retryButton = button("Retry");
             retryButton.setOnClickListener(v -> {
@@ -4067,10 +4667,16 @@ public final class MainActivity extends Activity {
     }
 
     private void showUnpairedHome() {
-        // Drafts are intentionally keyed by the approved host pin and remain available if this
+        if (saved != null) {
+            computerLocations.remove(saved.hostPin);
+            questionDrafts.keySet().removeIf(scope -> scope.pcPin().equals(saved.hostPin));
+        }
+        // Composer drafts are keyed by the approved host pin and remain available if this
         // computer is paired again. Forgetting a connection must not destroy work in progress.
-        readingPositions.clear();
-        discussionPositions.clear();
+        if (saved != null) {
+            readingPositions.keySet().removeIf(key -> key.startsWith(saved.hostPin + ":"));
+            discussionPositions.keySet().removeIf(key -> key.startsWith(saved.hostPin + ":"));
+        }
         saved = null;
         pendingUnpair = null;
         computerPaused = false;
@@ -4095,8 +4701,11 @@ public final class MainActivity extends Activity {
     private void schedulePoll(Runnable action, long delayMs) {
         cancelPolling();
         delayedPoll = () -> { delayedPoll = null; action.run(); };
-        boolean explicitPairing = page == Page.PAIR || page == Page.PAIR_RECOVERY || page == Page.LINK;
-        if (pollingActive && (!computerPaused || explicitPairing)) main.postDelayed(delayedPoll, delayMs);
+        if (pollingActive && canPoll()) main.postDelayed(delayedPoll, delayMs);
+    }
+
+    private boolean canPoll() {
+        return !computerPaused || page == Page.PAIR || page == Page.PAIR_RECOVERY || page == Page.LINK;
     }
 
     private void cancelPolling() {
@@ -4149,7 +4758,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isReadOnlyPage() {
-        return page.catalog()
+        return page.catalog() || page == Page.WORK
                 || page == Page.SPECIFICATION
                 || page == Page.DOCUMENT
                 || page == Page.DISCUSSIONS
@@ -4166,6 +4775,9 @@ public final class MainActivity extends Activity {
             case CATALOG:
             case DISCUSSION_CATALOG:
                 loadCatalog();
+                break;
+            case WORK:
+                loadWork();
                 break;
             case SPECIFICATION:
                 showSpecification(currentSpecification,
@@ -4274,12 +4886,17 @@ public final class MainActivity extends Activity {
         displayedCatalog = null;
         catalogGroups = null;
         catalogRecent = null;
+        workEntry = null;
+        activeWork = null;
+        stoppableRun = stoppingRun = null;
+        closeReview();
         catalogEmpty = null;
         // A failed automatic read can rebuild this screen. Keep its retry budget across redraws.
         removePendingReconnect();
         clearStatusActions();
         sending = false;
         sendButton = null;
+        composerImages.unbind();
         screen.removeAllViews();
         pairingAddress = null;
         pairingHeading = null;
@@ -4287,19 +4904,24 @@ public final class MainActivity extends Activity {
         pairingLinkInput = null;
         composerDock.removeAllViews();
         composerDock.setVisibility(View.GONE);
-        clearPendingQuestion();
+        detachPendingQuestion();
         threadStateView = null;
+        commandsAllowed = null;
+        approvalNotice = null;
         composerFailureView = null;
         messageModeButton = null;
         composerOptionsLoaded = false;
         documentView = null;
         messageList = null;
+        latestMessage = null;
         messageViews.clear();
         moreMessagesButton = null;
         latestPage = null;
         olderCursor = 0;
         composerView = null;
         composerDocumentPath = null;
+        composerContext = null;
+        pendingSubmissions = 0;
         loadedDocumentRevision = null;
         markdownReader = null;
     }
@@ -4310,20 +4932,17 @@ public final class MainActivity extends Activity {
         if (connectionDot == null) return;
         switch (connectionState) {
             case ONLINE:
-                connectionDot.setIndicator(accentColor(), false);
-                connectionDot.setContentDescription("Computer connected. Connection details");
+                connectionDot.setIndicator(connectionState, accentColor(), "Computer connected. Connection details");
                 break;
             case CONNECTING:
-                connectionDot.setIndicator(accentColor(), true);
-                connectionDot.setContentDescription("Connecting. Connection details");
+                connectionDot.setIndicator(connectionState, accentColor(), "Connecting. Connection details");
                 break;
             case ERROR:
-                connectionDot.setIndicator(isDarkMode() ? 0xFFFF9F89 : 0xFFAC3924, false);
-                connectionDot.setContentDescription("Computer needs attention. Connection details");
+                connectionDot.setIndicator(connectionState, isDarkMode() ? 0xFFFF9F89 : 0xFFAC3924,
+                        "Computer needs attention. Connection details");
                 break;
             case IDLE:
-                connectionDot.setIndicator(secondaryTextColor(), false);
-                connectionDot.setContentDescription("Computer disconnected. Connection details");
+                connectionDot.setIndicator(connectionState, secondaryTextColor(), "Computer disconnected. Connection details");
                 break;
         }
     }
@@ -4535,10 +5154,6 @@ public final class MainActivity extends Activity {
         String path = documentPath == null ? "" : documentPath.trim();
         pendingComposerText = context.isEmpty() ? null : context;
         pendingComposerDocumentPath = path.isEmpty() ? null : path;
-        if (pendingComposerDocumentPath == null && currentSpecification != null && saved != null) {
-            getPreferences(MODE_PRIVATE).edit()
-                    .remove(documentContextKey(draftKey(currentSpecification, null))).apply();
-        }
         pendingComposerTargetKey = pendingComposerText == null && pendingComposerDocumentPath == null
                 ? null : draftKey(currentSpecification, null);
         showThread(currentSpecification, null, title, null);

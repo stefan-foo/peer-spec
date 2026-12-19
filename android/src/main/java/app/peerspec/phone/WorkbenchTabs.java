@@ -3,22 +3,23 @@ package app.peerspec.phone;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 
-/** Presents the two paired-workbench destinations. The activity owns their routes and Back behavior. */
+/** Workbench destinations and the paired computer switcher. The activity owns routes and Back. */
 final class WorkbenchTabs extends LinearLayout {
     private static final int[][] SELECTION = {{android.R.attr.state_selected}, {}};
 
-    private final Button specificationsTab;
-    private final Button discussionsTab;
+    private final ImageButton specificationsTab;
+    private final ImageButton discussionsTab;
+    private final ImageButton computers;
 
-    WorkbenchTabs(Context context, Runnable specifications, Runnable discussions) {
+    WorkbenchTabs(Context context, Runnable specifications, Runnable discussions, Runnable switchComputer) {
         super(context);
         setOrientation(HORIZONTAL);
         setBaselineAligned(false);
@@ -27,7 +28,13 @@ final class WorkbenchTabs extends LinearLayout {
                 context.getColor(R.color.phone_accent), context.getColor(R.color.phone_text_secondary)});
         specificationsTab = addTab("Specifications", R.drawable.nav_specifications, ink, specifications);
         discussionsTab = addTab("Discussions", R.drawable.nav_discussions, ink, discussions);
+        computers = addTab("Computers", R.drawable.nav_computers, ink, switchComputer);
+        showComputers(false);
         select(false);
+    }
+
+    void showComputers(boolean visible) {
+        computers.setVisibility(visible ? VISIBLE : GONE);
     }
 
     void select(boolean discussions) {
@@ -38,46 +45,19 @@ final class WorkbenchTabs extends LinearLayout {
     void setNavigationEnabled(boolean enabled) {
         specificationsTab.setEnabled(enabled);
         discussionsTab.setEnabled(enabled);
+        computers.setEnabled(enabled);
         setAlpha(enabled ? 1f : 0.5f);
     }
 
-    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
-            int half = (MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight()) / 2;
-            boolean compact = !fits(specificationsTab, half) || !fits(discussionsTab, half);
-            label(specificationsTab, compact ? "Specs" : "Specifications");
-            label(discussionsTab, compact ? "Chats" : "Discussions");
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-    }
-
-    private boolean fits(Button tab, int slot) {
-        LayoutParams frame = (LayoutParams) tab.getLayoutParams();
-        int width = slot - frame.leftMargin - frame.rightMargin - tab.getPaddingLeft() - tab.getPaddingRight();
-        return tab.getPaint().measureText(tab.getContentDescription().toString()) <= width;
-    }
-
-    private void label(Button tab, String text) {
-        if (!text.contentEquals(tab.getText())) tab.setText(text);
-    }
-
-    private Button addTab(String label, int icon, ColorStateList ink, Runnable navigate) {
+    private ImageButton addTab(String label, int icon, ColorStateList ink, Runnable navigate) {
         Context context = getContext();
-        Button tab = new Button(context, null, android.R.attr.borderlessButtonStyle);
-        tab.setAllCaps(false);
-        tab.setText(label);
+        ImageButton tab = new ImageButton(context);
         tab.setContentDescription(label);
         tab.setTooltipText(label);
-        tab.setTextSize(13);
-        tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tab.setTextColor(ink);
-        tab.setSingleLine(false);
-        tab.setIncludeFontPadding(false);
-        tab.setGravity(Gravity.CENTER);
-        tab.setMinHeight(dp(52));
-        tab.setMinWidth(dp(48));
-        tab.setPaddingRelative(dp(4), dp(5), dp(4), dp(5));
-        tab.setCompoundDrawablePadding(dp(3));
+        tab.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        tab.setPadding(0, dp(12), 0, dp(12));
+        tab.setImageResource(icon);
+        tab.setImageTintList(ink);
 
         GradientDrawable indicator = new GradientDrawable();
         indicator.setCornerRadius(dp(20));
@@ -88,13 +68,13 @@ final class WorkbenchTabs extends LinearLayout {
         mask.setColor(Color.WHITE);
         android.util.TypedValue highlight = new android.util.TypedValue();
         context.getTheme().resolveAttribute(android.R.attr.colorControlHighlight, highlight, true);
-        tab.setBackground(new RippleDrawable(ColorStateList.valueOf(highlight.data), indicator, mask));
-        Drawable glyph = context.getDrawable(icon).mutate();
-        glyph.setTintList(ink);
-        glyph.setBounds(0, 0, dp(20), dp(20));
-        tab.setCompoundDrawables(null, glyph, null, null);
+        LayerDrawable background = new LayerDrawable(new Drawable[]{
+                new RippleDrawable(ColorStateList.valueOf(highlight.data), indicator, mask)});
+        background.setLayerSize(0, dp(64), dp(36));
+        background.setLayerGravity(0, Gravity.CENTER);
+        tab.setBackground(background);
         tab.setOnClickListener(view -> navigate.run());
-        LayoutParams position = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        LayoutParams position = new LayoutParams(0, dp(48), 1f);
         position.setMargins(dp(2), 0, dp(2), 0);
         addView(tab, position);
         return tab;

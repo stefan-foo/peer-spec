@@ -15,6 +15,7 @@
 //! Dependency direction: this module uses `policy`, `provider_cache` and `transport`; it knows
 //! nothing about runs, captures or storage.
 use super::{
+    live::{Binding, LaunchIdentity, LiveProcess},
     policy,
     provider_cache::{ProtocolContract, ProviderCache},
     transport::Transport,
@@ -69,6 +70,10 @@ pub(in crate::agent) struct SessionTarget<'a> {
 /// A provider process that passed every setup check, ready for `thread/start` or
 /// `thread/resume`.
 pub(in crate::agent) struct OpenedSession {
+    /// Present only for a reusable discussion process.
+    pub(super) launch: Option<LaunchIdentity>,
+    /// A previously verified thread still attached to this connection.
+    pub(super) attached: Option<Binding>,
     /// The configuration the session runs with: the target's, with the level the model offers.
     pub configuration: AgentConfiguration,
     pub transport: Transport,
@@ -101,6 +106,22 @@ pub(in crate::agent) fn open(
     target: &SessionTarget<'_>,
     stop: &StopCheckpoint,
 ) -> Result<OpenedSession, WorkbenchError> {
+    open_session(cache, target, stop, None)
+}
+
+/// Stable temporary directory and optional process of this context. Setup
+/// probes and diagnostics always use the individual run's scratch.
+pub(super) struct Discussion<'a> {
+    pub scratch: &'a Path,
+    pub idle: Option<LiveProcess>,
+}
+
+pub(super) fn open_session(
+    cache: &ProviderCache,
+    target: &SessionTarget<'_>,
+    stop: &StopCheckpoint,
+    discussion: Option<Discussion<'_>>,
+) -> Result<OpenedSession, WorkbenchError> {
     let executable = Path::new(&target.configuration.executable_path);
     stop.check()?;
     let models = cache.discovery(
@@ -129,6 +150,9 @@ pub(in crate::agent) fn open(
     };
     let properties = target.permissions.turn_matrix(baseline, target.approvals);
     stop.check()?;
+    let scratch = discussion
+        .as_ref()
+        .map_or(target.scratch, |session| session.scratch);
     let mut overrides = policy::run_overrides(
         target.permissions,
         policy::base_overrides(target.approvals),
@@ -137,7 +161,7 @@ pub(in crate::agent) fn open(
         target.workspace,
         target.new_specification,
         target.project_directory,
-        target.scratch,
+        scratch,
         configuration,
         &policy::process_policy(target.policy, crate::platform::HOST_OS),
         target.network,
@@ -147,16 +171,45 @@ pub(in crate::agent) fn open(
         target.mcp_servers,
         configuration.mcp_servers_enabled,
     )?;
-    let mut transport = Transport::spawn_with_environment(
-        executable,
-        target.working_directory,
-        target.scratch,
-        &overrides,
-        &crate::agent::extensions::McpServer::token_environment(target.mcp_servers),
-        stop,
-        configuration.debug_diagnostics,
-    )?;
-    let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
+    let launch = if discussion.is_some() {
+        LaunchIdentity::for_turn(cache, target, configuration, scratch, &overrides)?
+    } else {
+        None
+    };
+    let idle = discussion
+        .and_then(|session| session.idle)
+        .filter(|live| Some(&live.launch) == launch.as_ref());
+    // Recheck the actual server's configuration before any model-visible input.
+    // A disconnected idle process can be replaced here without replaying a turn.
+    let mut reused = None;
+    if let Some(mut live) = idle {
+        live.transport
+            .begin_run(stop, target.scratch, configuration.debug_diagnostics)?;
+        match policy::verify_integrations(&mut live.transport, target.working_directory) {
+            Ok(settings) if settings.boundary == live.integration_settings => {
+                reused = Some((live.transport, settings, Some(live.binding)));
+            }
+            Ok(_) => {}
+            Err(error) if live.transport.idle() => return Err(error),
+            Err(_) => stop.check()?,
+        }
+    }
+    let (transport, settings, attached) = if let Some(session) = reused {
+        session
+    } else {
+        let mut transport = Transport::spawn_with_environment(
+            executable,
+            target.working_directory,
+            scratch,
+            target.scratch,
+            &overrides,
+            &crate::agent::extensions::McpServer::token_environment(target.mcp_servers),
+            stop,
+            configuration.debug_diagnostics,
+        )?;
+        let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
+        (transport, settings, None)
+    };
     policy::verify_disabled_integrations(
         configuration,
         &settings.integrations,
@@ -168,6 +221,8 @@ pub(in crate::agent) fn open(
         configuration.mcp_servers_enabled,
     )?;
     Ok(OpenedSession {
+        launch,
+        attached,
         configuration: configuration.clone(),
         transport,
         overrides,

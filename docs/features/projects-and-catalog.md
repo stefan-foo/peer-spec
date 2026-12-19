@@ -67,7 +67,7 @@ Project rows provide Rename and Close Project. Closing preserves source and loca
 
 ## Project trust
 
-Adding a project asks **Do you trust the files in this folder?**. The dialog requires an explicit choice: **Trust project** or **Keep untrusted**. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row, and its project menu persists trust changes. Focused checks: `./scripts/test-core.sh -p peer-spec-core --test project_trust`.
+In **Add project**, answer **Do you trust the files in this folder?** by choosing **Trust** or **Don’t trust**. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row, and its project menu persists trust changes. Focused checks: `./scripts/test-core.sh -p peer-spec-core --test project_trust`.
 
 ## Synced folders
 

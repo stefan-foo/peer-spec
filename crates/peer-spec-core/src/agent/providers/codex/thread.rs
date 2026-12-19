@@ -4,7 +4,8 @@
 use super::{
     boundary::{self, Boundary},
     compaction,
-    opening::{self, SessionTarget},
+    live::{Binding, LiveProcess},
+    opening::{self, Discussion, SessionTarget},
     policy,
     provider_cache::ProtocolContract,
     session::drive_turn,
@@ -14,7 +15,7 @@ use crate::agent::policy::{ContainmentPolicy, RunContainment};
 use crate::agent::{
     capture::{Capture, SessionPlace, attachments::ImageInput},
     instructions,
-    providers::EditingMeans,
+    providers::{EditingMeans, turn_folder},
     runner::Command,
     side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
@@ -68,23 +69,39 @@ pub(in crate::agent) fn turn(
         context_file.flush()?;
     }
     stop.check()?;
-    // Web access is set per thread, not inherited from the user's Codex configuration (SPEC-026
-    // D6), and gives commands the network too; it applies from the next turn: each turn starts
-    // its own process. In Ask and Auto review, Codex may request a native sandbox exception.
+    // The web switch controls both thread search and command network access.
+    // A change replaces the process before another turn is submitted.
     let settings = persistence::settings_at(state.directory())?;
     let web = settings.codex_web;
     let approvals = policy::Approvals::for_turn(capture.access);
     let permissions = policy::Permissions::for_turn(capture.access);
     // The turn's images are decided before its context is written, from the admitted message.
     let images_pending = capture.images_pending;
-    let mcp_servers = capture.place().mcp_servers()?;
-    let opened = opening::open(
+    let mut lease = state.codex_processes().checkout(&run.context_id)?;
+    let folder = turn_folder::folder(
+        turn_folder::Provider::Codex,
+        state.directory(),
+        &run.context_id,
+    )?;
+    let mut place = capture.place();
+    place.capture = &folder.context;
+    place.scratch = &folder.scratch;
+    let mcp_servers = place.mcp_servers()?;
+    let idle = if let Some(live) = lease.live.take() {
+        let current = continuity::load(&*state.reads()?, run)?;
+        (current.thread_id.as_ref() == Some(&live.binding.thread_id)
+            && current.boundary.as_ref() == Some(&live.binding.boundary))
+        .then_some(live)
+    } else {
+        None
+    };
+    let opened = opening::open_session(
         state.provider_cache(),
         &SessionTarget {
             configuration,
             working_directory: capture.working_directory(),
             repository_root: &capture.repository.root,
-            capture: &capture.directory,
+            capture: place.capture,
             workspace: capture.workspace.as_deref(),
             new_specification: capture.new_specification.as_deref(),
             project_directory: capture.project_directory.as_deref(),
@@ -101,23 +118,72 @@ pub(in crate::agent) fn turn(
             mcp_servers: &mcp_servers,
         },
         stop,
+        Some(Discussion {
+            scratch: place.scratch,
+            idle,
+        }),
     )?;
     let configuration = &opened.configuration;
     let mut transport = opened.transport;
     capture.repository.verify()?;
     stop.check()?;
-    let (response, resumed) = open_thread(
-        state,
-        run,
-        configuration,
-        capture,
-        &opened.overrides,
-        &opened.integration_settings,
-        &policy,
-        web,
-        approvals,
-        &mut transport,
-    )?;
+    let (binding, resumed) = if let Some(binding) = opened.attached {
+        let mut continuation = continuity::load(&*state.reads()?, run)?;
+        let previous: Boundary =
+            serde_json::from_value(binding.boundary.clone()).map_err(|_| continuity::refused())?;
+        let requested = requested_boundary(
+            configuration,
+            &place,
+            &opened.overrides,
+            &opened.integration_settings,
+            &policy,
+        )?;
+        if continuation.thread_id.as_ref() != Some(&binding.thread_id)
+            || continuation.boundary.as_ref() != Some(&binding.boundary)
+            || previous.needs_replacement(&requested)?
+        {
+            return Err(continuity::refused());
+        }
+        if capture.compact_requested()? {
+            continuation.delivered = continuity::Delivered::default();
+        }
+        capture.write_turn_context(
+            &continuation,
+            previous.input_version == 1,
+            web,
+            &policy.denied_reads,
+        )?;
+        (binding, true)
+    } else {
+        let (response, resumed) = open_thread(
+            state,
+            run,
+            configuration,
+            capture,
+            &place,
+            &opened.overrides,
+            &opened.integration_settings,
+            &policy,
+            web,
+            approvals,
+            &mut transport,
+        )?;
+        let thread_id = response["thread"]["id"]
+            .as_str()
+            .ok_or_else(continuity::refused)?
+            .to_owned();
+        let boundary = continuity::load(&*state.reads()?, run)?
+            .boundary
+            .ok_or_else(continuity::refused)?;
+        (
+            Binding {
+                thread_id,
+                boundary,
+            },
+            resumed,
+        )
+    };
+    let folder = turn_folder::prepare(folder, &capture.directory)?;
     {
         let guard = state.writer()?;
         persistence::record_containment(
@@ -132,15 +198,13 @@ pub(in crate::agent) fn turn(
             ),
         )?;
     }
-    let thread_id = response["thread"]["id"]
-        .as_str()
-        .ok_or_else(continuity::refused)?
-        .to_owned();
+    let thread_id = &binding.thread_id;
     if resumed {
-        compaction::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
+        compaction::maintain(state, run, capture, thread_id, &mut transport, stop)?;
     }
-    run.effective_model = response["model"].as_str().map(ModelRef::codex);
-    run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
+    // Both values were checked against the thread response by verify_thread.
+    run.effective_model = Some(configuration.model.clone());
+    run.effective_reasoning_effort = Some(configuration.reasoning_effort.clone());
     stop.check()?;
     if !capture.skill_inputs.is_empty() {
         skills::validate_mentions(
@@ -157,7 +221,14 @@ pub(in crate::agent) fn turn(
         policy::Permissions::Sandboxed => EditingMeans::ConfinedCommands,
         policy::Permissions::FullAccess => EditingMeans::UnconfinedCommands,
     };
-    let additional_context = capture.additional_context(means, None)?;
+    let additional_context = capture.additional_context(
+        means,
+        Some(capture::TurnPaths {
+            scratch: &folder.scratch,
+            turn_context: &folder.turn_context,
+            attachments: &folder.attachments,
+        }),
+    )?;
     instructions::record_effective_input(capture, &prompt, &additional_context)?;
     {
         let guard = state.writer()?;
@@ -166,9 +237,28 @@ pub(in crate::agent) fn turn(
     let params = json!({"threadId":thread_id,"model":configuration.model.model_id,"effort":configuration.reasoning_effort,
         "input":input,"additionalContext":additional_context,"clientUserMessageId":run.run_id});
     let start_id = transport.begin_request("turn/start", params.clone())?;
-    drive_turn(
-        state, run, capture, stop, commands, transport, thread_id, start_id, params,
-    )
+    let (answer, mut transport) = drive_turn(
+        state,
+        run,
+        capture,
+        stop,
+        commands,
+        transport,
+        thread_id.clone(),
+        start_id,
+        params,
+    )?;
+    if let Some(launch) = opened.launch.filter(|_| transport.idle()) {
+        transport.park();
+        lease.live = Some(LiveProcess {
+            transport,
+            launch,
+            binding,
+            integration_settings: opened.integration_settings,
+        });
+        lease.keep();
+    }
+    Ok(answer)
 }
 
 /// The `input` of `turn/start`: the text, a `localImage` item for each image of the message
@@ -234,6 +324,7 @@ fn open_thread(
     run: &AgentRun,
     configuration: &AgentConfiguration,
     capture: &Capture,
+    place: &SessionPlace<'_>,
     overrides: &[(String, String)],
     integration_settings: &Value,
     policy: &ContainmentPolicy,
@@ -247,10 +338,9 @@ fn open_thread(
         // states everything again (SPEC-026 D7).
         continuation.delivered = continuity::Delivered::default();
     }
-    let place = capture.place();
     let requested = requested_boundary(
         configuration,
-        &place,
+        place,
         overrides,
         integration_settings,
         policy,
@@ -266,7 +356,7 @@ fn open_thread(
             previous = None;
         }
     }
-    let mut params = thread_params(configuration, &place, web, approvals)?;
+    let mut params = thread_params(configuration, place, web, approvals)?;
     // A side chat's first context forks the parent's session when admission planned it; the turn
     // context is written once the outcome is known (SPEC-033 REQ-255.4).
     if continuation.thread_id.is_none()
@@ -276,7 +366,7 @@ fn open_thread(
             run,
             configuration,
             capture,
-            &place,
+            place,
             &requested,
             approvals,
             &params,
@@ -332,7 +422,7 @@ fn open_thread(
             return Err(error);
         }
     };
-    let boundary = Boundary::from_response(requested, &response, configuration, &place, approvals)
+    let boundary = Boundary::from_response(requested, &response, configuration, place, approvals)
         .map_err(|_| continuity::refused())?;
     capture
         .repository

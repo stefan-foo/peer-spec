@@ -26,7 +26,11 @@ use crate::agent::{
         ContainmentPolicy, Enforcement, Integration, IntegrationRecord, IntegrationState,
         PropertyRecord, RunContainment, ToolClass,
     },
-    providers::EditingMeans,
+    providers::{
+        EditingMeans,
+        context_process::{ContextProcess, ContextProcesses},
+        program_identity::ProgramIdentity,
+    },
     questions,
     runner::{Command, persist},
     steering,
@@ -41,8 +45,31 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+/// A loaded ACP workspace session. No per-turn approval or file authority survives.
+/// The server list can include a bearer token and must never be logged.
+pub(crate) struct WorkspaceProcess {
+    client: Client,
+    session_id: String,
+    program: ProgramIdentity,
+    mode: &'static str,
+    web: bool,
+    boundary: Value,
+    servers: Vec<extensions::McpServer>,
+}
+
+impl ContextProcess for WorkspaceProcess {
+    const PROVIDER: &'static str = "OpenCode";
+
+    fn usable(&mut self) -> bool {
+        self.client.usable()
+    }
+}
+
+/// The workbench's bounded registry of ACP workspace sessions.
+pub(crate) type WorkspaceProcesses = ContextProcesses<WorkspaceProcess>;
+
 /// What a provider supplies to one ACP turn: the parts its agent program does differently.
-pub(in crate::agent) struct Agent {
+pub(in crate::agent) struct Agent<'a> {
     /// The provider of record: its name in messages, its id in boundaries, approvals and steps.
     pub kind: ProviderKind,
     /// The provider's isolated launch of its ACP server.
@@ -50,15 +77,20 @@ pub(in crate::agent) struct Agent {
     /// The reasoning levels the provider prefers per model. The turn reads the selected model's
     /// levels from its own session, so no separate model discovery runs per turn.
     pub preference: client::EffortPreference,
-    pub session: Session,
+    pub session: Session<'a>,
     /// The provider's Web access switch.
     pub web: bool,
 }
 
 /// Where a session starts and which operations it may expose.
-pub(in crate::agent) enum Session {
+pub(in crate::agent) enum Session<'a> {
     /// The provider's controlled workspace agent, selected by its configured mode ID.
-    Workspace { mode: &'static str },
+    Workspace {
+        mode: &'static str,
+        program: ProgramIdentity,
+        scratch: std::path::PathBuf,
+        processes: &'a WorkspaceProcesses,
+    },
     /// A provider-native text/image agent with no tools, running outside the repository.
     Answers {
         directory: std::path::PathBuf,
@@ -76,7 +108,7 @@ pub(in crate::agent) fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
-    agent: Agent,
+    agent: Agent<'_>,
 ) -> Result<FinalOutput, WorkbenchError> {
     let Agent {
         kind,
@@ -92,15 +124,15 @@ pub(in crate::agent) fn turn(
             state.directory(),
         )?
     };
-    // Web access is not part of the boundary: each turn starts its own process and PeerSpec
+    // Web access is not part of the boundary: PeerSpec
     // decides the web tools' permission requests by this turn's switch, so a session resumes
     // with the switch changed (as Claude Code's does). The extensions' MCP servers are, when
     // there are any: a changed set opens a replacement session and replays the local discussion.
     let answers_only = matches!(&session, Session::Answers { .. });
     let (directory, scratch, auth_method, mcp_servers) = match &session {
-        Session::Workspace { .. } => (
+        Session::Workspace { scratch, .. } => (
             capture.working_directory(),
-            capture.scratch.as_path(),
+            scratch.as_path(),
             None,
             capture.place().mcp_servers()?,
         ),
@@ -131,19 +163,44 @@ pub(in crate::agent) fn turn(
     }
     let mut continuation =
         continuity::load(&*state.reads()?, run)?.for_extension_boundary(&boundary)?;
-    let (mut client, initialized) =
-        Client::start(kind, command, directory, scratch, stop.cancellation())?;
-    if answers_only {
-        let (_, version) = crate::agent::providers::antigravity::runtime_version(&initialized)?;
-        crate::agent::providers::antigravity::require_version(version)?;
-        crate::agent::providers::antigravity::authenticate(
-            &mut client,
-            &initialized,
-            auth_method,
-            stop.cancellation(),
-        )?;
-    }
-    if let Some(id) = &continuation.thread_id {
+    let mut workspace = match &session {
+        Session::Workspace {
+            processes,
+            program,
+            mode,
+            ..
+        } => Some((processes.checkout(&run.context_id)?, program, *mode)),
+        Session::Answers { .. } => None,
+    };
+    let reused = workspace.as_mut().and_then(|(lease, program, mode)| {
+        lease.live.take().filter(|live| {
+            continuation.thread_id.as_ref() == Some(&live.session_id)
+                && &live.program == *program
+                && live.mode == *mode
+                && live.web == web
+                && live.boundary == boundary
+                && live.servers == mcp_servers
+        })
+    });
+    let attached = reused.is_some();
+    let mut client = if let Some(live) = reused {
+        live.client
+    } else {
+        let (mut client, initialized) =
+            Client::start(kind, command, directory, scratch, stop.cancellation())?;
+        if answers_only {
+            let (_, version) = crate::agent::providers::antigravity::runtime_version(&initialized)?;
+            crate::agent::providers::antigravity::require_version(version)?;
+            crate::agent::providers::antigravity::authenticate(
+                &mut client,
+                &initialized,
+                auth_method,
+                stop.cancellation(),
+            )?;
+        }
+        client
+    };
+    if !attached && let Some(id) = &continuation.thread_id {
         let resumed = client.request(
             "session/load",
             json!({"sessionId":id,"cwd":directory,"mcpServers":client::session_servers(&mcp_servers)}),
@@ -184,8 +241,8 @@ pub(in crate::agent) fn turn(
     };
     // Selecting the provider's explicit mode prevents a user's default agent from changing
     // permissions.
-    if let Session::Workspace { mode } = session {
-        client.set_option(&session_id, "mode", mode, stop.cancellation())?;
+    if let Session::Workspace { mode, .. } = &session {
+        client.set_option(&session_id, "mode", *mode, stop.cancellation())?;
     }
     let model_configuration = client.set_option(
         &session_id,
@@ -302,6 +359,23 @@ pub(in crate::agent) fn turn(
     live.end_thought(state, run)?;
     live.steps.flush(state, &run.run_id)?;
     live.usage.flush(state, &run.run_id);
+    if let Some((mut lease, program, mode)) = workspace
+        && result.is_ok()
+        && live.open.is_none()
+        && live.steering.sent.is_none()
+        && live.client.usable()
+    {
+        lease.live = Some(WorkspaceProcess {
+            client: live.client,
+            session_id: live.session_id,
+            program: program.clone(),
+            mode,
+            web,
+            boundary,
+            servers: mcp_servers,
+        });
+        lease.keep();
+    }
     result
 }
 

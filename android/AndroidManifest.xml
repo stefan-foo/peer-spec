@@ -36,5 +36,10 @@
             android:name=".QrScannerActivity"
             android:exported="false"
             android:label="Scan QR code" />
+        <activity
+            android:name=".PhotoCaptureActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:label="Take a photo" />
     </application>
 </manifest>
