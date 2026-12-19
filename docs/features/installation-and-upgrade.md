@@ -20,7 +20,7 @@ Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-cor
 
 ## Windows installer
 
-By default, `scripts/package-windows.ps1` builds the internal NSIS installer, `PeerSpec_<version>_x64-unsigned-internal-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Use the public packaging mode below for website downloads.
+By default, `scripts/package-windows.ps1` builds the internal NSIS installer, `PeerSpec_<version>_x64-unsigned-internal-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Use the public packaging mode below for distribution.
 
 - **Per user, no administrator rights.** It installs to `%LOCALAPPDATA%\PeerSpec` (or the folder you choose), writes only to your own registry hive and creates a Start menu shortcut. There is no machine-wide mode.
 - When upgrading the former **Peer Spec** installation, the installer reuses its registered folder, including a custom location. Windows lists the updated app as **PeerSpec**. Existing shortcuts to the app keep their launch arguments when renamed. The upgrade leaves the application data directory in place.
@@ -30,7 +30,7 @@ By default, `scripts/package-windows.ps1` builds the internal NSIS installer, `P
 
 ## Updates
 
-An installed public build reads `/releases/latest.json` from the HTTPS site chosen at packaging time. The manifest contains the version, notes, date, and each target's installer URL and updater signature. A website visitor and the installed app download the same versioned Windows installer. The default configuration in `crates/peer-spec-desktop/tauri.conf.json` has an empty endpoint list. Builds made with that configuration show that they have no update source in Settings → About → Updates. Install the first public build manually to move from one of those builds to automatic updates.
+An installed public build reads `/releases/latest.json` from the HTTPS site chosen at packaging time. The manifest contains the version, notes, date, and each target's installer URL and updater signature. The default configuration in `crates/peer-spec-desktop/tauri.conf.json` has an empty endpoint list. Builds made with that configuration show that they have no update source in Settings → About → Updates. Install the first public build manually to move from one of those builds to automatic updates.
 
 - **Checks.** About a minute after launch and then every six hours while **Check for updates automatically** is on (the default); **Check now** checks once at any time. The title bar shows **Update** when a newer version is found; **Later** hides it until the next launch.
 - **Installing.** **Install and restart** downloads the installer while you keep working and verifies its signature against the public key pinned in `tauri.conf.json` (`plugins.updater.pubkey`), including the version it was signed for, so a feed cannot pass an older signed installer off as newer. Only a higher version is offered. Then the quit flow runs as for quitting (the same warning for running turns, queues, Git and source operations and drafts; **Keep working** cancels and keeps the download for this session). Confirming releases the data directory and starts the installer in passive mode (a progress window, no questions) outside PeerSpec's process job; PeerSpec reopens with the new version and the same launch arguments when it finishes. If the installer cannot be written, the update stays ready and you keep working; if it cannot start after the data directory was released, PeerSpec offers only **Quit**.
@@ -112,15 +112,15 @@ The installer uses the Tauri default LZMA compression. Its stub embeds the unmod
 
 ### Publishing a Windows release
 
-1. Set the stable version in `crates/peer-spec-desktop/Cargo.toml`. Choose your site's permanent HTTPS origin and your production updater identity before distributing the first public build. The updater public key in the release checkout must match the private key used on the signing machine.
-2. On the signing machine, run the command below with the site's origin, the thumbprint of your Windows code-signing certificate, and your issuer's timestamp service. Public packaging embeds the feed endpoint in the application, verifies the Authenticode installer signature, and signs the installer for its specific updater version.
-3. Serve the [website](../../website/index.html) at the configured origin. Use `python scripts/update-feed.py publish --help` for the inputs to verify and promote the prepared feed. The site shows the first Windows download after publication. Later promotions update its download button, release notes and the feed for installed clients together.
+1. Set the stable version in `crates/peer-spec-desktop/Cargo.toml`. Choose a permanent HTTPS origin for the update feed and your production updater identity before distributing the first public build. The updater public key in the release checkout must match the private key used on the signing machine.
+2. On the signing machine, run the command below with the origin of the update feed, the thumbprint of your Windows code-signing certificate, and your issuer's timestamp service. Public packaging embeds the feed endpoint in the application, verifies the Authenticode installer signature, and signs the installer for its specific updater version.
+3. Use `python scripts/update-feed.py publish --help` for the inputs to verify and promote the prepared feed. Serve the signed installer and `/releases/latest.json` at the configured origin.
 
 ```powershell
 pwsh scripts/package-windows.ps1 -PublicSiteUrl $siteOrigin -CertificateThumbprint $thumbprint -TimestampUrl $timestampService -UpdateNotes "Describe this release"
 ```
 
-Run `python scripts/test-package-windows.py` for the packaging workflow, `python scripts/test-update-feed.py` for signing and promotion, and `node --test scripts/test-release-website.mjs` for the download page. A live rollout also needs a signed two-version test on a disposable Windows installation. Install the older public build, publish the higher version, then use **Settings → About → Updates → Check now → Install and restart** and verify the reported version and retained data.
+Run `python scripts/test-package-windows.py` for the packaging workflow and `python scripts/test-update-feed.py` for signing and promotion. A live rollout also needs a signed two-version test on a disposable Windows installation. Install the older public build, publish the higher version, then use **Settings → About → Updates → Check now → Install and restart** and verify the reported version and retained data.
 
 ### Preparing an internal test feed
 
