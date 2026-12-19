@@ -1,0 +1,71 @@
+name: macOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing prerelease tag to receive the Apple Silicon ZIP
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+      - name: Verify the tag and application sources
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/peer-spec-desktop/Cargo.toml","rb"))["package"]["version"])')
+          test "$TAG" = "v$version"
+          git diff --exit-code --quiet "refs/tags/$TAG" HEAD -- Cargo.toml Cargo.lock rust-toolchain.toml crates/peer-spec-core/src crates/peer-spec-core/Cargo.toml crates/peer-spec-desktop crates/peer-spec-probe desktop renderer vendor tools/sqlite-build
+          test "$(uname -m)" = arm64
+      - name: Prepare locked Rust dependencies
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo fetch --locked --target aarch64-apple-darwin
+      - name: Build and verify the app and containment probe
+        run: |
+          ./scripts/run-desktop.sh --release --build-only
+          python3 scripts/release-inventory.py all --target aarch64-apple-darwin
+      - name: Verify the packaged download
+        run: |
+          app=.build/cargo-desktop-macos/aarch64-apple-darwin/release/bundle/macos/PeerSpec.app
+          out="$RUNNER_TEMP/PeerSpec"
+          mkdir "$out"
+          ditto "$app" "$out/PeerSpec.app"
+          cp .build/release/aarch64-apple-darwin/{LICENSE,THIRD_PARTY_NOTICES.txt,RUST_NOTICES.txt,sbom.cdx.json} "$out/"
+          file="PeerSpec_${TAG#v}_macOS_arm64.zip"
+          ditto -c -k --keepParent --sequesterRsrc "$out" "$file"
+          ditto -x -k "$file" "$RUNNER_TEMP/verify"
+          restored="$RUNNER_TEMP/verify/PeerSpec/PeerSpec.app"
+          codesign --verify --deep --strict "$restored"
+          test "$(plutil -extract CFBundleShortVersionString raw "$restored/Contents/Info.plist")" = "${TAG#v}"
+          for binary in peer-spec-desktop peer-spec-probe; do
+            test -x "$restored/Contents/MacOS/$binary"
+            lipo -verify_arch arm64 "$restored/Contents/MacOS/$binary"
+          done
+          shasum -a 256 "$file" | tee "$file.sha256"
+          echo "ARCHIVE=$file" >> "$GITHUB_ENV"
+      - name: Attach only to the requested existing prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          gh release upload "$TAG" "$ARCHIVE" "$ARCHIVE.sha256"

@@ -1,0 +1,32 @@
+name: Android
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Test and assemble the Android companion without signing credentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./android/build.ps1 -Unsigned -Sdk $env:ANDROID_HOME -Jdk $env:JAVA_HOME_17_X64
+          $apk = '.build/android/peer-spec-unsigned.apk'
+          $tools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          & "$tools/zipalign.exe" -c -p 4 $apk
+          $metadata = & "$tools/aapt2.exe" dump badging $apk
+          if (-not ($metadata -match "^package: name='app\.peerspec\.phone'") -or ($metadata -match '^application-debuggable')) {
+            throw 'Unexpected application or a debuggable manifest.'
+          }
+          if (Test-Path .build/android/debug.keystore) { throw 'Build created a debug key.' }
