@@ -1,38 +1,46 @@
-# Peer Spec
+# PeerSpec
 
-A desktop application for writing and reviewing implementation specifications together with local coding agents (Codex, Claude Code, OpenCode). It adds project navigation, discussions anchored in the text, agent-authored proposals you accept or reject, and checked source history on top of the specification files in your own folders. Several people can share one specification over the LAN.
+PeerSpec is a desktop workbench for spec-driven development. Write requirements in your repository, try out a web design, and turn the decisions into implementation tasks. Bring a teammate or a coding agent into the discussion right where a question comes up.
 
-Peer Spec is source-available under the Apache License 2.0 with the Commons Clause. Individuals and companies can use and modify it internally. The clause restricts charging others for a product or service whose value comes entirely or substantially from Peer Spec. See the [project license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+![A discussion pinned to a shipment requirement in the PeerSpec workbench](website/assets/workspace-overview-1260.webp)
 
-## Status
+## From a first draft to a plan
 
-The primary application is the Tauri desktop app in [`desktop/`](desktop/README.md) on the shared Rust core in `crates/peer-spec-core`; it runs daily on Windows. Linux and macOS builds, signing and packaging are still open.
+Suppose a requirement says “Show the latest shipment status.” What happens if a scan from yesterday arrives after the package was delivered?
 
-Every specification, with what it delivers and its verified status, is listed in the **[specification index](.specs/README.md)**. Engineering rules and validation commands are in [AGENTS.md](AGENTS.md).
+1. **Ask about the passage.** Select the line and ask your agent which timestamps the carrier sends. The [discussion](docs/features/discussions.md) stays with the passage as you revise it.
+2. **Agree on the rule.** [Invite a teammate](docs/features/collaboration.md) over your private network. You can match Git commits so both agents see the same code. An editor’s agent can propose a change for the host to review.
+3. **Try the design.** Open an [HTML prototype](docs/features/design.md), point to the status label, and ask for a revision. Compare versions side by side or inspect the HTML diff.
+4. **Write down the decision.** Capture the rule, edge cases, and implementation tasks in the specification files. Review the changes in Git and use your usual coding tools to implement the plan.
 
-## Features
+Connect [ChatGPT through the Codex CLI, Claude Code, or OpenCode](docs/features/agent-and-proposals.md). Use your own skills, ask for an answer only, or let the agent edit your local specification and review what changed.
 
-User-facing behavior is documented by area in [docs/features](docs/features/README.md): projects and catalog, reader, discussions, agent and proposals, collaboration, repositories, settings and storage, extensions, installation and upgrade. Each section names its focused validation command.
+The [Android companion](android/README.md) lets you read specifications and continue discussions over a private network. Your computer serves the files and runs the agent. See [pairing and revoking access](docs/features/phone-access.md).
 
-Extensions add file viewers and, as program extensions, a program that checks proposed files and gives agents tools. They are installed from a package file in Settings > Extensions; the SDK is in [`sdk/plugins`](sdk/plugins/README.md).
+For a custom format, use the [extension SDK](sdk/plugins/README.md) and [examples](examples/plugins/) to build a viewer or a validator. For example, a decision table could flag a proposed rule that leaves a shipment state unhandled.
 
-## Build and run (Windows)
+## Build and run
 
-Needs PowerShell 7, Visual Studio Build Tools (MSVC x64 and CMake), Python 3.11.4+, Node and Rust (version pinned in `rust-toolchain.toml`).
+On Windows, install PowerShell 7, Visual Studio Build Tools with MSVC x64 and CMake, Python 3.11.4 or later, Node.js, and the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). From the repository root, run
 
 ```powershell
 pwsh scripts/run-desktop.ps1
 ```
 
-This prepares CEF and the reviewed SQLite, builds the app and runs it with disposable state under `%LOCALAPPDATA%\peerspec-demo-data`. Useful options: `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`.
+The script prepares CEF and SQLite, builds PeerSpec, and opens it with disposable state under `%LOCALAPPDATA%\peerspec-demo-data`. Use `-DataDirectory` to choose another directory, `-BuildOnly` to skip launching, or `-SkipFrontend` to reuse an existing interface build.
 
-```powershell
-pwsh scripts/test-core.ps1 -p peer-spec-core <test-filter>   # focused core tests
-node scripts/e2e/run.mjs [scenario...]                       # real-window scenarios, after -BuildOnly
-```
+For the Apple silicon build, Windows installer, and upgrade instructions, see [Installation and upgrade](docs/features/installation-and-upgrade.md). The [feature guide](docs/features/README.md) lists focused checks. The [specification index](.specs/README.md), [engineering guide](AGENTS.md), and [desktop scenarios](scripts/e2e/README.md) cover development and testing.
 
-Scenarios are described in [scripts/e2e/README.md](scripts/e2e/README.md). The macOS build (`scripts/run-desktop.sh`) and its core test script are listed in [AGENTS.md](AGENTS.md) and are not currently exercised.
+To preview the [website](website/index.html), run `python -m http.server 8188 --bind 127.0.0.1 --directory website` and open [the local preview](http://127.0.0.1:8188/).
 
-## Local data
+## Where your data lives
 
-The app stores local state in its data directory: the SQLite database, captured objects, provider settings and run files, and presentation preferences. It is `--data-directory` if given, else `PEERSPEC_HOME`, else `~/.peerspec`. Only one Peer Spec application can use a data directory at a time, and network shares are refused. A store from before the current baseline is refused unmodified; **Start fresh** archives it beside the new one and never deletes it. Details are in [Settings and storage](docs/features/settings-and-storage.md). Specification files stay in the folders you select.
+Specification files stay in the folders you choose. PeerSpec stores discussions, history, settings, and run data on your computer. When you use a cloud model, the agent can send prompts and relevant project content to its provider.
+
+PeerSpec uses `--data-directory` when supplied, then `PEERSPEC_HOME`, then `~/.peerspec`. Only one instance can use a data directory at a time. Network shares are refused. **Start fresh** archives an incompatible store before creating a new one. See [Settings and storage](docs/features/settings-and-storage.md).
+
+## License
+
+The [PeerSpec license](LICENSE) applies to all first-party code and documentation. You can use, modify, and share PeerSpec under its terms, including within a company. You cannot charge others for PeerSpec or for a product or service whose value comes entirely or substantially from PeerSpec. This includes rebranding the app for resale or offering it as a paid hosted service.
+
+PeerSpec is source-available. The Apache License 2.0 and the Commons Clause form a single set of terms. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.

@@ -89,7 +89,7 @@ export function AppViewApproval({
   return (
     <section className="agent-question agent-approval app-view-approval" aria-labelledby={titleId}>
       <h3 className="agent-question-title" id={titleId}>
-        Allow a picture of Peer Spec?
+        Allow a picture of PeerSpec?
       </h3>
       <div className="agent-approval-body">
         {showConversation && (
@@ -98,7 +98,7 @@ export function AppViewApproval({
           </p>
         )}
         <p className="agent-approval-detail">
-          The main Peer Spec window, including its visible sidebar and discussions.
+          The main PeerSpec window, including its visible sidebar and discussions.
         </p>
         {request.reason !== null && <p className="agent-approval-detail">{request.reason}</p>}
       </div>
@@ -136,7 +136,7 @@ export function AppViewApproval({
               actions={[
                 {
                   label: "Allow for this chat",
-                  description: "Also allows later pictures of the main Peer Spec window in this chat.",
+                  description: "Also allows later pictures of the main PeerSpec window in this chat.",
                   onSelect: () => {
                     void decide("AllowForChat");
                   },

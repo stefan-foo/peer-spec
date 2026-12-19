@@ -15,7 +15,7 @@
 //! `value`, `resolvedModel`, `displayName` or `description` strings, or malformed effort levels is
 //! a discovery failure; unknown extra fields are ignored.
 //!
-//! **Peer Spec's mapping rules** ([`listed_models`]):
+//! **PeerSpec's mapping rules** ([`listed_models`]):
 //!
 //! - The model identifier is the row's `value`: what `--model` accepts, including aliases
 //!   (`sonnet`) and context variants (`claude-fable-5-1[1m]`), which only `value` selects. A
@@ -60,7 +60,7 @@ const DEFAULT_ALIAS: &str = "default";
 /// The level offered by default when the curated list names none the program offers.
 const MEDIUM: &str = "medium";
 
-/// One model Peer Spec offers from Claude Code's list.
+/// One model PeerSpec offers from Claude Code's list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::agent) struct ListedModel {
     pub model: AgentModel,
@@ -177,7 +177,7 @@ fn await_answer(
             Ok(Ok(line)) => line,
             Ok(Err(_)) => {
                 return Err(unavailable(
-                    "Claude Code sent output Peer Spec could not read while it listed its models.",
+                    "Claude Code sent output PeerSpec could not read while it listed its models.",
                 ));
             }
             Err(RecvTimeoutError::Timeout) => continue,

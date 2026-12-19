@@ -177,15 +177,15 @@ function RecoveryConfirmation({
     >
       <div className="dialog-form">
         {blocker.diagnostic !== "" && (
-          <section className="recovery-found" aria-label="What Peer Spec found">
-            <h3 className="recovery-found-heading">What Peer Spec found</h3>
+          <section className="recovery-found" aria-label="What PeerSpec found">
+            <h3 className="recovery-found-heading">What PeerSpec found</h3>
             <p className="recovery-found-text">{blocker.diagnostic}</p>
           </section>
         )}
         <p className="dialog-note">{confirmationText(blocker, action)}</p>
         {notSent && (
           <InlineNotice severity="warning">
-            Peer Spec did not send this action: it is no longer offered, or another action is running. Close
+            PeerSpec did not send this action: it is no longer offered, or another action is running. Close
             this and check the current options.
           </InlineNotice>
         )}

@@ -509,7 +509,7 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
             &uuid::Uuid::new_v4().to_string(),
         )
         .unwrap();
-    let body = "payload-contract.md:723,\u{a0}tasks.md:87. `tasks.md:93` [code](src/app.rs#L2) [web](https://example.com) [space](/tmp/space%20name.md#L2) ../other.md:3\n\n```\ntasks.md:5\n```\n\n<img src=x onerror=evil()>";
+    let body = "payload-contract.md:723,\u{a0}tasks.md:87. `tasks.md:93` [Tasks](tasks.md) [code](src/app.rs#L2) [web](https://example.com) [space](/tmp/space%20name.md#L2) ../other.md:3\n\n```\ntasks.md:5\n```\n\n<img src=x onerror=evil()>";
     let draft = f
         .app
         .save_draft(&draft.id, draft.revision, "References", body)
@@ -521,7 +521,15 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
     let page = f.app.list_messages(&receipt.conversation_id, 0).unwrap();
     let html = &page[0].html;
     // Citations are scheme-neutral references (REQ-071.2): raw path and line, no host URL.
-    assert_eq!(html.matches("<a data-ps-citation=").count(), 6, "{html}");
+    assert_eq!(html.matches("<a data-ps-citation=").count(), 7, "{html}");
+    assert!(
+        html.contains(r#"<a data-ps-citation="tasks.md" data-ps-citation-line="1">Tasks</a>"#),
+        "{html}"
+    );
+    assert!(matches!(
+        f.resolve("tasks.md:1").unwrap(),
+        ReferenceTarget::Specification { relative_path, start_utf8: 0, .. } if relative_path == "tasks.md"
+    ));
     assert!(!html.contains("peerspec-"), "{html}");
     assert!(!html.contains("href="), "{html}");
     for reference in [

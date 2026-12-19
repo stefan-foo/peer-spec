@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f8f4">
+  <meta name="description" content="Port an existing workflow into PeerSpec. Build, package and install a viewer, connect agent tools and validate proposed edits through the plugin API.">
+  <title>Plugin authoring guide and API | PeerSpec</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="site.css">
+  <script src="site-nav.js" defer></script>
+  <link rel="stylesheet" href="passage-target.css">
+  <link rel="stylesheet" href="passage-tools.css">
+  <link rel="stylesheet" href="passage-drawer.css">
+  <link rel="stylesheet" href="passage-pins.css">
+  <script src="passage-pins.js" defer></script>
+  <script src="passage-drawer.js" defer></script>
+  <script src="passage-target.js" defer></script>
+  <script src="passage-tools.js" defer></script>
+  <link rel="stylesheet" href="plugin-api.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast wrap">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav id="site-menu" aria-label="Main navigation">
+      <div class="nav-features">
+        <a href="workbench.html">Write a spec</a>
+        <a href="design.html">Web design</a>
+        <a href="git-review.html">Collaborate</a>
+        <a href="extensions.html">Agents &amp; plugins</a>
+      </div>
+      <div class="nav-resources">
+        <a href="research.html">Compare tools</a>
+        <a href="plugins.html" aria-current="location">Docs</a>
+        <a href="download.html" class="nav-download">Download</a>
+      </div>
+    </nav>
+    <nav class="page-controls" aria-label="Page controls">
+      <button class="menu-toggle" type="button" aria-label="Site menu" aria-controls="site-menu" aria-expanded="false">
+        <span class="menu-icon" aria-hidden="true"></span><span class="phone-label">Menu</span>
+      </button>
+      <a class="phone-home" href="index.html" aria-label="PeerSpec home"><img src="assets/passage-pin.webp" width="40" height="40" alt=""></a>
+      <button class="discussion-launcher" type="button" data-passage-history aria-haspopup="dialog" aria-expanded="false" aria-label="Discussions demo" title="Discussions demo" hidden>
+        <span class="discussion-symbol"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M15 4v16"/></svg><span class="discussion-demo">Demo</span></span>
+        <span class="phone-label">Discussions</span>
+      </button>
+    </nav>
+  </header>
+  <main id="main" class="wrap plugin-guide">
+    <nav class="guide-index" aria-label="Documentation">
+      <p>Docs</p>
+      <ul>
+        <li><a href="plugins.html">Plugins in PeerSpec</a>
+          <ul><li><a href="plugin-api.html" aria-current="page">Authoring guide and API</a>
+            <ul class="guide-sections" aria-label="Guide sections">
+              <li><a href="#build-and-install-a-viewer">Build and install</a></li>
+              <li><a href="#manifest">Manifest</a></li>
+              <li><a href="#program-extensions">Programs</a></li>
+              <li><a href="#agent-commands-and-activation">Agent tools</a></li>
+              <li><a href="#messages">Viewer API</a></li>
+              <li><a href="#packaging">Packaging</a></li>
+            </ul></li></ul>
+        </li>
+      </ul>
+    </nav>
+    <article>
+<h1 id="peerspec-extension-sdk">PeerSpec extension SDK</h1>
+<p>A PeerSpec extension can open your existing file format in the document reader, add commands to a discussion, or expose your workflow's checks and tools to a local agent. The repository file remains the source. The extension is a separate ZIP installed on each computer.</p>
+<h2 id="port-an-existing-workflow">Port an existing workflow</h2>
+<p>Building with a coding agent? Give it a sample file, describe how your team reviews it, and point it to this guide at <code>sdk/plugins/README.md</code>.</p>
+<table>
+<thead>
+<tr>
+<th>What you already have</th>
+<th>How to connect it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A browser view for a text format</td>
+<td>Package its built HTML, JavaScript, styles and images. Register its HTML entry and file suffix in <code>[[contributes.viewers]]</code>. Feed the saved source from <code>PeerSpecViewer.onLoad</code> into your existing parser and drawing code. Bundle assets locally and move any server-dependent work into a program.</td>
+</tr>
+<tr>
+<td>A checklist of steps you give an agent</td>
+<td>Declare a namespaced slash command in <code>[[contributes.commands]]</code>. The selected command supplies instructions for that turn. Either extension kind can contribute commands. <a href="#agent-commands-and-activation">Agent commands and activation</a></td>
+</tr>
+<tr>
+<td>A CLI or library that analyzes or transforms a document</td>
+<td>Ship an executable that accepts the <a href="#program-extensions">program request protocol</a>. Wrap your existing parser or CLI behind it. Use <code>request</code> for computed results or <code>edit</code> for a user-initiated change to the open file.</td>
+</tr>
+<tr>
+<td>A check that must pass before a proposed file can be accepted</td>
+<td>Register the viewer's suffix in <code>[[contributes.validators]]</code> and dispatch the program's <code>validate</code> method to the existing checker. Return findings against the supplied proposed text and base. <a href="#validating-a-proposal">Validating a proposal</a></td>
+</tr>
+<tr>
+<td>Tools an agent needs to inspect or change the specification</td>
+<td>Declare <code>[contributes.agent_tools]</code> and implement a stdio MCP server in the packaged executable's <code>mcp --root &lt;directory&gt;</code> mode. Add a short <code>[contributes.agent_notes]</code> entry if the agent needs format conventions or tool instructions. <a href="#agent-commands-and-activation">Agent commands and activation</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="build-and-install-a-viewer">Build and install a viewer</h2>
+<p>This example turns a plain-text checklist into a list with a completion count. Create a folder named <code>checklist</code> containing four files. Copy <code>viewer.js</code> into it and add the three files below.</p>
+<p><strong><code>plugin.toml</code></strong></p>
+<pre><code class="language-toml">schema_version = 1
+id = &quot;checklist&quot;
+name = &quot;Checklist&quot;
+version = &quot;1.0.0&quot;
+publisher = &quot;Example team&quot;
+kind = &quot;view&quot;
+
+[[contributes.viewers]]
+suffix = &quot;.checklist.txt&quot;
+entry = &quot;viewer.html&quot;
+</code></pre>
+<p><strong><code>viewer.html</code></strong></p>
+<pre><code class="language-html">&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+  &lt;meta charset=&quot;utf-8&quot;&gt;
+  &lt;title&gt;Checklist&lt;/title&gt;
+  &lt;script defer src=&quot;viewer.js&quot;&gt;&lt;/script&gt;
+  &lt;script defer src=&quot;checklist.js&quot;&gt;&lt;/script&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;Checklist&lt;/h1&gt;
+  &lt;p id=&quot;summary&quot;&gt;&lt;/p&gt;
+  &lt;ul id=&quot;items&quot;&gt;&lt;/ul&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</code></pre>
+<p><strong><code>checklist.js</code></strong></p>
+<pre><code class="language-js">PeerSpecViewer.onLoad(({ document: file }) =&gt; {
+  const lines = file.source.split(/\r?\n/).filter(line =&gt; line.trim());
+  const list = document.getElementById(&quot;items&quot;);
+  let completed = 0;
+  list.replaceChildren();
+  for (const line of lines) {
+    if (/^\[x\]\s/i.test(line)) completed++;
+    const item = document.createElement(&quot;li&quot;);
+    item.textContent = line;
+    list.append(item);
+  }
+  document.getElementById(&quot;summary&quot;).textContent = `${completed} of ${lines.length} complete`;
+});
+</code></pre>
+<p>From the PeerSpec repository root, with Node 18 or later and the <code>checklist</code> folder in that directory, run the local packager. It uses only Node's standard library.</p>
+<pre><code class="language-sh">node sdk/plugins/package.mjs checklist checklist.zip
+</code></pre>
+<p>In the desktop app, open <strong>Settings → Extensions → Install from file…</strong> and choose <code>checklist.zip</code>. Compare the SHA-256 printed by the packager with the full checksum in the dialog's tooltip, check the publisher and file suffix, then choose <strong>Install</strong>. Save the following as <code>release.checklist.txt</code> in a specification and open it in the document reader. You should see both items and <strong>1 of 2 complete</strong>.</p>
+<pre><code class="language-text">[x] Document the current behavior
+[ ] Review the proposed change
+</code></pre>
+<p>Turn off Checklist in Settings to read the same file as source. To distribute an update, retain the manifest ID, increment its version and package again. Installing the new ZIP displays the installed version it will replace.</p>
+<h2 id="manifest">Manifest</h2>
+<p>Place <code>plugin.toml</code> at the ZIP root. Both the packager (<code>sdk/plugins/package.mjs</code>) and the host manifest reader (<code>crates/peer-spec-core/src/plugins/manifest.rs</code>) check the declaration.</p>
+<ul>
+<li>Use <code>schema_version = 1</code>. IDs use 1–64 lowercase ASCII letters, digits or hyphens and start with a letter or digit. Versions have three decimal parts, each at most nine digits with no leading zeros.</li>
+<li>A <code>view</code> extension needs at least one viewer. A <code>program</code> extension needs an executable for at least one system and may omit the viewer if it contributes only agent commands, notes or tools.</li>
+<li><code>name</code> and <code>publisher</code> are required; <code>description</code> is optional. Each is non-empty, has no control characters
+(including tabs and line breaks) and is at most 128 characters (<code>description</code>: 1,024).</li>
+<li><code>suffix</code> starts with <code>.</code> followed by lowercase letters, digits, <code>.</code>, <code>-</code> or <code>_</code>; it is at most 64 characters and does
+not end with <code>.</code>. Each suffix may appear once in a manifest. <code>.md</code>, <code>.markdown</code>, <code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.gif</code> and
+<code>.webp</code> are built in and cannot be claimed. Only one enabled extension can claim a suffix; the longest claimed
+suffix wins. File-name matching is case-insensitive.</li>
+<li><code>entry</code> is a path inside the package ending in <code>.html</code> that exists there.</li>
+<li>Unknown keys and contribution points are refused. <code>plugin.toml</code> is UTF-8 text of at most 64 KiB. The packager reads
+strings, integers, booleans and one-line arrays of quoted strings. Use the table and array-of-table forms shown here.</li>
+</ul>
+<h3 id="revealing-generated-images">Revealing generated images</h3>
+<p>A program viewer can opt in with <code>reveal_artifacts = true</code> alongside <code>requests = true</code>.
+When <code>load.capabilities.revealArtifact === true</code>, call <code>await PeerSpecViewer.revealArtifact(id)</code>
+from the person's reveal action. The id contains 1–128 ASCII letters, digits, underscores or
+hyphens. It is opaque to the host: the frame sends only
+<code>{type: &quot;peer-spec/reveal-artifact&quot;, id: requestId, artifactId: id}</code>; paths, URLs and method
+names are refused. The promise resolves without a value, or rejects with the usual request error.
+It shares the frame's four-request in-flight limit. Older hosts do not advertise the capability;
+the SDK rejects instead of silently ignoring the action. Older hosts also reject a manifest
+containing the new opt-in, so packages using it require a supporting PeerSpec version.</p>
+<p>The core checks the current document, revision, enabled viewer and opt-in, then calls the
+installed program's fixed <code>artifact.resolve</code> request with <code>{id}</code> and the saved document.
+The program must resolve its own artifact namespace and answer exactly <code>{path: absolutePath}</code>,
+with no other fields. Normal program request time and output limits apply; the path is at most
+4096 UTF-8 bytes. The core rechecks the document and installation and accepts only a local,
+regular, single-link PNG, JPEG, GIF or WebP file whose signature matches its extension. It
+opens the path component by component without following symlinks or redirecting reparse points,
+and refuses network filesystems. The host reveals the checked file in the native file manager;
+it does not execute or open the image. Review previews never advertise or forward this capability.</p>
+<h3 id="program-extensions">Program extensions</h3>
+<p>Keep the viewer and file format from the example. Change <code>kind</code> to <code>&quot;program&quot;</code>, put your built executable under <code>bin/</code>, and replace the existing viewer declaration with the one below. Each optional contribution corresponds to something your code implements. This fragment declares a Windows x64 binary.</p>
+<pre><code class="language-toml">[program]
+windows-x86_64 = &quot;bin/checklist.exe&quot;
+
+[[contributes.viewers]]
+suffix = &quot;.checklist.txt&quot;
+entry = &quot;viewer.html&quot;
+requests = true                # optional, default false: the viewer may call PeerSpecViewer.request
+preview_methods = [&quot;count&quot;]    # optional, needs requests: the methods answered while the viewer draws one side of a change
+edits = true                   # optional, default false, needs requests: the viewer may change the document (PeerSpecViewer.edit)
+
+[[contributes.validators]]     # Accept waits until the program finds no error in a proposed file
+suffix = &quot;.checklist.txt&quot;      # must also be claimed by one of this extension's viewers
+
+[contributes.agent_tools]      # empty: the program serves MCP tools to agents (`&lt;program&gt; mcp --root &lt;dir&gt;`)
+
+[contributes.agent_notes]
+text = &quot;Checklist items start with [ ] or [x]. Keep existing items and their order when adding a new item.&quot;
+</code></pre>
+<p>For example, a viewer can call <code>PeerSpecViewer.request(&quot;count&quot;, {})</code> to ask the program to count completed entries. To port a CLI that normally accepts a file path, pass <code>document.source</code> to its parser or write the supplied text to a temporary input file. Review can supply proposed text that has never existed on disk. A request for <code>draft.checklist.txt</code> could read and write these exact JSON objects.</p>
+<pre><code class="language-json">{&quot;version&quot;:1,&quot;method&quot;:&quot;count&quot;,&quot;params&quot;:{},&quot;document&quot;:{&quot;path&quot;:&quot;draft.checklist.txt&quot;,&quot;source&quot;:&quot;[x] Confirm units\n[ ] Review scope\n&quot;}}
+</code></pre>
+<pre><code class="language-json">{&quot;result&quot;:{&quot;complete&quot;:1,&quot;total&quot;:2}}
+</code></pre>
+<p>Use stdout for the single JSON answer and stderr for diagnostics. The program runs under the user's OS account. The temporary working folder, filtered environment and process limits do not restrict its filesystem or network access like the viewer sandbox. Ship a program only when the workflow needs it. One-shot process contract (<code>crates/peer-spec-core/src/plugins/program.rs</code>)</p>
+<ul>
+<li><code>preview_methods</code> is a one-line array of at most 16 distinct request methods and needs <code>requests = true</code>; see <a href="#review-previews">Review previews</a>.</li>
+<li><code>edits = true</code> lets the viewer change the documents it draws through its program and needs <code>requests = true</code>; see
+<a href="#changing-the-document">Changing the document</a>. Without it the viewer never edits.</li>
+<li><code>[program]</code>, <code>requests = true</code>, <code>validators</code>, <code>agent_tools</code> and <code>agent_notes</code> need <code>kind = &quot;program&quot;</code>. A program
+extension needs <code>[program]</code>; viewers are optional.</li>
+<li>The program target keys are <code>windows-x86_64</code>, <code>macos-aarch64</code> and <code>linux-x86_64</code>. Include a working binary for each target you support and document any required local runtime. A package without a matching program can install but stays inactive with &quot;This extension has no program for this computer.&quot; On macOS and Linux, PeerSpec marks the installed program executable.</li>
+<li>The program answers one request per run: <code>&lt;program&gt; request</code> reads one JSON object on stdin,
+<code>{&quot;version&quot;: 1, &quot;method&quot;, &quot;params&quot;, &quot;document&quot;: {&quot;path&quot;, &quot;source&quot;}}</code> (<code>document</code> only when the request is about a
+file), and writes one JSON object on stdout, <code>{&quot;result&quot;: ...}</code> or <code>{&quot;error&quot;: {&quot;message&quot;: &quot;...&quot;}}</code>, with exit status 0.
+It runs in a new empty folder (also its <code>TEMP</code>, <code>TMP</code> and <code>TMPDIR</code>) that is removed afterwards, with only <code>PATH</code>,
+<code>SystemRoot</code>, <code>HOME</code>, <code>USERPROFILE</code> and <code>LANG</code> from the environment. Requests are at most 8 MiB, answers at most
+8 MiB, stderr is kept (64 KiB) for the log only, and each run has 10 seconds. An explicit error response displays its message.
+A timeout, nonzero exit, or malformed response is reported as <code>&lt;name&gt; did not answer</code>.</li>
+<li>On Windows, <code>[program] request_mode = &quot;session&quot;</code> opts viewer requests and edits into a host-owned
+<code>&lt;program&gt; serve</code> process. It first writes <code>{&quot;id&quot;:&quot;ready&quot;,&quot;answer&quot;:{&quot;result&quot;:{&quot;ready&quot;:1}}}</code>. Each later line is
+<code>{&quot;id&quot;:&quot;&lt;host UUID&gt;&quot;,&quot;request&quot;:&lt;the existing v1 request&gt;}</code> and must receive exactly one
+<code>{&quot;id&quot;:&quot;&lt;same UUID&gt;&quot;,&quot;answer&quot;:{&quot;result&quot;:...}}</code> (or <code>answer.error</code>) line. Calls are serialized with the existing
+10-second/8-MiB limits. A caller cancellation drains its reply; a timeout or corrupt stream retires the session without
+replaying the call. EOF, disable, replacement, uninstall and app close end the owned process tree. Background descendants
+must remain in its job; no process breakaway is allowed. Validators still run as one-shot requests. An older host rejects
+the unknown opt-in. Sessions currently refuse on platforms without the implemented Windows containment contract.</li>
+<li><code>request_snapshots = true</code> in a viewer contribution attaches private request-time images to background agent asks from that viewer.
+The trusted parent/native host identifies and crops its frame; the sandbox supplies neither crop coordinates nor bytes.
+Images and explicit failures follow the local request context, not ordinary attachments or shared authored text. They are
+delivered only through the authenticated <code>look_at_view</code> tool when requested; no structured Markdown reply is required.</li>
+</ul>
+<h3 id="validating-a-proposal">Validating a proposal</h3>
+<p>The host calls the installed program before accepting a proposal that changes a file with a registered validator suffix. Connect <code>validate</code> to your existing checker and report problems against the supplied source. For a clean file, return <code>{&quot;result&quot;:{&quot;problems&quot;:[]}}</code>. This gate applies to proposal acceptance. Users' own edits, including edits from your viewer, take effect directly. Review gate (<code>crates/peer-spec-core/src/plugins/validation.rs</code>)</p>
+<ul>
+<li>A validator gets method <code>validate</code> with the proposed text as <code>document</code> and <code>params: {&quot;base&quot;: &lt;current text or null&gt;}</code>, and answers <code>{&quot;problems&quot;: [{&quot;severity&quot;: &quot;error&quot; | &quot;warning&quot;, &quot;message&quot;, &quot;element&quot;?, &quot;line&quot;?, &quot;column&quot;?}]}</code>.
+Any error, or a program that does not answer, blocks accepting the proposal; warnings do not. When the errors are
+in an agent's proposal, PeerSpec sends them back to that agent to fix, up to three times per message of the
+person; a program that does not answer is not retried.</li>
+<li>A validator may also answer <code>changes</code>, the invariants and rules the proposed text adds, changes or removes compared
+with <code>base</code>: <code>[{&quot;group&quot;, &quot;change&quot;: &quot;added&quot; | &quot;changed&quot; | &quot;removed&quot;, &quot;element&quot;, &quot;id&quot;, &quot;text&quot;, &quot;before&quot;?}]</code>. <code>group</code>
+is a plain label such as <code>&quot;Invariants&quot;</code> or <code>&quot;Rules&quot;</code>, <code>element</code> the id of the element that owns the sentence, <code>text</code>
+the new sentence (the removed one for <code>removed</code>) and <code>before</code> the old one, present exactly for <code>changed</code>. Leave it
+out or empty for a new file or when nothing changed. Review shows these changes on the suggestion; they never decide
+whether it can be accepted. At most 200 entries; <code>text</code> and <code>before</code> longer than 500 characters are cut. A
+malformed <code>changes</code> list (more entries, a missing or extra <code>before</code>, an unknown <code>change</code>) makes the whole answer
+malformed: the proposal cannot be accepted, as when the program does not answer.</li>
+</ul>
+<h3 id="agent-commands-and-activation">Agent commands and activation</h3>
+<p>Both view and program extensions can declare slash workflows:</p>
+<pre><code class="language-toml">[[contributes.commands]]
+name = &quot;review&quot;
+description = &quot;Review open checklist items&quot;
+instructions = &quot;Identify the open items that cannot yet be verified. Ask for the missing decisions before marking anything complete.&quot;
+</code></pre>
+<p>The command in this example appears as <code>/checklist:review</code>. The manifest ID namespaces the command, including when its name matches a built-in command. Names follow the extension ID
+syntax and must be unique within that extension. Descriptions are
+nonempty single-line text of at most 1,024 characters; instructions are nonempty single-line text of at
+most 8,000 characters. Commands require a new app that recognizes <code>contributes.commands</code>; older packages
+without the contribution remain readable. Older apps reject the unknown contribution explicitly.</p>
+<p>The slash menu always shows the extension's name. A selected command is stored as a canonical Markdown
+link in the existing message body, so drafts, copy/paste, editing and history retain its identity. A typed
+<code>/extension-id:command</code> outside code, links and quotes invokes the same workflow. Missing or disabled
+selections in the current request are refused before the agent starts. Turning off or removing an extension
+ends activation from historical commands without changing their messages.</p>
+<p>Installation and enabling alone do not supply agent notes or tools. A human command activates its
+extension for the discussion's follow-up turns; only the current invocation supplies its command task
+instructions. An agent request anchored to, or explicitly referencing, a document activates the enabled
+extension that owns that document's suffix. Loading the view alone starts no agent or MCP server. Other extension notes
+and tools stay absent. Commands aimed at a live turn must be queued for the next turn so their tools can
+be loaded safely. If the tools change, a normal turn starts a fresh provider session and replays the
+captured discussion while retaining its local history. Compact now may require that normal turn first.
+Native OpenCode 2.x receives notes only for document work; an explicitly selected command whose extension
+contributes tools is refused with a provider alternative. ChatGPT, Claude Code and OpenCode 1.x via ACP support
+these tools. Existing source, sandbox and review boundaries still apply.</p>
+<p>The agent gets a stdio MCP server named <code>peerspec-&lt;extension-id&gt;</code>. Its executable receives <code>mcp --root &lt;directory&gt;</code>, where the directory is the working root of that agent session. Port your tool handlers to that entry point and resolve document paths against the supplied root. A turn may work in an isolated copy. Implement path and operation checks in tools that read or write files and respect the turn's edit permissions. Agent activation and MCP transport (<code>crates/peer-spec-core/src/agent/extensions.rs</code>)</p>
+<p>With <code>request_mode = &quot;session&quot;</code>, the host appends <code>--host-session</code> to the MCP invocation. When the host supplies <code>PEER_SPEC_TOOLS_URL</code> and <code>PEER_SPEC_TOOLS_TOKEN</code>, the tool server can forward <code>extensions/request</code> through that authenticated bridge to the session. Keep the token inside the tool process. Session arguments (<code>crates/peer-spec-core/src/agent/capture.rs</code>) and bridge request handling (<code>crates/peer-spec-core/src/agent/tools.rs</code>).</p>
+<h2 id="messages">Messages</h2>
+<p>The viewer page runs in a sandboxed frame and talks to PeerSpec only through <code>postMessage</code>. <code>viewer.js</code> does this for
+you:</p>
+<ol>
+<li>The frame posts <code>{type: &quot;peer-spec/ready&quot;}</code> to its parent when <code>viewer.js</code> starts.</li>
+<li>PeerSpec answers with <code>{type: &quot;peer-spec/load&quot;, version: 1, document: {path, source, revision}, appearance, capabilities, pointerMode, viewState, preferences, fullScreen, asks}</code>, where <code>appearance</code> is <code>&quot;light&quot;</code> or <code>&quot;dark&quot;</code>, and sends it again whenever the
+file's revision or the appearance changes.</li>
+</ol>
+<pre><code class="language-js">PeerSpecViewer.onLoad(({ document, appearance }) =&gt; {
+  // document.path, document.source (the saved text), document.revision (content digest)
+  // Redraw from scratch: this is called again for each new revision.
+});
+</code></pre>
+<p>Messages from any window other than the parent, with another type or another version, are ignored. A callback
+registered after a load already arrived is called at once with the latest one. The load payload is the only input; the
+viewer cannot write the file itself, only change it through its program (<a href="#changing-the-document">Changing the document</a>).</p>
+<h3 id="requests">Requests</h3>
+<p>A viewer of a program extension with <code>requests = true</code> can ask its program about the document shown:</p>
+<pre><code class="language-js">const counts = await PeerSpecViewer.request(&quot;count&quot;, {});
+</code></pre>
+<p><code>viewer.js</code> posts <code>{type: &quot;peer-spec/request&quot;, id, method, params}</code>; PeerSpec runs the program's <code>request</code> with that
+method, the params and the document's saved text, and answers <code>{type: &quot;peer-spec/response&quot;, id, result}</code> or
+<code>{type: &quot;peer-spec/response&quot;, id, error: {message}}</code>. The promise resolves with <code>result</code> or rejects with an <code>Error</code>
+carrying the message. <code>method</code> matches <code>^[a-z][a-z0-9_.-]{0,63}$</code>, <code>params</code> is JSON of at most 1 MiB, and at most four
+requests wait at once; more are refused at once. A request made while the file changes is refused; ask again after the
+next load.</p>
+<h3 id="changing-the-document">Changing the document</h3>
+<p>A viewer of a program extension that opts in with <code>edits = true</code> in its <code>[[contributes.viewers]]</code> entry can change the
+document it shows as the person's own change: written at once, with no agent turn, kept in Version history and undoable
+like any edit the person makes in the app. The program computes the new text:</p>
+<pre><code class="language-js">PeerSpecViewer.onLoad(({ capabilities }) =&gt; {
+  renameButton.disabled = !capabilities.edit;
+});
+const { changed, change, summary } = await PeerSpecViewer.edit(&quot;rename&quot;, { from: &quot;Order&quot;, to: &quot;Purchase&quot; });
+// later, for an Undo of your own:
+if (change !== null) await PeerSpecViewer.undoEdit(change);
+</code></pre>
+<ul>
+<li><code>edit(method, params)</code> posts <code>{type: &quot;peer-spec/edit&quot;, id, revision, method, params}</code> with the shown revision. PeerSpec runs the program's <code>request</code> with that method, the params and the document's saved text, exactly as for
+<code>request</code> (same limits and sandbox). Its <code>result</code> must be <code>{source, changed, summary?}</code>: the document's whole new text,
+whether it differs from the text sent, and an optional summary for Version history (at most 200 characters are kept;
+without one it reads &quot;Changed in ‹extension›&quot;). Any other result is refused with a readable message.</li>
+<li>When <code>changed</code> is true, PeerSpec writes <code>source</code> as the person's own change at the shown revision and answers
+<code>{changed: true, change, summary}</code>, where <code>change</code> is the Version history entry. A new load with the new revision
+follows, as for any change of the file. When <code>changed</code> is false nothing is written and the answer is
+<code>{changed: false, change: null, summary}</code> (the program's summary or <code>null</code>).</li>
+<li><code>undoEdit(change)</code> posts <code>{type: &quot;peer-spec/undo-edit&quot;, id, path, change}</code> with the shown document's path and
+resolves with <code>null</code> once the change is undone. It is accepted only for an own change of the shown document; one sent
+for a document no longer shown is refused.</li>
+<li>Both reject with a readable message when nothing was written: the document changed since the load (load again and
+retry), the program's error, a malformed answer, a change already undone. Own changes are not checked by the
+extension's validator; that review gate applies to agent proposals.</li>
+<li>Check <code>capabilities.edit</code> first. It is true when the viewer opts in with <code>edits = true</code> (which needs a program and
+<code>requests = true</code>) and the document takes the person's own changes now; it is false without the opt-in, on older
+hosts, during a review preview, on a guest's copy of a shared specification and while an agent result for the file is
+on screen.</li>
+</ul>
+<h3 id="review-previews">Review previews</h3>
+<p>When an agent changes a file the viewer draws, the review page can show the file's before and after, each in your viewer.
+The viewer is loaded as for any document (<code>path</code>, <code>source</code>, <code>revision</code>), but the text is one side of the change, not a file
+on disk, and it has no save, reference or refine actions. Its <code>request</code> calls go to the program with that side's text,
+and only for the methods named in <code>preview_methods</code>; any other method is rejected with an error message. Name only
+methods that read the document they are sent (no jobs, no settings). A viewer without <code>requests</code> is previewed from its
+load alone; one with <code>requests</code> and no <code>preview_methods</code> is not previewed. View state is not kept for a side.</p>
+<h3 id="view-state-and-preferences">View state and preferences</h3>
+<p>The frame has no storage of its own, so PeerSpec keeps two kinds of state for it:</p>
+<pre><code class="language-js">PeerSpecViewer.onLoad(({ document, viewState, preferences }) =&gt; {
+  // viewState: what saveViewState kept for this document, or null
+  // preferences: what savePreferences saved for this extension, or null
+});
+PeerSpecViewer.saveViewState({ zoom: 2, scroll: 480 });
+PeerSpecViewer.savePreferences({ grid: true });
+</code></pre>
+<ul>
+<li>View state is per document and lasts until the app quits; it is never written to disk. <code>saveViewState(state)</code> posts
+<code>{type: &quot;peer-spec/view-state&quot;, path, state}</code> with the shown document's path and replaces what was kept for it;
+later loads of that document carry it as <code>viewState</code>. Saving sends no load. <code>state</code> is JSON of at most 256 KiB;
+larger state is ignored. PeerSpec keeps the 100 most recently saved documents. It does nothing before the first
+load.</li>
+<li>Preferences persist per extension, across restarts, and are shared by all its documents and windows.
+<code>savePreferences(preferences)</code> posts <code>{type: &quot;peer-spec/preferences&quot;, preferences}</code>; it throws a <code>TypeError</code> unless
+<code>preferences</code> is a plain object, and PeerSpec ignores one larger than 16 KiB as JSON. Every later load carries the
+latest preferences, also after another window saved them. A load sent before PeerSpec has read them carries <code>null</code>,
+and a new load follows once they are read. Uninstalling the extension removes them.</li>
+</ul>
+<p>Both default to <code>null</code> with an older host.</p>
+<h3 id="referencing-source-in-chat">Referencing source in chat</h3>
+<p>Viewers can offer source actions for a selected element. The load callback also receives
+<code>capabilities: {reference, refine, refineContext, ask, askContext, fullScreen}</code>; use these booleans to enable the corresponding controls. They can
+change while the document revision stays the same. An older host omitting them makes them false.</p>
+<p>The load callback also receives optional <code>pointerMode: &quot;own_agent&quot; | null</code>. When it is <code>&quot;own_agent&quot;</code>,
+activating a diagram element should call <code>refine</code> with its source range. Normal selection should continue
+when it is null or absent. Mode changes arrive as loads without changing the source revision; preserve
+the diagram, zoom and reading position. Check <code>capabilities.refine</code> before enabling agent pointing.
+Use <code>PeerSpecViewer.setPointerMode(&quot;own_agent&quot;)</code> to request agent pointing or <code>setPointerMode(null)</code>
+to leave it. This sends <code>peer-spec/pointer-mode</code> with the displayed path and revision; the host accepts
+only its own frame and current document, and confirms the mode in a load. Older hosts ignore the request.
+Handle A and Escape after local dialogs and menus, and keep A available for typing in text fields.</p>
+<pre><code class="language-js">// Offsets are JavaScript string indices in document.source; the end is exclusive.
+await PeerSpecViewer.reference({ start_utf16: start, end_utf16: end });
+await PeerSpecViewer.refine({ start_utf16: start, end_utf16: end });
+// Optional private context for a pointed selection; requires capabilities.refineContext.
+await PeerSpecViewer.refine(
+  { start_utf16: start, end_utf16: end },
+  { context: { label: &quot;Review scope&quot;, instructions: &quot;This item is still open in the current checklist.&quot; } },
+);
+</code></pre>
+<p><code>reference</code> adds the core's passage-reference chip to the open chat composer. Open a discussion or draft first.
+Passage references retain the core's 4 KB quote limit; an oversized selection returns an explicit error.
+<code>refine</code> opens an unsent draft addressed to the user's agent and anchored to that source passage. It does not send a
+message, start an agent or save edits to the document. Both promises reject with an actionable error when unavailable.
+Optional <code>context</code> follows the same label/instruction bounds as <code>ask</code> below. The host's <code>start_viewer_draft</code> operation
+keeps the validated source and context with the unsent draft; its composer and source header show the readable label.
+The SDK requires <code>capabilities.refineContext === true</code> and explicitly rejects context on an older host. A plain
+<code>refine(selection)</code> remains compatible with existing hosts.</p>
+<p>The SDK posts <code>{type: &quot;peer-spec/selection&quot;, id, action: &quot;reference&quot; | &quot;refine&quot;, path, revision, selection, context?}</code> (<code>context</code> only for <code>refine</code>) and waits
+for the normal <code>peer-spec/response</code>. The host accepts only its own viewer frame, the currently displayed path and
+revision, and a nonempty in-bounds UTF-16 range that does not split a surrogate pair. The core validates the source
+revision again before creating a reference or draft. The viewer supplies no quoted text or destination path. These
+actions do not require program requests or grant the frame access to the parent window.</p>
+<h3 id="asking-the-agent-in-the-background">Asking the agent in the background</h3>
+<p><code>ask</code> sends the person's request about a passage to their own agent in the background. They can continue working in the viewer.</p>
+<pre><code class="language-js">const { discussion, conversation } = await PeerSpecViewer.ask(
+  { start_utf16: start, end_utf16: end },
+  &quot;What would count as completing this item?&quot;,
+  {
+    conversation: &quot;continue&quot;, // or &quot;new&quot;
+    context: {
+      label: &quot;Review scope&quot;,
+      instructions: &quot;This item is still open in the current checklist.&quot;,
+    },
+  },
+);
+// conversation: &quot;continued&quot; (the next message of the ongoing discussion) or &quot;started&quot;
+</code></pre>
+<ul>
+<li><code>&quot;continue&quot;</code> (the default) goes to the viewer's ongoing discussion of the document: the newest discussion your viewer
+started on it with <code>ask</code> that is not resolved or deleted. The host retains the exact source passage separately for
+the agent; the person's message contains only <code>text</code>. Without an ongoing discussion, a new discussion starts.
+<code>&quot;new&quot;</code> always starts one. Which discussions a viewer started is kept by PeerSpec, also across restarts.</li>
+<li>A new discussion is anchored on the passage, goes to the person's own agent with their default model and applies the
+agent's changes directly (Apply directly); the person undoes them from the change card or from your viewer. A continued
+discussion keeps its own settings.</li>
+<li>An empty document has no passage: ask with the empty range <code>{start_utf16: 0, end_utf16: 0}</code> to ask about the
+document as a whole. A new discussion is then a discussion of the specification with the document retained as agent
+context instead of an anchor. An empty range in a document with text is refused.</li>
+<li>Optional <code>context</code> separates machine instructions from the person's words. <code>label</code> is a nonblank human description
+of at most 160 Unicode characters; <code>instructions</code> is nonblank and at most 16 KiB of UTF-8. The host stores these with
+its own validated source reference, preserves them through queueing, editing and retries, and freezes them as untrusted
+agent context. Chat, drafts and queued follow-ups show only the label. Do not put source JSON, viewer state or tool commands
+into <code>text</code>. The viewer cannot replace the source captured by the host. Context attachments stay on this device; other
+participants in a shared discussion receive the clean message and original discussion anchor, without per-message labels.</li>
+<li>Context needs <code>capabilities.askContext === true</code>. The SDK rejects a context-bearing request on an older host with an
+update message; it never silently discards context. Existing calls without <code>context</code> continue to work. This is an additive
+extension of the version 1 transport; old stored messages are not rewritten.</li>
+<li><code>text</code> must not be blank and has at most 4000 characters. The promise rejects with a readable message when nothing was
+sent: no agent set up, the document changed, the extension no longer draws it, the person cannot ask the agent in this
+specification. A request during the discussion's turn is queued for the same agent. Check <code>capabilities.ask</code> first; it is false on older hosts,
+during a review preview and while the person cannot ask the agent.</li>
+<li>The SDK posts <code>{type: &quot;peer-spec/selection&quot;, id, action: &quot;ask&quot;, path, revision, selection, text, conversation, context?}</code>; the
+answer's <code>result</code> is <code>{discussion, conversation}</code>.</li>
+</ul>
+<p>PeerSpec then tells the frame about every discussion the viewer asked in on the document:</p>
+<pre><code class="language-js">PeerSpecViewer.onLoad(({ asks }) =&gt; drawChips(asks)); // newest first
+PeerSpecViewer.onAgent((ask) =&gt; updateChip(ask));
+// ask: {discussion, state: &quot;cooking&quot; | &quot;done&quot; | &quot;failed&quot; | &quot;stopped&quot; | &quot;closed&quot;,
+//       result: null | {state: &quot;ready&quot; | &quot;applied&quot; | &quot;kept&quot; | &quot;discarded&quot; | &quot;undone&quot;, otherFiles}, undo}
+</code></pre>
+<p><code>peer-spec/agent</code> (<code>{type: &quot;peer-spec/agent&quot;, discussion, state, result, undo}</code>) arrives whenever one of them changes
+from what the last load or message said; it never comes with a load, and a load's <code>asks</code> is not repeated as messages.
+<code>state</code> is the agent's turns: <code>cooking</code> while one runs or waits, otherwise how the latest ended. <code>result</code> is the
+discussion's newest change: <code>applied</code> when the agent changed the files directly, <code>ready</code> when it waits for Keep or
+Discard (the person switched the discussion to Review first), then <code>kept</code>, <code>discarded</code> or <code>undone</code>. <code>undo</code> is true while
+PeerSpec can take that change back from the files. State <code>closed</code> (with <code>result: null</code>, <code>undo: false</code>) says the
+discussion is no longer listed: it was resolved or deleted, or newer ones pushed it off the list. The SDK then drops it
+from the latest load's <code>asks</code>; drop its chip too.</p>
+<pre><code class="language-js">PeerSpecViewer.openDiscussion(discussion); // shows it in the Discussions panel (the person's choice)
+await PeerSpecViewer.decide(discussion, &quot;undo&quot;); // or &quot;keep&quot; / &quot;discard&quot; for a ready change
+</code></pre>
+<p><code>openDiscussion</code> posts <code>{type: &quot;peer-spec/open-discussion&quot;, discussion}</code>; <code>decide</code> posts <code>{type: &quot;peer-spec/decision&quot;, id, discussion, decision}</code> and resolves with <code>null</code>. Both work only for discussions the viewer asked in on the shown
+document. <code>decide</code> rejects with the reason when the change has to be decided in the discussion instead: a change of
+several files, a file edited since the agent's turn (Undo then asks Keep mine or Restore there), or one already decided.</p>
+<h3 id="full-screen">Full screen</h3>
+<p>A viewer can offer full screen. The window then shows only the viewer, without the navigator, the
+document bar and the docked Discussions panel, which floats over the viewer when opened (title bar button,
+Ctrl+Shift+D, or <code>openDiscussion</code>).</p>
+<pre><code class="language-js">let isFullScreen = false;
+PeerSpecViewer.onLoad(({ capabilities, fullScreen }) =&gt; {
+  isFullScreen = fullScreen;
+  fullScreenButton.hidden = !capabilities.fullScreen;
+});
+PeerSpecViewer.onFullScreen((on) =&gt; {
+  isFullScreen = on;
+});
+fullScreenButton.onclick = () =&gt; PeerSpecViewer.setFullScreen(!isFullScreen);
+</code></pre>
+<p><code>setFullScreen(on)</code> posts <code>{type: &quot;peer-spec/full-screen&quot;, on, path}</code> with the shown document's path (one for a document
+no longer shown is ignored); PeerSpec decides and answers <code>{type: &quot;peer-spec/full-screen&quot;, on}</code> when it changes from
+what the last load said (<code>onFullScreen</code>), and every load carries <code>fullScreen</code>. The host's full screen command (F11 on
+Windows and Linux, Ctrl+Cmd+F on macOS) and Escape outside the frame work too, but keys pressed inside the frame never
+reach PeerSpec: handle F11 and Ctrl+Cmd+F yourself with <code>setFullScreen(!fullScreen)</code>, and Escape with
+<code>setFullScreen(false)</code> after your own menus and dialogs have taken it. Full screen ends when the person shows another
+document or its source. It does nothing without <code>capabilities.fullScreen</code>.</p>
+<h3 id="peer-spec.css">peer-spec.css</h3>
+<p>The optional <code>peer-spec.css</code> provides light and dark <code>--ps-</code> design tokens, base styles, focus rings, and loading indicators that respect Reduce Motion. Copy it into the package beside the viewer HTML and load it before your stylesheet with <code>&lt;link rel=&quot;stylesheet&quot; href=&quot;peer-spec.css&quot;&gt;</code>. Its styles follow the appearance set by <code>viewer.js</code>. Refresh the bundled copy when adopting newer SDK styles.</p>
+<h2 id="theming">Theming</h2>
+<p><code>viewer.js</code> sets <code>data-appearance=&quot;light&quot;</code> or <code>&quot;dark&quot;</code> on <code>&lt;html&gt;</code> before your callbacks run. Style both, for example
+with custom properties under <code>:root[data-appearance=&quot;dark&quot;]</code>. Until the first load, no attribute is set.</p>
+<h2 id="packaging">Packaging</h2>
+<pre><code class="language-sh">node sdk/plugins/package.mjs &lt;plugin-folder&gt; [out.zip]
+</code></pre>
+<p>The default output is <code>&lt;plugin-folder&gt;/../&lt;id&gt;-&lt;version&gt;.zip</code>. The packager prints the ZIP path and SHA-256. It rejects invalid manifests and oversized archives and warns when a packaged <code>viewer.js</code> or <code>peer-spec.css</code> differs from the SDK copy. Distribute the ZIP and checksum to the people who will install it. The installation dialog identifies packages that run a local program or give agents tools. The checksum identifies the exact bytes approved in that dialog. The publisher field is supplied by the author.</p>
+<p>Packages can contain at most 2,000 files, 32 MiB compressed and 64 MiB uncompressed. Use regular files and UTF-8 relative paths with <code>/</code> separators. Paths cannot contain empty, <code>.</code> or <code>..</code> components, backslashes or colons. Names must be unique even when case is ignored. Host package checks (<code>crates/peer-spec-core/src/plugins/package.rs</code>)</p>
+<h2 id="what-the-frame-cannot-do">What the frame cannot do</h2>
+<ul>
+<li>No network: <code>connect-src 'none'</code>; <code>fetch</code>, <code>XMLHttpRequest</code> and WebSocket fail.</li>
+<li>No file access: it never sees the file system, only the text PeerSpec sends.</li>
+<li>No same-origin: the frame has an opaque origin, so no cookies, <code>localStorage</code> or access to the PeerSpec window. Use
+<code>saveViewState</code> and <code>savePreferences</code> instead.</li>
+<li>Scripts and styles load only from your package, with relative URLs; images only from the package or <code>data:</code> URLs;
+no <code>&lt;base&gt;</code>, no form submission. Put everything the viewer needs in the package, including a copy of <code>viewer.js</code>.</li>
+</ul>
+<h2 id="api-reference">API reference</h2>
+<ul>
+<li>Viewer methods, arguments and return types (<code>sdk/plugins/viewer.d.ts</code>) and JavaScript implementation (<code>sdk/plugins/viewer.js</code>)</li>
+<li>Reader frame and capability checks (<code>desktop/src/features/reader/PluginViewerFrame.tsx</code>) and viewer content policy (<code>crates/peer-spec-desktop/src/content/plugin.rs</code>)</li>
+<li>Host manifest and contribution rules (<code>crates/peer-spec-core/src/plugins/manifest.rs</code>) and package builder (<code>sdk/plugins/package.mjs</code>)</li>
+<li>Viewer edits and undo (<code>crates/peer-spec-core/src/plugins/edits.rs</code>), validator results (<code>crates/peer-spec-core/src/plugins/validation.rs</code>) and agent tool registration (<code>crates/peer-spec-core/src/agent/extensions.rs</code>)</li>
+</ul>
+
+    </article>
+  </main>
+  <footer class="wrap site-footer">
+    <a class="brand" href="./"><img src="assets/passage-pin.webp" width="32" height="32" alt="">PeerSpec</a>
+    <nav aria-label="Footer"><a href="workbench.html">Write a spec</a><a href="download.html">Download</a></nav>
+  </footer>
+</body>
+</html>

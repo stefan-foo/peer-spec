@@ -72,7 +72,7 @@ pub(in crate::agent) fn require_enabled(settings: &CodexSettings) -> Result<(), 
 }
 
 /// The refusal text of a turned-off Codex.
-pub(in crate::agent) const DISABLED_MESSAGE: &str = "Codex is turned off. Turn it on in Settings, or choose another model. No agent turn was started.";
+pub(in crate::agent) const DISABLED_MESSAGE: &str = "ChatGPT is turned off. Turn it on in Settings, or choose another model. No agent turn was started.";
 
 /// The version in the `userAgent` Codex reports when it initializes (`codex_cli_rs/0.130.0
 /// (Windows 10.0; x86_64)`): its first `major.minor.patch` word. `None` when there is none; the
@@ -95,7 +95,7 @@ pub(in crate::agent) fn verify_binary(executable: &Path) -> Result<(), Workbench
     match platform::native_program_refusal(executable)? {
         None => Ok(()),
         Some(ProgramRefusal::NotExecutable) => Err(unavailable(
-            "The Codex path is not a program Peer Spec starts directly. Launcher scripts such as .cmd, .bat and .ps1 are never run; choose the native Codex executable.",
+            "The Codex path is not a program PeerSpec starts directly. Launcher scripts such as .cmd, .bat and .ps1 are never run; choose the native Codex executable.",
         )),
         Some(ProgramRefusal::ForeignFormat) => Err(unavailable(
             "The Codex path is not a native executable for this computer. Choose the native Codex executable.",

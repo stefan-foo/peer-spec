@@ -193,7 +193,7 @@ pub struct AssetData {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DataDirectoryHolder {
-    /// The interface that opened the directory, for example "Peer Spec Desktop".
+    /// The interface that opened the directory, for example "PeerSpec Desktop".
     pub interface: String,
     pub process_id: u32,
     /// UTC time the lock was acquired, formatted `yyyy-mm-ddThh:mm:ssZ`.
@@ -216,7 +216,7 @@ pub enum StoreRefusal {
     NetworkFilesystem { path: String },
     /// The directory holds a store from before the baseline; Start fresh archives it beside itself.
     NeedsFreshStart { path: String },
-    /// The directory holds other files and no Peer Spec data; its files are never archived or changed.
+    /// The directory holds other files and no PeerSpec data; its files are never archived or changed.
     NotADataDirectory { path: String },
     /// The directory holds a store or object layout written by a newer core version.
     CreatedByNewerVersion { path: String },
@@ -236,7 +236,7 @@ impl std::fmt::Display for StoreRefusal {
             ),
             Self::InUse { path, holder: None } => write!(
                 f,
-                "The data directory {path} is in use by another Peer Spec process that could not be identified. Quit it, or choose another data directory."
+                "The data directory {path} is in use by another PeerSpec process that could not be identified. Quit it, or choose another data directory."
             ),
             Self::NotWritable { path, reason } => write!(
                 f,
@@ -244,19 +244,19 @@ impl std::fmt::Display for StoreRefusal {
             ),
             Self::NetworkFilesystem { path } => write!(
                 f,
-                "The data directory {path} is on a network filesystem. Peer Spec keeps local data only on a local disk; choose a local directory."
+                "The data directory {path} is on a network filesystem. PeerSpec keeps local data only on a local disk; choose a local directory."
             ),
             Self::NeedsFreshStart { path } => write!(
                 f,
-                "The data directory {path} was created by an earlier development version of Peer Spec and cannot be opened. Start fresh renames it to a dated archive beside it and creates a new data directory; nothing is deleted."
+                "The data directory {path} was created by an earlier development version of PeerSpec and cannot be opened. Start fresh renames it to a dated archive beside it and creates a new data directory; nothing is deleted."
             ),
             Self::NotADataDirectory { path } => write!(
                 f,
-                "The folder {path} contains other files and is not a Peer Spec data directory. Choose an empty folder or an existing Peer Spec data directory; its files were not archived or changed."
+                "The folder {path} contains other files and is not a PeerSpec data directory. Choose an empty folder or an existing PeerSpec data directory; its files were not archived or changed."
             ),
             Self::CreatedByNewerVersion { path } => write!(
                 f,
-                "The data directory {path} was created by a newer version of Peer Spec. Open it with that version, or choose another data directory."
+                "The data directory {path} was created by a newer version of PeerSpec. Open it with that version, or choose another data directory."
             ),
             Self::SqliteMismatch { difference } => write!(
                 f,
@@ -309,7 +309,7 @@ pub enum WorkbenchError {
     ProjectNotTrusted(String),
     /// The installed provider's own sandbox is not set up the way the containment policy needs
     /// (Codex on Windows: its elevated sandbox, D14). Nothing started; the message names the
-    /// setup, which whoever installs the provider performs, never Peer Spec.
+    /// setup, which whoever installs the provider performs, never PeerSpec.
     ProviderSetupRequired(String),
     /// An agent edit was refused in an owner-only discussion of a joined specification: edits
     /// reach the host with their discussion, so they need one visible to everyone (SPEC-018

@@ -108,7 +108,7 @@ function entryId(action: MenuAction): string {
 
 /** Props of {@link MenuButton}. */
 export interface MenuButtonProps {
-  /** Accessible name of the button, also its tooltip, for example "Actions for Peer Spec". */
+  /** Accessible name of the button, also its tooltip, for example "Actions for PeerSpec". */
   label: string;
   /** The button's glyph. */
   icon: ReactNode;

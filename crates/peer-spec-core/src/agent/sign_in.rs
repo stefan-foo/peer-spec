@@ -3,7 +3,7 @@
 //! Only a provider with an [`AccountAdapter`] ([`ProviderKind::account_adapter`]) signs in here,
 //! which is what its [`ProviderKind::sign_in_support`] reports as `in_app`: Codex, through its
 //! app-server's own browser login (`providers::codex::account`). Claude Code offers only its own
-//! command to copy (REQ-135.3) and is refused with it. Peer Spec never reads or holds a stored
+//! command to copy (REQ-135.3) and is refused with it. PeerSpec never reads or holds a stored
 //! credential; the provider's program owns the browser flow and its stored sign-in.
 //!
 //! A provider whose [`ApiKeySignIn`] is `InApp` (Codex) also signs in with an API key the person
@@ -11,7 +11,7 @@
 //! passed once to the program's own key login, which stores it, and wiped from memory when the
 //! call returns. It is never written to the database, settings, logs, diagnostics or an error, and
 //! never leaves this computer: no peer message carries it. Claude Code's API-key sign-in is its
-//! own Console login command, so no key passes through Peer Spec for it.
+//! own Console login command, so no key passes through PeerSpec for it.
 //!
 //! A sign-in is one long operation: it starts the provider's metadata process, hands the page the
 //! person opens to the interface's opener, waits for the provider's own completion (bounded by
@@ -70,7 +70,7 @@ impl std::fmt::Debug for ApiKey {
     }
 }
 
-/// How Peer Spec signs one provider in and out through the provider's own program.
+/// How PeerSpec signs one provider in and out through the provider's own program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AccountAdapter {
     /// Codex's app-server login and logout (`providers::codex::account`).
@@ -230,7 +230,7 @@ impl Workbench {
     }
 
     /// Signs in to `provider` with the API key `key` through the program's own key login, which
-    /// stores the key, and returns the provider's status read afterwards. Peer Spec keeps nothing
+    /// stores the key, and returns the provider's status read afterwards. PeerSpec keeps nothing
     /// of the key. Only a provider whose [`ApiKeySignIn`] is `InApp` signs in this way.
     ///
     /// Errors: `InvalidInput` for a provider without in-app key sign-in (the message names its own
@@ -243,11 +243,12 @@ impl Workbench {
         key: ApiKey,
         cancellation: &Cancellation,
     ) -> Result<ProviderStatus, WorkbenchError> {
+        provider.require_available()?;
         match provider.sign_in_support().api_key {
             ApiKeySignIn::InApp => {}
             ApiKeySignIn::Command { command } => {
                 return Err(WorkbenchError::InvalidInput(format!(
-                    "{} takes no API key in Peer Spec. Run `{command}` in a terminal, then check again.",
+                    "{} takes no API key in PeerSpec. Run `{command}` in a terminal, then check again.",
                     provider.display_name()
                 )));
             }
@@ -297,6 +298,7 @@ impl Workbench {
         ) -> Result<ProviderStatus, WorkbenchError>,
     ) -> Result<ProviderStatus, WorkbenchError> {
         cancellation.check()?;
+        provider.require_available()?;
         let account = provider
             .account_adapter()
             .ok_or_else(|| no_in_app_sign_in(provider))?;
@@ -336,9 +338,9 @@ impl Workbench {
 fn no_in_app_sign_in(provider: ProviderKind) -> WorkbenchError {
     WorkbenchError::InvalidInput(match provider.sign_in_support().command {
         Some(command) => format!(
-            "{} has no sign-in in Peer Spec. Run `{command}` in a terminal, then check again.",
+            "{} has no sign-in in PeerSpec. Run `{command}` in a terminal, then check again.",
             provider.display_name()
         ),
-        None => format!("{} has no sign-in in Peer Spec.", provider.display_name()),
+        None => format!("{} has no sign-in in PeerSpec.", provider.display_name()),
     })
 }

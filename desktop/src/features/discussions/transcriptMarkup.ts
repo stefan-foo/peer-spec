@@ -13,6 +13,7 @@ import type {
   ViewerContextLabel,
 } from "../../generated/bindings";
 import { reasoningLabel } from "../settings/agentChoice";
+import { providerNames } from "../settings/providerState";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
@@ -232,31 +233,32 @@ function fixedProblems(correction: RunCorrection): string {
 }
 
 /**
- * A running turn's status below its name, "Starting…" while the provider starts the turn and
+ * A running turn's status below its name, identifying the session being prepared and showing
  * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); "Waiting for
  * you" while a question or approval waits for the person. No clock is invented before a step has
  * begun, and none runs while the turn waits for the person.
  */
-function runningSummary(model: WorkLineModel): string {
-  const { startedAt, starting, waiting, fixing } = model;
+function runningSummary(model: WorkLineModel, preparation: string | null): string {
+  const { startedAt, waiting, fixing } = model;
   const clock =
     startedAt === null || waiting
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
-  const label = starting
-    ? "Starting…"
-    : waiting
-      ? "Waiting for you"
-      : fixing === null
-        ? "Cooking…"
-        : `Fixing ${fixedProblems(fixing)}`;
+  const label =
+    preparation !== null
+      ? `${preparation}…`
+      : waiting
+        ? "Waiting for you"
+        : fixing === null
+          ? "Cooking…"
+          : `Fixing ${fixedProblems(fixing)}`;
   return `<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
 /**
  * The owner's work stays in order, with adjacent internal activity grouped behind native disclosures.
  * Commentary stays outside groups, and command details open independently within them. The status is
- * "Starting…", then "Cooking… ‹clock›" below the agent's name; the clock counts from the first
+ * the preparation status, then "Cooking… ‹clock›" below the agent's name; the clock counts from the first
  * reported step and the renderer ticks it. Once settled, duration joins the name-line metadata.
  * The status span is the one polite announcement; the ticking clock stays out of it.
  *
@@ -275,13 +277,16 @@ function workMarkup(
   if (!model.visible) return "";
   const failed = model.failure !== null;
   const stopped = model.stopped !== null;
-  const doing = model.starting
-    ? "The agent is starting"
-    : model.waiting
+  const preparation = model.starting
+    ? `Preparing ${model.startingProvider === null ? "agent" : providerNames[model.startingProvider]} session`
+    : null;
+  const doing =
+    preparation ??
+    (model.waiting
       ? "The agent is waiting for you"
       : model.fixing === null
         ? "The agent is cooking"
-        : `The agent is fixing ${fixedProblems(model.fixing)}`;
+        : `The agent is fixing ${fixedProblems(model.fixing)}`);
   const status = model.active
     ? `<span class="visually-hidden" role="status">${doing}</span>`
     : failed
@@ -292,7 +297,7 @@ function workMarkup(
   // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
   const settledLabel = failed ? model.summary : model.stopped;
   const summary = model.active
-    ? runningSummary(model)
+    ? runningSummary(model, preparation)
     : settledLabel !== null
       ? `<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">${escapeText(settledLabel)}</span></span></p>`
       : "";
@@ -707,13 +712,13 @@ function messageMarkup(
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
   remainingWork: WorkLineModel | undefined,
 ): string {
-  // Peer Spec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
+  // PeerSpec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
   const app = message.author === "PeerSpec";
   const agent = message.author !== "LocalHuman" && !app;
   const own = message.person.is_self;
   const author = authorLabel(message.author, message.person);
-  // Only an agent's message names a model; a person's and Peer Spec's own messages do not.
+  // Only an agent's message names a model; a person's and PeerSpec's own messages do not.
   const model =
     typeof message.author === "object"
       ? modelMeta(

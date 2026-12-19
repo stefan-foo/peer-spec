@@ -1,6 +1,6 @@
 // Settings > Providers, Claude Code with an API key: signed out, its details offer Use API key…,
 // whose sheet shows Claude Code's own Console login command with Copy and no key field (Claude Code
-// creates and keeps the key; Peer Spec never sees it); once the fake Claude Code reports an API key
+// creates and keeps the key; PeerSpec never sees it); once the fake Claude Code reports an API key
 // sign-in, the row and details read "API key" and no sign-in command or button remains. Light and
 // dark screenshots.
 
@@ -32,7 +32,7 @@ export async function run(app) {
   await window.waitForSelector(CLAUDE_ROW);
   // Check again on the selected provider (Codex) reads the fake instead of what the launch found.
   await window.clickByName("Check again", { role: "button" });
-  await waitForParts(window, "Codex to read the fake", `${VIEW} .provider-layout [role=option]:nth-child(1)`, "Codex", "Not signed in");
+  await waitForParts(window, "ChatGPT to read the fake", `${VIEW} .provider-layout [role=option]:nth-child(1)`, "ChatGPT", "Not signed in");
   // Turning Claude Code on checks it.
   await window.click(`${VIEW} button[role=switch][aria-label="Use Claude Code"]`);
   await window.click(CLAUDE_ROW);

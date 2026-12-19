@@ -32,7 +32,7 @@ describe("a file without a preview", () => {
     open.mockClear();
     const view = mount(h(UnsupportedFileView, { specification, document: report }));
     expect(view.container.textContent).toContain("report.pdf");
-    expect(view.container.textContent).toContain("Peer Spec can’t preview this file.");
+    expect(view.container.textContent).toContain("PeerSpec can’t preview this file.");
     expect(open).not.toHaveBeenCalled();
     const buttons = Array.from(view.container.querySelectorAll("button"));
     expect(buttons[0]?.textContent).toBe("Open in native app");

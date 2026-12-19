@@ -111,7 +111,7 @@ pub enum UsageActionSupport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum UsageActionUnavailable {
-    /// The provider offers no way to do it that Peer Spec may use (for example, Claude Code
+    /// The provider offers no way to do it that PeerSpec may use (for example, Claude Code
     /// limits are read only from the user's own runs, SPEC-010 REQ-068.4).
     NotOfferedByProvider,
 }
@@ -141,7 +141,7 @@ pub struct UsageCapabilities {
 }
 
 impl ProviderKind {
-    /// Every registered provider, in selector order.
+    /// Every recognized provider identity, including those retained for past choices and runs.
     pub fn all() -> &'static [Self] {
         &[
             Self::Codex,
@@ -171,6 +171,26 @@ impl ProviderKind {
         Self::all().iter().copied().find(|kind| kind.id() == id)
     }
 
+    /// The providers this build offers for discovery, setup and new work.
+    pub fn offered() -> impl Iterator<Item = Self> {
+        Self::all()
+            .iter()
+            .copied()
+            .filter(|provider| provider.unavailable_reason().is_none())
+    }
+
+    /// Why a recognized provider cannot be used, independently of the saved installation settings.
+    pub(crate) fn unavailable_reason(self) -> Option<&'static str> {
+        (self == Self::Antigravity).then_some("The direct Google Antigravity connection is unavailable in this build. Choose another provider.")
+    }
+
+    pub(crate) fn require_available(self) -> Result<(), crate::WorkbenchError> {
+        match self.unavailable_reason() {
+            Some(reason) => Err(super::unavailable(reason)),
+            None => Ok(()),
+        }
+    }
+
     /// The provider that files written before SPEC-021 name by its variant (`"Codex"`,
     /// `"ClaudeCode"`, `"OpenCode"`). Only reading uses it; every writer uses [`id`](Self::id).
     fn from_earlier_variant_name(name: &str) -> Option<Self> {
@@ -185,7 +205,7 @@ impl ProviderKind {
     /// The name shown to people.
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Codex => "Codex",
+            Self::Codex => "ChatGPT",
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
             Self::Antigravity => "Google Antigravity",
@@ -204,6 +224,7 @@ impl ProviderKind {
         intent: super::AgentActionIntent,
         worker: bool,
     ) -> Result<(), crate::WorkbenchError> {
+        self.require_available()?;
         if self.answers_only() && (intent != super::AgentActionIntent::Answer || worker) {
             return Err(crate::WorkbenchError::InvalidInput("Google Antigravity answers questions. For edits or worker sessions, select a Gemini model through OpenCode.".into()));
         }
@@ -213,6 +234,9 @@ impl ProviderKind {
     /// Why this provider cannot run a turn in `mode`, or `None` when it can. Auto review needs the
     /// provider's own reviewer, which Codex and Claude Code have and OpenCode does not.
     pub fn mode_unavailable(self, mode: super::AgentMode) -> Option<String> {
+        if let Some(reason) = self.unavailable_reason() {
+            return Some(reason.into());
+        }
         if self.answers_only() && mode != super::AgentMode::Ask {
             return Some("Google Antigravity answers questions in Ask mode. For edits, choose a Gemini model through OpenCode.".into());
         }
@@ -286,7 +310,7 @@ impl ProviderKind {
     ///   `thread/fork` is not listed.
     /// - Claude Code: `--resume <id> --fork-session`, verified with the installed Claude Code
     ///   (T0 probe, D18).
-    /// - Fake: forks in tests (`fake::ForkMode`). OpenCode: no fork as Peer Spec drives it.
+    /// - Fake: forks in tests (`fake::ForkMode`). OpenCode: no fork as PeerSpec drives it.
     pub(super) fn fork_session(self, codex_fork: Option<bool>) -> Capability {
         match self {
             Self::Codex if codex_fork == Some(false) => Capability::Unavailable,
@@ -376,7 +400,7 @@ impl ProviderKind {
         }
     }
 
-    /// How Peer Spec signs this provider in and out in the app (SPEC-021 D3, REQ-135.2,
+    /// How PeerSpec signs this provider in and out in the app (SPEC-021 D3, REQ-135.2,
     /// `Workbench::sign_in_provider`): Codex through its app-server's own browser and API-key
     /// logins; `None` for a provider that offers no in-app login.
     pub(super) fn account_adapter(self) -> Option<AccountAdapter> {
@@ -392,15 +416,14 @@ impl ProviderKind {
     /// [account adapter](Self::account_adapter); Claude Code offers its own command to copy
     /// (REQ-135.3). With an API key: Codex takes a pasted key through its own key login; Claude
     /// Code signs in to an Anthropic Console account with its own command, which creates and
-    /// stores the key itself, so no key passes through Peer Spec.
+    /// stores the key itself, so no key passes through PeerSpec.
     pub fn sign_in_support(self) -> SignInSupport {
         SignInSupport {
             in_app: self.account_adapter().is_some(),
             command: match self {
                 Self::ClaudeCode => Some("claude auth login".into()),
                 Self::OpenCode => Some("opencode auth login".into()),
-                Self::Antigravity => Some("agy acp --login".into()),
-                Self::Codex => None,
+                Self::Codex | Self::Antigravity => None,
                 #[cfg(test)]
                 Self::Fake => None,
             },
@@ -536,10 +559,21 @@ mod tests {
 
     #[test]
     fn provider_ids_round_trip_and_unknown_ids_are_refused() {
+        assert_eq!(ProviderKind::Codex.display_name(), "ChatGPT");
+        assert_eq!(ProviderKind::Codex.id(), "codex");
+        assert_eq!(
+            serde_json::from_value::<ProviderKind>(json!("Codex")).unwrap(),
+            ProviderKind::Codex
+        );
         for kind in ProviderKind::all() {
             assert_eq!(ProviderKind::from_id(kind.id()), Some(*kind));
         }
         assert_eq!(ProviderKind::from_id("other"), None);
+        assert_eq!(
+            serde_json::from_value::<ProviderKind>(json!("antigravity")).unwrap(),
+            ProviderKind::Antigravity
+        );
+        assert!(!ProviderKind::offered().any(|kind| kind == ProviderKind::Antigravity));
         assert_eq!(ProviderKind::from_id("Codex"), None);
         // SPEC-021 REQ-143.2: the wire form is the stored identifier. Files written before it hold
         // the variant names, which still read.

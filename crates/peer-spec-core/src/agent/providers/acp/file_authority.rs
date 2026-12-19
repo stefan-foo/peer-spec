@@ -43,7 +43,7 @@ impl FileAuthority {
         }
     }
 
-    /// The authority of a session in `place` with Peer Spec's `data_directory`: writes inside the
+    /// The authority of a session in `place` with PeerSpec's `data_directory`: writes inside the
     /// private copy, selected project, `new-specification` folder and scratch; protected are
     /// the canonical repository (except for a project turn, which edits its project directly),
     /// the data folder and a side chat's parent workspace.

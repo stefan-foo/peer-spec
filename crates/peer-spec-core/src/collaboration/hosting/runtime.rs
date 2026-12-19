@@ -161,16 +161,16 @@ fn handle(core: &CoreState, share: &ActiveShare, event: HostEvent) {
             member,
             label,
             pin,
-            role,
+            role: _,
         }
         | HostEvent::Admitted {
             member,
             label,
             pin,
-            role,
+            role: _,
         } => {
             // Recorded again with the member's first command if this fails.
-            let _recorded = share.record_member(core, member, &pin, &label, role);
+            let _recorded = share.record_member(core, member, &pin, &label);
         }
         // Only people with access or an invitation may ask to join.
         HostEvent::RequestPending { request }

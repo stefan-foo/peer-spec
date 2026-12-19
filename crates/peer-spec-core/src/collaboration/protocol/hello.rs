@@ -290,8 +290,8 @@ impl Negotiated {
 pub enum Incompatible {
     /// The peer speaks another major.
     Major { peer: u64 },
-    /// The minor ranges do not overlap: one side runs an older build of Peer Spec, which the
-    /// person reads as "Update Peer Spec to join" (SPEC-033 D19).
+    /// The minor ranges do not overlap: one side runs an older build of PeerSpec, which the
+    /// person reads as "Update PeerSpec to join" (SPEC-033 D19).
     NoCommonMinor,
     /// The peer requires a capability this build does not understand.
     PeerRequires(Capability),

@@ -8,7 +8,7 @@
 //!   `hold_output_seconds`, it first starts a copy of itself (`--hold-output <seconds>`) that
 //!   inherits stdout and sleeps that long after this process exits.
 //! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
-//!   that Peer Spec must not read) and exits 0 when `loggedIn` is true, else 1.
+//!   that PeerSpec must not read) and exits 0 when `loggedIn` is true, else 1.
 //! - A command line without `--session-id` or `--resume` is a model discovery (SPEC-021 D7): it
 //!   reads one line, answers an `initialize` control request as `discovery` says, then waits for
 //!   stdin to close.
@@ -67,7 +67,7 @@
 //!   "request"}` (the line it read), with the variables `log` records.
 //! - `models`: the `models` member of the `initialize` answer, any JSON (default: the curated
 //!   models by full identifier, each with `low` to `max`). The answer also carries an `account`
-//!   with an e-mail address and organization that Peer Spec must not keep.
+//!   with an e-mail address and organization that PeerSpec must not keep.
 //! - `discovery`: `"refuse"` answers with an error control response; `"exit"` exits without an
 //!   answer; `"hang"` never answers and ignores stdin closing (it runs until killed).
 //!

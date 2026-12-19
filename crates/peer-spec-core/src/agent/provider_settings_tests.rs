@@ -96,7 +96,7 @@ fn a_turned_off_codex_starts_nothing_and_offers_no_models() {
         )
         .unwrap_err();
     assert!(
-        matches!(refused, WorkbenchError::Unavailable(ref text) if text.contains("Codex is turned off")),
+        matches!(refused, WorkbenchError::Unavailable(ref text) if text.contains("ChatGPT is turned off")),
         "{refused:?}"
     );
     assert!(
@@ -345,7 +345,7 @@ fn discovery_reports_codex_sign_in_from_its_app_server() {
         );
         assert!(log.contains("request account/read"));
     }
-    // An answer Peer Spec does not read is unknown, and Codex stays ready.
+    // An answer PeerSpec does not read is unknown, and Codex stays ready.
     let unreadable = codex_answering(&fixture.root, "codex-unreadable", serde_json::json!({}));
     configure(&app, unreadable);
     let setup = app.discover_agent().unwrap();
@@ -440,7 +440,7 @@ fn check_provider_reads_one_provider_again() {
             .iter()
             .map(|status| status.provider)
             .collect::<Vec<_>>(),
-        ProviderKind::all(),
+        ProviderKind::offered().collect::<Vec<_>>(),
         "the core's provider order is kept"
     );
     assert!(
@@ -926,7 +926,7 @@ const BAD_KEY: &str = "sk-proj-fixture-bad-4567";
 /// Use API key: the pasted key (a paste's line break trimmed) goes once to Codex's own key login
 /// (`account/login/start` with `apiKey`), which stores it; the status Codex then reports on the
 /// same process is signed in with an API key and replaces Codex's status in the latest setup. The
-/// key reaches nothing but Codex's stdin: not the returned status, the setup or Peer Spec's files.
+/// key reaches nothing but Codex's stdin: not the returned status, the setup or PeerSpec's files.
 #[test]
 fn codex_api_key_sign_in_passes_the_key_to_codex_and_reads_status_again() {
     let fixture = ProposalFixture::new();
@@ -990,7 +990,7 @@ fn codex_api_key_sign_in_passes_the_key_to_codex_and_reads_status_again() {
 
 /// A key Codex refuses is an error that names neither the key nor Codex's own text, and nothing
 /// is read again; an empty key or one with spaces is refused before Codex starts; Claude Code
-/// takes no key in Peer Spec and is refused with its own Console login command.
+/// takes no key in PeerSpec and is refused with its own Console login command.
 #[test]
 fn a_refused_or_malformed_api_key_is_an_error_without_the_key() {
     let fixture = ProposalFixture::new();

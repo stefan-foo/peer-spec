@@ -6,11 +6,12 @@ User-facing behavior of the Tauri desktop app (Windows, Linux and macOS; one nav
 - [Reader](reader.md) — The title and document bars, document tabs, overview track, review keys, reading positions, find and external opening.
 - [Designs](design.md) — HTML designs in the reader: view only, design mode, sizes, full screen, Open in browser, network rules, blocked requests and untrusted projects.
 - [Discussions](discussions.md) — The Discussions panel, comment anywhere, Home and project pages, composers, drafts, transcripts and notifications.
-- [Agent and proposals](agent-and-proposals.md) — Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
+- [Agent and proposals](agent-and-proposals.md) — ChatGPT and other local agents, prompts, skills, refinement, diagram repair and proposal review.
 - [Repositories](repositories.md) — Git branches and worktrees.
 - [Settings and storage](settings-and-storage.md) — Appearance, the Settings page, reading and model settings, per-discussion choices, diagnostics, the data directory and storage maintenance.
 - [Extensions](extensions.md) — Installing, turning on and off and uninstalling extensions in Settings, the file viewers they add, program extensions (validators, agent tools and notes).
 - [Collaboration](collaboration.md) — The provider-independent capability switch and lifecycle, sharing a specification, joining one, people and roles, and attributed discussions.
+- [Remote control](phone-access.md) — Pair your Android phone over home Wi-Fi, read specifications and continue discussions using the agent on your PC.
 - [Installation and upgrade](installation-and-upgrade.md) — The Windows installer, installing a newer release over an existing one, and what uninstalling keeps.
 
 ## Validation commands

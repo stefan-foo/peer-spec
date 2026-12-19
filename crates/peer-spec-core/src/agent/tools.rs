@@ -1,4 +1,4 @@
-//! Peer Spec's own tools for agents (SPEC-035 D7): one MCP server over streamable HTTP on the
+//! PeerSpec's own tools for agents (SPEC-035 D7): one MCP server over streamable HTTP on the
 //! loopback interface, which every provider gets through its standard MCP configuration under the
 //! name [`SERVER_NAME`] (`extensions::McpServer` with `McpTransport::Http`). Extension servers stay
 //! stdio servers of their own.
@@ -19,7 +19,7 @@
 //!   context runs is a tool error.
 //! - **Methods:** `initialize`, `ping`, `tools/list` and `tools/call`; any other request is a
 //!   JSON-RPC "method not found" error. Each provider allows the server (SPEC-035 D1); capturing
-//!   the app window requires a separate Peer Spec approval, independent of provider Full access.
+//!   the app window requires a separate PeerSpec approval, independent of provider Full access.
 //!
 //! Ownership: [`PeerSpecTools`] is part of [`CoreState`]; the threads hold it weakly and
 //! [`PeerSpecTools::close`] (the workbench's drop) stops and joins them, after the pending looks
@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// The MCP server name of Peer Spec's own tools in every provider's configuration.
+/// The MCP server name of PeerSpec's own tools in every provider's configuration.
 pub(crate) const SERVER_NAME: &str = "peerspec";
 /// The tool that renders a design screen for the agent (`design::look`).
 pub(crate) const LOOK_TOOL: &str = "look_at_design";
@@ -54,7 +54,7 @@ pub(crate) const REQUEST_PICTURE_TOOL: &str = "look_at_request_picture";
 pub(crate) const APP_VIEW_TOOL: &str = "look_at_peer_spec";
 pub(crate) const VIEW_TOOL: &str = "look_at_view";
 
-/// Peer Spec's visual operations. Adapters recognize only names from the built-in server.
+/// PeerSpec's visual operations. Adapters recognize only names from the built-in server.
 #[derive(Clone, Copy)]
 pub(crate) enum VisualTool {
     Design,
@@ -87,7 +87,7 @@ impl VisualTool {
         match self {
             Self::Design => arguments["screen"].as_str().unwrap_or("Design"),
             Self::RequestPicture => "Saved design request picture",
-            Self::AppView => "Peer Spec window",
+            Self::AppView => "PeerSpec window",
             Self::ViewerSnapshot => "Requested view",
         }
     }
@@ -132,7 +132,7 @@ fn require_live_turn(
     Ok(())
 }
 
-/// Peer Spec's tool server of one workbench: see the module documentation.
+/// PeerSpec's tool server of one workbench: see the module documentation.
 #[derive(Default)]
 pub(crate) struct PeerSpecTools {
     state: Mutex<ToolsState>,
@@ -193,7 +193,7 @@ impl PeerSpecTools {
         let mut state = recover_lock(&self.state);
         if state.closed {
             return Err(WorkbenchError::Unavailable(
-                "Peer Spec is closing, so no agent turn can start.".into(),
+                "PeerSpec is closing, so no agent turn can start.".into(),
             ));
         }
         if state.listener.is_none() {
@@ -283,9 +283,9 @@ impl PeerSpecTools {
             .unwrap_or_default();
         match turns {
             [turn] => Ok(turn.clone()),
-            [] => Err("Peer Spec's tools answer only while one of your turns is running."),
+            [] => Err("PeerSpec's tools answer only while one of your turns is running."),
             _ => Err(
-                "More than one turn of this agent is running, so Peer Spec cannot tell which one asks.",
+                "More than one turn of this agent is running, so PeerSpec cannot tell which one asks.",
             ),
         }
     }
@@ -301,7 +301,7 @@ impl Drop for PeerSpecTools {
 fn listen(core: Weak<CoreState>) -> Result<Listening, WorkbenchError> {
     let unavailable = |error: std::io::Error| {
         WorkbenchError::Unavailable(format!(
-            "Peer Spec could not offer its tools to the agent ({error}). No agent turn was started."
+            "PeerSpec could not offer its tools to the agent ({error}). No agent turn was started."
         ))
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(unavailable)?;
@@ -364,7 +364,7 @@ fn serve(mut stream: TcpStream, core: &Weak<CoreState>) {
     let response = match http::read(&mut stream) {
         Ok(request) => match core.upgrade() {
             Some(core) => answer(&core, &request),
-            None => http::Response::status(503, "Peer Spec is closing"),
+            None => http::Response::status(503, "PeerSpec is closing"),
         },
         Err(response) => response,
     };
@@ -441,7 +441,7 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
             json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": SERVER_NAME, "title": "Peer Spec", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": SERVER_NAME, "title": "PeerSpec", "version": env!("CARGO_PKG_VERSION")},
             })
         }
         Some("ping") => json!({}),
@@ -531,8 +531,8 @@ fn request_picture_tool() -> Value {
 fn app_view_tool() -> Value {
     json!({
         "name": APP_VIEW_TOOL,
-        "title": "Look at the Peer Spec window",
-        "description": "Request a screenshot of Peer Spec's visible main window. Requires the person's separate permission. Does not capture the desktop or other apps.",
+        "title": "Look at the PeerSpec window",
+        "description": "Request a screenshot of PeerSpec's visible main window. Requires the person's separate permission. Does not capture the desktop or other apps.",
         "inputSchema": {"type":"object", "properties": {
             "reason": {"type":"string", "maxLength":256,"description":"Why the image would help, shown to the person."}
         }, "additionalProperties":false},

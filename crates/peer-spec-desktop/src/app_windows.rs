@@ -34,8 +34,8 @@
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    App, AppHandle, Manager, PhysicalPosition, Runtime, Url, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    App, AppHandle, Manager, PhysicalPosition, Runtime, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::state::LaunchedWorkbench;
@@ -108,7 +108,7 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
     ));
 
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title("Peer Spec")
+        .title("PeerSpec")
         .inner_size(1200.0, 800.0)
         .min_inner_size(MAIN_MINIMUM_SIZE.0, MAIN_MINIMUM_SIZE.1)
         .on_navigation(move |url| is_allowed_navigation(url, development_server.as_ref()))
@@ -221,7 +221,7 @@ pub(crate) fn open_page_window(
         PageWindowShown::OffScreen => {
             let (x, y) = beyond_monitors(app)?;
             let window = builder
-                .title("Peer Spec")
+                .title("PeerSpec")
                 .inner_size(DESIGN_CAPTURE_SIZE.0, DESIGN_CAPTURE_SIZE.1)
                 .position(f64::from(x), f64::from(y))
                 .visible(!cfg!(target_os = "windows"))
@@ -257,7 +257,7 @@ pub(crate) fn open_design_capture(app: &AppHandle) -> tauri::Result<WebviewWindo
         DESIGN_CAPTURE,
         WebviewUrl::App(DESIGN_CAPTURE_PAGE.into()),
     )
-    .title("Peer Spec")
+    .title("PeerSpec")
     .inner_size(DESIGN_CAPTURE_SIZE.0, DESIGN_CAPTURE_SIZE.1)
     // Logical here; the physical position below is exact. Either way beyond the monitors, so the
     // window never shows on one, also not before it is moved.

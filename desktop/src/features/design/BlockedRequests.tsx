@@ -28,7 +28,7 @@ function reasonLabel(reason: BlockedReason): string {
     case "NotShared":
       return "Not shared with you";
     case "Skipped":
-      return "In a folder Peer Spec skips";
+      return "In a folder PeerSpec skips";
     case "Missing":
       return "No such file";
     case "TooLarge":

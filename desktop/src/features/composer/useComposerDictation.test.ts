@@ -85,7 +85,10 @@ it("replaces the selected text, restores the caret, and leaves the message edita
     expect(microphone.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     field.setSelectionRange(6, 9);
     await choose(app.container, "Dictate");
-    await choose(app.container, "Finish dictation");
+    expect(app.container.querySelector('[role="status"]')?.textContent).toBe("Listening");
+    await choose(app.container, "Stop dictation");
+    expect(app.container.querySelector('[role="status"]')?.textContent).toBe("Finishing…");
+    expect(app.container.querySelector('button[aria-label="Stop dictation"]:disabled')).not.toBeNull();
     expect(recording.end).toHaveBeenCalledWith(false);
     await act(() => {
       recording.complete("new");
@@ -185,6 +188,37 @@ it("keeps setup in Settings and enables the mounted microphone after the install
     }
   } finally {
     app.unmount();
+  }
+});
+
+it("shows an optional pack install separately from the ready Windows recognizer and restores retry on failure", async () => {
+  let finish!: (ok: boolean) => void;
+  const install = () =>
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+  vi.mocked(localDictationSupport).mockResolvedValue({
+    recognizer: { source: "windows", language: "en-US", start: vi.fn() },
+    pack: { install },
+    windowsFailure: null,
+  });
+  const settings = mount(h(DictationSettings));
+  try {
+    await act(async () => {});
+    const label = settings.container.querySelector("button")?.textContent;
+    if (!label) throw new Error("Missing optional pack button");
+    await choose(settings.container, label);
+    const status = settings.container.querySelector('[role="status"]')?.textContent;
+    expect(status).toContain("Installing the");
+    expect(status).toContain("Windows speech recognition now");
+    expect(settings.container.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(settings.container.querySelector('[role="timer"]')?.textContent).toContain("elapsed");
+    await act(async () => finish(false));
+    expect(settings.container.querySelector('[role="progressbar"], [role="timer"]')).toBeNull();
+    expect(settings.container.textContent).toContain("The speech pack could not be installed.");
+    expect(settings.container.textContent).toContain(label);
+  } finally {
+    settings.unmount();
   }
 });
 

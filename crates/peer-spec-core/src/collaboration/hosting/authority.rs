@@ -40,6 +40,7 @@
 use super::ShareScope;
 use super::disclosure::{self, local_conversation, local_message};
 use super::log::{LogWriter, SessionView, records_after};
+use super::role_from_stored;
 use crate::collaboration::attachment_notes::{self, AttachmentNote};
 use crate::collaboration::design_notes::{self, DesignNote, DesignPost};
 use crate::collaboration::host::CommitNotifier;
@@ -81,7 +82,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// Most checked design pictures the host holds for one member's next command: one request's
 /// pictures, so at most this many times [`crate::collaboration::protocol::replication::MAX_UPLOAD_BYTES`]
@@ -212,6 +213,12 @@ impl ShareAuthority {
         self.auto_apply.store(auto_apply, Ordering::SeqCst);
     }
 
+    /// Serializes a share transition against an Editor publication's source operation. Release
+    /// this guard before waiting for a host worker or shutting down its listeners.
+    pub(super) fn block_publications(&self) -> MutexGuard<'_, ()> {
+        lock(&self.edits)
+    }
+
     /// Replaces one person's cached access (`None` removes it). Callers change the cache before
     /// a transport decision that depends on it and keep it equal to `share_access`.
     pub(super) fn set_access(&self, pin: KeyPin, access: Option<Access>) {
@@ -220,10 +227,6 @@ impl ShareAuthority {
             Some(access) => cached.insert(pin, access),
             None => cached.remove(&pin),
         };
-    }
-
-    pub(super) fn access(&self, pin: &KeyPin) -> Option<Access> {
-        lock(&self.access).get(pin).cloned()
     }
 
     /// Whether the session discloses the discussion `conversation` now (and it is not deleted),
@@ -257,6 +260,19 @@ impl ShareAuthority {
         share_changed: bool,
         work: impl FnOnce(&mut LogWriter<'_>, &mut Vec<Replication>) -> Result<T, E>,
     ) -> Result<(T, Option<Sequence>), E> {
+        self.transact_then(core, share_changed, work, |value| value)
+    }
+
+    /// Like [`Self::transact`], with an infallible action immediately after the commit and
+    /// before any writer lock is released. Admission uses it to expose a prepared member only
+    /// after its access, trust and log entries are durable.
+    pub(super) fn transact_then<T, U, E: From<WorkbenchError>>(
+        &self,
+        core: &CoreState,
+        share_changed: bool,
+        work: impl FnOnce(&mut LogWriter<'_>, &mut Vec<Replication>) -> Result<T, E>,
+        committed: impl FnOnce(T) -> U,
+    ) -> Result<(U, Option<Sequence>), E> {
         let (value, last, appended) = {
             let state = core.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
@@ -280,6 +296,7 @@ impl ShareAuthority {
             let last = advanced.last_sequence();
             *view = advanced;
             drop(view);
+            let value = committed(value);
             for replication in &replications {
                 replication.publish(&state)?;
             }
@@ -841,18 +858,53 @@ impl ShareAuthority {
             .map_err(|_| Refusal::terminal(ErrorCategory::ReceiptUnavailable))
     }
 
-    /// Checks the member's role for `kind` (D11) and records the member in the session.
+    /// Checks the persisted role inside the command's writer transaction, then records the
+    /// member in the session. A role captured before revocation may not authorize later work.
     fn admit(
         &self,
         log: &mut LogWriter<'_>,
         member: &MemberIdentity,
         kind: CommandKind,
     ) -> Result<(), Refusal> {
+        self.require_active(log.connection())?;
         let required = required_role(kind).ok_or(Refusal::terminal(ErrorCategory::RoleDenied))?;
-        if member.role < required {
+        let stored: Option<String> = log
+            .connection()
+            .query_row(
+                "SELECT role FROM share_access WHERE specification_id=?1 AND pin=?2",
+                params![self.scope.specification_id, member.pin.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(WorkbenchError::from)?;
+        let role = stored
+            .as_deref()
+            .and_then(role_from_stored)
+            .ok_or(Refusal::terminal(ErrorCategory::RoleDenied))?;
+        if role < required {
             return Err(Refusal::terminal(ErrorCategory::RoleDenied));
         }
-        ensure_member(log, member.member, &member.pin, &member.label, member.role)?;
+        ensure_member(log, member.member, &member.pin, &member.label, role)?;
+        Ok(())
+    }
+
+    /// A queued command can reach the writer after Stop or a replacement session. Check the
+    /// durable session identity in the same transaction as its mutation.
+    fn require_active(&self, connection: &rusqlite::Connection) -> Result<(), Refusal> {
+        let active: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM shares WHERE specification_id=?1 AND session=?2 AND epoch=?3
+                 AND state='active'",
+                params![
+                    self.scope.specification_id,
+                    self.session.to_string(),
+                    self.epoch.to_string()
+                ],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(WorkbenchError::from)?;
+        active.ok_or(Refusal::terminal(ErrorCategory::RoleDenied))?;
         Ok(())
     }
 
@@ -1047,6 +1099,7 @@ impl ShareAuthority {
             None
         };
         let (receipt, _) = self.transact(core, false, |log, _| {
+            self.require_active(log.connection())?;
             let connection = log.connection();
             let receipt = match refusal {
                 None => {

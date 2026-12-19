@@ -1,4 +1,4 @@
-// Optional pictures of Peer Spec's own main webview: even Full access asks; Allow is one call,
+// Optional pictures of PeerSpec's own main webview: even Full access asks; Allow is one call,
 // a chat grant covers later calls, and revocation restores the question. The activity keeps the
 // exact image returned by MCP. No real model or desktop screenshot capability is used.
 import { createHash } from "node:crypto";
@@ -11,7 +11,7 @@ import { addFixtureProject, openFixtureDocument, PANEL_THREAD } from "./fixture-
 import { fixtureSpecification, openDiscussionRow, sendMessage, TRANSCRIPT, transcriptShows } from "./conversation-steps.mjs";
 
 export const name = "app-view";
-export const description = "optional Peer Spec pictures require a separate grant in Full access; once/chat/deny/revoke and exact tool-image activity";
+export const description = "optional PeerSpec pictures require a separate grant in Full access; once/chat/deny/revoke and exact tool-image activity";
 
 const CARD = `${PANEL_THREAD} .app-view-approval`;
 const THREAD = { threadId: "${/params/threadId}", turnId: "fixture-turn" };
@@ -31,7 +31,7 @@ function imageCall(id, resultPath) {
 async function expectCard(window) {
   await window.waitForSelector(`${CARD} button:enabled`, { timeout: 60_000 });
   const text = await window.evaluate(`document.querySelector(${JSON.stringify(CARD)}).innerText`);
-  check(text.includes("Peer Spec") && text.includes("Inspect the visible layout."), `The capture approval lacks its target or reason: ${text}.`);
+  check(text.includes("PeerSpec") && text.includes("Inspect the visible layout."), `The capture approval lacks its target or reason: ${text}.`);
 }
 
 async function choose(window, label) {
@@ -81,10 +81,10 @@ export async function run(app) {
     ...imageCall("once", once), ...imageCall("denied", denied),
   ] });
   await invoke(window, "save_provider_mode", { provider: "codex", mode: "full_access" });
-  const first = await ask(window, specification.id, "Inspect Peer Spec with a separate capture grant");
+  const first = await ask(window, specification.id, "Inspect PeerSpec with a separate capture grant");
   const runId = first.action.TurnStarted?.run_id ?? first.action.StartedNewTurn?.run_id;
   check(typeof runId === "string", `No turn started: ${JSON.stringify(first)}.`);
-  await openDiscussionRow(window, "Inspect Peer Spec with a separate capture grant");
+  await openDiscussionRow(window, "Inspect PeerSpec with a separate capture grant");
   await expectCard(window);
   check(!existsSync(once), "Full access returned an app picture before capture approval.");
   await window.screenshot("01-approval-light");
@@ -105,13 +105,13 @@ export async function run(app) {
   const backgroundCard = ".agent-status-popover .app-view-approval";
   await window.waitForSelector(`${backgroundCard} button:enabled`);
   const chat = await window.evaluate(`document.querySelector(${JSON.stringify(backgroundCard)}).innerText`);
-  check(chat.includes("Inspect Peer Spec with a separate capture grant"), `The background approval does not identify its chat: ${chat}.`);
+  check(chat.includes("Inspect PeerSpec with a separate capture grant"), `The background approval does not identify its chat: ${chat}.`);
   await window.screenshot("05-background-approval");
   await choose(window, "Deny");
   check((await result(window, denied)).isError === true, "Deny returned an app image.");
   await window.press("Escape");
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  await openDiscussionRow(window, "Inspect Peer Spec with a separate capture grant");
+  await openDiscussionRow(window, "Inspect PeerSpec with a separate capture grant");
   await transcriptShows(window, ANSWER);
   await settled(window, first.conversation_id);
   await verifyImage(window, runId, "once", captured);

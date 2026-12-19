@@ -1,5 +1,5 @@
 /*
- * Peer Spec viewer SDK. Copy this file into your extension package next to its
+ * PeerSpec viewer SDK. Copy this file into your extension package next to its
  * viewer .html and load it with a classic <script src="viewer.js"></script>.
  *
  * The frame is a sandboxed iframe (opaque origin, no network), so the host
@@ -198,7 +198,7 @@
   function contextError(context, capability) {
     if (context === undefined) return null;
     if (!latest || latest.capabilities[capability] !== true) {
-      return new Error("This host cannot retain separate agent context. Update Peer Spec to use this selection.");
+      return new Error("This host cannot retain separate agent context. Update PeerSpec to use this selection.");
     }
     if (!isPlainObject(context) || typeof context.label !== "string" || !context.label.trim() || Array.from(context.label).length > 160 ||
         typeof context.instructions !== "string" || !context.instructions.trim() || new TextEncoder().encode(context.instructions).length > 16 * 1024) {

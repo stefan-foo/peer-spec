@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- The fold, text and speech bubble are cutouts so they survive launcher tinting. -->
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M11 4h26l13 13v9a2 2 0 0 0 1.230769 1.846154A11 11 0 0 1 51.230769 48.153846A2 2 0 0 0 50 50v5c0 3-2 5-5 5H11c-3 0-5-2-5-5V9c0-3 2-5 5-5z M37 8l6 6h-6z M15 22h22v4H15z M15 36h21v4H15z M15 46h15v4H15z M42 34.5h10v6.2h-5.7l-3 2v-2h-1.3z" />
+</vector>

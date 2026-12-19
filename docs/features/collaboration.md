@@ -29,9 +29,9 @@ replaces the other. Removing the file makes you a new person whom hosts admit ag
 before 2026-10-13 kept the key in Windows Credential Manager; that key is not carried over, so
 hosts see your name with a new key and you pair again once.
 
-The SQLite known-people/known-hosts adapters are bounded to 1,000 entries each and borrow the
-owning security transaction. Durable session admission, membership and the independent restore
-fence remain P0/P2 integration work; these tables alone do not authorize restored sessions.
+The host saves a first-time guest’s identity, role and session membership together before
+confirming admission. Recognising a guest from another specification still requires checking
+their access to the specification being shared.
 
 ## Sharing and joining
 
@@ -61,6 +61,14 @@ the title-bar search field. It opens **Share "‹specification›"**:
   code**.
 - A share that was active when the app closed, or Collaboration turned off, is **paused**: the
   dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
+
+The host checks each new peer change against the role stored for that specification and session
+when it writes the change. After a downgrade or removal, an earlier connection cannot keep its
+previous editing rights. A first-time guest gets access after the host saves the admission.
+Stopping a share ends its authority to accept changes while peers receive the final session event.
+If **Stop sharing** reports a storage error, the host still closes its listeners. Retry after
+storage is available so the host can save the end of the session. Removing a guest stops new
+access. Files and messages that have already reached their device can remain in its local copy.
 
 While a specification is shared its title bar shows an avatar row (initials in the person's colour, a dot for people
 connected now, greyed for people who are not; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it
@@ -106,7 +114,7 @@ applied in part. A suggestion that adds or changes an agent instruction file (`A
 or `.opencode` is refused whole: the host's own agents would load it as trusted instructions.
 With **Apply agent edits automatically** off it waits in the host's review. Only
 the host reverts an applied suggestion; a joined specification offers no Undo. Both sides need
-this version of Peer Spec.
+this version of PeerSpec.
 
 **Agent edits in a shared specification.** The host's agent edits the specification in place. When its turn ends every guest gets the changed files at
 once, and the host's Undo reaches them the same way. A guest's agent never edits a joined
@@ -152,7 +160,7 @@ specification folder (a local specification with the same folder name inside the
 that local copy shows **Read only** in the document bar, with a tooltip naming the host. Its agent
 edits are unavailable ("This copy of a shared specification is read only") and accepting or
 applying a suggestion there is refused: suggest the change in the shared specification instead. Git
-operations and edits outside Peer Spec are not blocked.
+operations and edits outside PeerSpec are not blocked.
 
 **Match another person's version.** On a guest whose commit differs from the host's, the
 workspace icon’s popover in the main window has a **Match ‹host›'s version** split button; its arrow lists every way.
@@ -299,7 +307,7 @@ writes them into the shared history right after the message (`ExcerptRepliesReco
 participant sees the same quote cards and another person's agent never reads the message without
 them. A guest's excerpt replies go to the host with its message; the host accepts only quotes of
 messages of the same discussion that the session shares, and a quote of a message that never left
-its device (a Peer Spec check) is left out. A side chat visible to everyone carries its link with
+its device (a PeerSpec check) is left out. A side chat visible to everyone carries its link with
 its first message (`SideChatLinked`) when its parent message is shared, so everyone sees it under
 its parent. An Only me side chat, its excerpt and its link stay on the device, and nothing of an
 unposted side chat is sent. These need protocol minor 1: a peer on an older build is refused when

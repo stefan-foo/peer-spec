@@ -22,7 +22,7 @@ pub(crate) fn data_directory_argument(
     while let Some(argument) = arguments.next() {
         if argument != DATA_DIRECTORY_OPTION {
             return Err(WorkbenchError::InvalidInput(format!(
-                "Unknown option {}. Peer Spec accepts only {DATA_DIRECTORY_OPTION} <absolute path>.",
+                "Unknown option {}. PeerSpec accepts only {DATA_DIRECTORY_OPTION} <absolute path>.",
                 argument.to_string_lossy()
             )));
         }

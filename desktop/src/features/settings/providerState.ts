@@ -15,7 +15,7 @@ export interface InstallStateView {
  * limits, the search terms); a status carries the core's own `display_name`.
  */
 export const providerNames: Readonly<Record<ProviderKind, string>> = {
-  codex: "Codex",
+  codex: "ChatGPT",
   claude: "Claude Code",
   opencode: "OpenCode",
   antigravity: "Google Antigravity",
@@ -37,14 +37,14 @@ export const vendorNames: Readonly<Record<ProviderKind, string>> = {
   antigravity: "Google",
 };
 
-/** How Peer Spec looks for each provider's program, for the Program row's info popover. */
+/** How PeerSpec looks for each provider's program, for the Program row's info popover. */
 export const executableInfo: Readonly<Record<ProviderKind, string>> = {
   codex:
-    "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the path you chose, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.",
+    "ChatGPT uses the Codex CLI. PeerSpec looks for the native codex executable at the path you chose, in the configured install directory, in the operating system's installer locations, on PATH, then in known package layouts. It starts the executable directly.",
   claude:
-    "Peer Spec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. Peer Spec never reads or stores your Claude account.",
+    "PeerSpec starts Claude Code without a shell and uses the path you chose, else the native installer's location, the PATH, then known package links. Launcher scripts are never run. PeerSpec never reads or stores your Claude account.",
   opencode:
-    "Peer Spec starts your native OpenCode program without a shell, using the path you chose, else its installer location, the PATH or known package links. Sign in to model backends with opencode auth login. Claude models use the Anthropic key stored by OpenCode. Peer Spec never reads or stores that key.",
+    "PeerSpec starts your native OpenCode program without a shell, using the path you chose, else its installer location, the PATH or known package links. Sign in to model backends with opencode auth login. Claude models use the Anthropic key stored by OpenCode. PeerSpec never reads or stores that key.",
   antigravity:
     "Choose the Google Antigravity CLI executable (agy). The Antigravity desktop editor is a separate program.",
 };
@@ -57,6 +57,13 @@ const programNames: Readonly<Record<ProviderKind, string>> = {
   antigravity: "agy",
 };
 
+/** Product name of the installed program when it differs from the provider's display name. */
+export function providerProgramName(provider: ProviderKind): string {
+  if (provider === "codex") return "Codex CLI";
+  if (provider === "antigravity") return "Google Antigravity CLI";
+  return providerNames[provider];
+}
+
 /** The terms posture shown in a provider's info popover (D9): its own sign-in, its vendor's terms. */
 export function termsText(status: Pick<ProviderStatus, "provider" | "display_name">): string {
   return `Uses your own ${status.display_name} sign-in. ${vendorNames[status.provider]}'s terms apply.`;
@@ -66,14 +73,15 @@ export function termsText(status: Pick<ProviderStatus, "provider" | "display_nam
 export function installStateView(
   status: Pick<ProviderStatus, "provider" | "display_name" | "state">,
 ): InstallStateView {
-  const { provider, display_name: name, state } = status;
+  const { provider, state } = status;
+  const program = providerProgramName(provider);
   if (state === "Disabled") return { label: "Off", unavailable: false, guidance: null };
   if (state === "Ready") return { label: "Ready", unavailable: false, guidance: null };
   if (state === "NotInstalled") {
     return {
       label: "Not installed",
       unavailable: true,
-      guidance: `Install ${provider === "antigravity" ? "Google Antigravity CLI" : name}, or use Choose… to select the ${programNames[provider]} executable.`,
+      guidance: `Install ${program}, or use Choose… to select the ${programNames[provider]} executable.`,
     };
   }
   // The sign-in block of the details says how to sign in; no second guidance repeats it.
@@ -82,7 +90,7 @@ export function installStateView(
     return {
       label: "Too old",
       unavailable: true,
-      guidance: `Update ${name} to ${state.TooOld.minimum} or newer, then check again.`,
+      guidance: `Update ${program} to ${state.TooOld.minimum} or newer, then check again.`,
     };
   }
   return { label: "Unavailable", unavailable: true, guidance: state.Unavailable.reason };
@@ -90,17 +98,17 @@ export function installStateView(
 
 /**
  * Where a provider's model list comes from (REQ-140.2): "From the program", or the "Built-in list"
- * Peer Spec falls back to when the program's own list could not be read. The built-in list comes
+ * PeerSpec falls back to when the program's own list could not be read. The built-in list comes
  * with the `explanation` that says so and why; a list from the program needs none.
  */
 export function modelSourceView(
-  name: string,
+  provider: ProviderKind,
   source: ModelSource,
 ): { label: string; explanation: string | null } {
   if (source === "Program") return { label: "From the program", explanation: null };
   return {
     label: "Built-in list",
-    explanation: `This list is not from the ${name} program: Peer Spec could not read the program's models, so it shows its own built-in list. Reason: ${source.Curated.reason}`,
+    explanation: `This list is not from the ${providerProgramName(provider)} program: PeerSpec could not read the program's models, so it shows its own built-in list. Reason: ${source.Curated.reason}`,
   };
 }
 

@@ -21,10 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// keeps its size and its position beyond every monitor (`app_windows`). Errors: the window
 /// handle is unavailable, or the system refused the style change.
 pub(crate) fn show_without_activating(window: &tauri::WebviewWindow) -> std::io::Result<()> {
-    let hwnd = window
-        .hwnd()
-        .map_err(std::io::Error::other)?
-        .0 as HWND;
+    let hwnd = window.hwnd().map_err(std::io::Error::other)?.0 as HWND;
     // SAFETY: `hwnd` is the live top-level window of `window`, which the caller holds. These
     // calls only read and write that window's extended style and visibility and are valid from
     // any thread of the process (the system sends the resulting messages to the window's thread).

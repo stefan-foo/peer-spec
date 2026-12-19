@@ -124,7 +124,7 @@ impl Transport {
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
         let command = app_server_command(executable, overrides, environment);
-        let process = JsonProcess::spawn(command, cwd, scratch, "Codex")?;
+        let process = JsonProcess::spawn(command, cwd, scratch, "ChatGPT")?;
         let mut transport = Self {
             process,
             next_id: 1,
@@ -190,9 +190,8 @@ impl Transport {
     }
     /// Sends one setup request and waits for its response within the phase's deadline, observing
     /// the stop checkpoint between waits. Fails without retrying on rejection, timeout, stop or
-    /// disconnect. A timeout is a provider that went silent, a passing failure
-    /// ([`crate::TurnFailureKind::Transient`]), so a turn that failed on it is retried once on its
-    /// own (`retries`).
+    /// disconnect. A short RPC timeout can be retried by the run owner. Exhausting the cold
+    /// thread-opening budget requires a manual retry.
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, WorkbenchError> {
         self.request_with_timeout(method, params, setup_timeout(method))
     }
@@ -304,10 +303,16 @@ impl Transport {
             "request_timeout",
             json!({"id":id,"method":method,"timeout_seconds":timeout.as_secs()}),
         )?;
+        if matches!(method, "thread/start" | "thread/resume" | "thread/fork") {
+            return Err(WorkbenchError::ProviderSetupRequired(format!(
+                "Codex timed out opening the session ({method}) after {} seconds, before the new turn was sent. Check the Codex installation in Settings → Providers, then retry.",
+                timeout.as_secs()
+            )));
+        }
         Err(crate::agent::turn_failure(
             crate::TurnFailureKind::Transient,
             &format!(
-                "Codex setup timed out waiting for {method} after {} seconds. The captured action remains retained.",
+                "ChatGPT setup timed out waiting for {method} after {} seconds. The captured action remains retained.",
                 timeout.as_secs()
             ),
         ))
@@ -345,7 +350,7 @@ impl Transport {
                     json!({"exit_code":code,"signal":signal,"stderr_bytes":self.process.stderr_bytes.load(Ordering::Relaxed)}),
                 )?;
                 Err(unavailable(&format!(
-                    "Codex disconnected before reporting completion (exit code {code:?}, signal {signal:?}). Delivery may be uncertain; the action was not retried."
+                    "ChatGPT disconnected before reporting completion (exit code {code:?}, signal {signal:?}). Delivery may be uncertain; the action was not retried."
                 )))
             }
         }
@@ -382,7 +387,7 @@ impl Transport {
 pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
     if method == "command/exec" && registered_core_refusal(error) {
         return unavailable(
-            "Codex's Windows sandbox received a desktop-only registration for an independent agent process. Update or restart Peer Spec, then retry. No agent turn was started.",
+            "Codex's Windows sandbox received a desktop-only registration for an independent agent process. Update or restart PeerSpec, then retry. No agent turn was started.",
         );
     }
     let code = error["code"].as_i64();
@@ -391,7 +396,7 @@ pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchE
         .or_else(|| error_guidance(&error["data"]))
         .unwrap_or("");
     let code = code.map_or_else(String::new, |code| format!(" (RPC code {code})"));
-    unavailable(format!("Codex rejected {method}: {category}{code}. {guidance}").trim())
+    unavailable(format!("ChatGPT rejected {method}: {category}{code}. {guidance}").trim())
 }
 
 fn registered_core_refusal(error: &Value) -> bool {
@@ -479,38 +484,38 @@ pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
     if let Some(category) = info.as_str() {
         return match category {
             "unauthorized" => {
-                Some("Codex could not authenticate. Sign in to Codex again, then retry.")
+                Some("ChatGPT could not authenticate. Sign in to ChatGPT again, then retry.")
             }
             "usageLimitExceeded" | "sessionBudgetExceeded" => Some(
-                "Codex’s usage limit was reached. Check your account limits and retry when allowance is available.",
+                "ChatGPT’s usage limit was reached. Check your account limits and retry when allowance is available.",
             ),
-            "rateLimitExceeded" => Some("Codex is rate limited. Wait before trying again."),
+            "rateLimitExceeded" => Some("ChatGPT is rate limited. Wait before trying again."),
             "contextWindowExceeded" => Some("The agent context is full."),
             "serverOverloaded" | "internalServerError" | "flexUnavailable" => {
-                Some("The Codex service is temporarily unavailable. Try again later.")
+                Some("The ChatGPT service is temporarily unavailable. Try again later.")
             }
-            "sandboxError" => Some(
-                "Codex’s sandbox could not run this turn. Check the agent setup in Settings.",
-            ),
-            "badRequest" => Some(
-                "Codex refused the turn’s configuration. Check the model and agent settings.",
-            ),
+            "sandboxError" => {
+                Some("ChatGPT’s sandbox could not run this turn. Check the agent setup in Settings.")
+            }
+            "badRequest" => {
+                Some("ChatGPT refused the turn’s configuration. Check the model and agent settings.")
+            }
             _ => None,
         };
     }
     for category in CONNECTION_CATEGORIES {
         if let Some(detail) = info.get(category).and_then(Value::as_object) {
             return Some(match detail.get("httpStatusCode").and_then(Value::as_u64) {
-                Some(401) => "Codex could not authenticate. Sign in to Codex again, then retry.",
+                Some(401) => "ChatGPT could not authenticate. Sign in to ChatGPT again, then retry.",
                 Some(403) => {
-                    "The Codex service refused access. Check your account’s access to the selected model."
+                    "The ChatGPT service refused access. Check your account’s access to the selected model."
                 }
                 Some(429) => {
-                    "Codex is rate limited. Check your account limits and wait before trying again."
+                    "ChatGPT is rate limited. Check your account limits and wait before trying again."
                 }
-                Some(500..=599) => "The Codex service is temporarily unavailable. Try again later.",
+                Some(500..=599) => "The ChatGPT service is temporarily unavailable. Try again later.",
                 _ => {
-                    "Codex lost its connection before the turn completed. Check your connection, then try again."
+                    "ChatGPT lost its connection before the turn completed. Check your connection, then try again."
                 }
             });
         }
@@ -651,13 +656,13 @@ mod tests {
         let app = fixture.app();
         let mut run = app.agent_run(&fixture.run_id).unwrap();
         for (info, expected) in [
-            (json!("unauthorized"), "Sign in to Codex again"),
+            (json!("unauthorized"), "Sign in to ChatGPT again"),
             (json!("usageLimitExceeded"), "usage limit was reached"),
             (json!("rateLimitExceeded"), "rate limited"),
             (json!("contextWindowExceeded"), "agent context is full"),
             (
                 json!({"httpConnectionFailed":{"httpStatusCode":401}}),
-                "Sign in to Codex again",
+                "Sign in to ChatGPT again",
             ),
             (
                 json!({"responseStreamDisconnected":{"httpStatusCode":429}}),
@@ -859,23 +864,25 @@ mod tests {
             setup_timeout("account/rateLimits/read"),
             Duration::from_secs(15)
         );
-        for method in ["thread/start", "thread/resume"] {
+        for method in ["thread/start", "thread/resume", "thread/fork"] {
             assert_eq!(setup_timeout(method), Duration::from_secs(300));
         }
         // The probe's command has its own 30-second bound; Codex's sandbox setup comes first.
         assert_eq!(setup_timeout("command/exec"), Duration::from_secs(120));
-        for method in ["initialize", "thread/start", "thread/resume"] {
+        for (method, kind) in [
+            ("initialize", crate::agent::RunFailureKind::Transient),
+            ("thread/start", crate::agent::RunFailureKind::ProviderSetup),
+            ("thread/resume", crate::agent::RunFailureKind::ProviderSetup),
+            ("thread/fork", crate::agent::RunFailureKind::ProviderSetup),
+        ] {
             let provider = DelayedProvider::new(31);
             let mut transport = provider.spawn(&Cancellation::new());
             let error = transport
                 .request_with_timeout(method, json!({}), Duration::from_millis(1))
                 .unwrap_err();
             assert!(error.to_string().contains(method));
-            // A silent provider is a passing failure: the turn is retried once on its own.
-            assert_eq!(
-                crate::agent::RunFailureKind::of(&error),
-                crate::agent::RunFailureKind::Transient
-            );
+            assert_eq!(crate::agent::RunFailureKind::of(&error), kind);
+            assert_eq!(kind.retries_automatically(), method == "initialize");
             assert_eq!(transport.next_id, 3, "timeout must not retry the RPC");
         }
     }

@@ -57,7 +57,7 @@ export function signInProvider(provider: ProviderKind, operationId: string): Pro
 
 /**
  * `sign_in_with_api_key` (Use API key): passes the pasted key once to the provider's own key login,
- * which stores it, and resolves with the provider's status read again. Peer Spec keeps nothing of
+ * which stores it, and resolves with the provider's status read again. PeerSpec keeps nothing of
  * the key and no failure quotes it. Only for a provider whose `sign_in_support.api_key` is `InApp`.
  * Rejects with `Cancelled` after a cancel of `operationId`.
  */

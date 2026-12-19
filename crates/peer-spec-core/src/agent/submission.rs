@@ -235,6 +235,41 @@ pub(super) enum Effect {
     Steered(String),
 }
 
+/// An owner-controlled admission permit held through a submission transaction's commit.
+///
+/// The phone-access boundary supplies the concrete permit. The submission layer only needs its
+/// ownership and drop semantics, so the permit can be released before publication and execution.
+pub(crate) trait SubmissionAdmissionGuard {}
+
+/// Acquires an owner-controlled permit immediately before a submission transaction commits.
+pub(crate) trait SubmissionAdmission {
+    fn acquire(&self) -> Result<Box<dyn SubmissionAdmissionGuard + '_>, WorkbenchError>;
+}
+
+fn require_phone_commands_off(
+    state: &WriterSection<'_>,
+    transaction: &Connection,
+    draft_id: &str,
+) -> Result<(), WorkbenchError> {
+    let draft = match state.transient_drafts.get(draft_id) {
+        Some(transient) => transient.draft.clone(),
+        None => crate::conversations::required_draft(transaction, draft_id)?,
+    };
+    let commands_allowed = match draft.conversation_id.as_deref() {
+        Some(conversation_id) => {
+            crate::conversations::preferences::for_conversation(transaction, conversation_id)?
+                .commands_allowed
+        }
+        None => draft.composer_preferences.commands_allowed,
+    };
+    if commands_allowed {
+        return Err(WorkbenchError::Conflict(
+            "Turn off command auto-approval on the computer before sending from a phone.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A turn admitted or queued inside the submission's transaction.
 pub(super) enum Acted {
     Started(Box<PendingStart>),
@@ -526,6 +561,32 @@ impl Workbench {
             .transpose()
     }
 
+    /// Reads a stored submission receipt together with the content digest that committed it.
+    /// Tests use this pair to inspect a phone request's durable identity and content.
+    #[cfg(test)]
+    pub(crate) fn submission_receipt_and_digest(
+        &self,
+        submission_id: &str,
+    ) -> Result<Option<(String, SubmitReceipt)>, WorkbenchError> {
+        crate::conversations::valid_id(submission_id)?;
+        let state = self.writer()?;
+        state
+            .store
+            .connection
+            .query_row(
+                "SELECT content_digest,receipt FROM submission_receipts WHERE submission_id=?1",
+                [submission_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+            .map(|(digest, receipt)| {
+                serde_json::from_str(&receipt)
+                    .map(|receipt| (digest, receipt))
+                    .map_err(Into::into)
+            })
+            .transpose()
+    }
+
     /// The writer section: replays a stored receipt, or posts, acts, records the receipt and
     /// commits, then publishes and starts what the submission admitted.
     fn commit_submission(
@@ -577,6 +638,31 @@ impl Workbench {
         owner: &crate::conversations::DiscussionOwner,
         draft: &mut dyn BuiltDraft,
     ) -> Result<SubmitReceipt, WorkbenchError> {
+        self.submit_built_with_guard(action, owner, draft, false, None, None)
+    }
+
+    /// Builds and posts a phone draft in one transaction. A revoked phone cannot leave a saved
+    /// draft because its admission permit is checked before that transaction commits.
+    pub(crate) fn submit_built_from_phone(
+        &self,
+        action: SubmissionAction<'_>,
+        owner: &crate::conversations::DiscussionOwner,
+        draft: &mut dyn BuiltDraft,
+        conversation_id: Option<&str>,
+        admission: Option<&dyn SubmissionAdmission>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
+        self.submit_built_with_guard(action, owner, draft, true, conversation_id, admission)
+    }
+
+    fn submit_built_with_guard(
+        &self,
+        action: SubmissionAction<'_>,
+        owner: &crate::conversations::DiscussionOwner,
+        draft: &mut dyn BuiltDraft,
+        phone_guard: bool,
+        phone_conversation_id: Option<&str>,
+        admission: Option<&dyn SubmissionAdmission>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         action.validate()?;
         let replayed = {
             let reads = self.core.reads()?;
@@ -586,13 +672,17 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(action.submission_id);
+        if let Some(conversation_id) = phone_conversation_id {
+            self.await_ended_turns(conversation_id)?;
+        }
         let runs_agent = *action.to == ComposerRecipient::OwnAgent;
         let turn = runs_agent.then(|| {
-            TurnPreparation::prepare(
+            let turn = TurnPreparation::prepare(
                 &self.core,
                 capture::AdmissionContext::prepare_for_owner(&self.core, owner),
                 action.choice.cloned(),
-            )
+            );
+            if phone_guard { turn.force_ask() } else { turn }
         });
         let mut state = self.writer()?;
         if runs_agent {
@@ -619,6 +709,9 @@ impl Workbench {
             choice: action.choice.cloned(),
             refinement_id: action.refinement_id.map(str::to_owned),
         };
+        if phone_guard && runs_agent {
+            require_phone_commands_off(&state, &transaction, &request.draft_id)?;
+        }
         let (receipt, effect) = self.post_draft_and_act(
             &state,
             &transaction,
@@ -626,7 +719,9 @@ impl Workbench {
             turn,
             &mut |transaction, posted| draft.posted(transaction, posted),
         )?;
+        let admission_guard = admission.map(SubmissionAdmission::acquire).transpose()?;
         transaction.commit()?;
+        drop(admission_guard);
         // The built draft is durable and posted now; a live value of it is stale.
         state.transient_drafts.remove(&request.draft_id);
         crate::conversations::publish_changed(&state, &receipt.conversation_id)?;

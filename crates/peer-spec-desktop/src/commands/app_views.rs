@@ -1,4 +1,4 @@
-//! Permission decisions for optional pictures of the Peer Spec window. Capture itself is native
+//! Permission decisions for optional pictures of the PeerSpec window. Capture itself is native
 //! host work; the interface can list and answer requests but cannot submit arbitrary image bytes.
 
 use peer_spec_core::{AppViewDecision, Lane, PendingAppView, WorkbenchFailure};

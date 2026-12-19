@@ -378,6 +378,22 @@ impl Workbench {
         Ok(read_visibility(&state, &models)?.picker_state(&models))
     }
 
+    /// The current picker choices without upgrading visibility or repairing saved defaults.
+    /// Network reads use this path so opening a phone picker cannot change desktop settings.
+    pub(crate) fn model_picker_state_read_only(&self) -> Result<ModelPickerState, WorkbenchError> {
+        let state = self.writer()?;
+        self.model_picker_state_read_only_in_writer(&state)
+    }
+
+    /// Rechecks the picker while the caller owns the writer through its submission commit.
+    pub(crate) fn model_picker_state_read_only_in_writer(
+        &self,
+        state: &crate::WriterSection<'_>,
+    ) -> Result<ModelPickerState, WorkbenchError> {
+        let models = self.discovered_models();
+        Ok(read_visibility_with_repair(state, &models, false)?.picker_state(&models))
+    }
+
     /// Changes one table toggle and applies the same invariants and default repair as a full save.
     pub fn toggle_model_visibility(
         &self,
@@ -492,11 +508,21 @@ fn read_visibility(
     state: &crate::WriterSection<'_>,
     models: &[AgentModel],
 ) -> Result<ModelVisibility, WorkbenchError> {
+    read_visibility_with_repair(state, models, true)
+}
+
+fn read_visibility_with_repair(
+    state: &crate::WriterSection<'_>,
+    models: &[AgentModel],
+    repair: bool,
+) -> Result<ModelVisibility, WorkbenchError> {
     validate_model_levels(models)?;
     let path = state.store.directory.join("model-visibility.json");
     if !path.try_exists()? {
         let visibility = ModelVisibility::default();
-        repair_defaults(state, &visibility, models)?;
+        if repair {
+            repair_defaults(state, &visibility, models)?;
+        }
         return Ok(visibility);
     }
     let invalid = |error: serde_json::Error| {
@@ -529,8 +555,10 @@ fn read_visibility(
     let reconciled = visibility.reconcile_supported(models)?;
     // Metadata can arrive after an unrestricted upgrade or change without modifying a saved
     // restriction. Repair defaults independently of whether the visibility file needs a write.
-    repair_defaults(state, &visibility, models)?;
-    if upgrade || reconciled {
+    if repair {
+        repair_defaults(state, &visibility, models)?;
+    }
+    if repair && (upgrade || reconciled) {
         state.save_personal_settings(
             "model-visibility.json",
             &serde_json::to_vec_pretty(&visibility)?,
@@ -581,6 +609,9 @@ fn repair_defaults(
         return Ok(());
     };
     let hidden = |selection: &InlineChatDefaults| {
+        if selection.model.provider.unavailable_reason().is_some() {
+            return false;
+        }
         if hidden_models.contains(&(selection.model.provider, selection.model.model_id.as_str())) {
             return true;
         }

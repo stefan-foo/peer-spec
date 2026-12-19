@@ -35,7 +35,7 @@ function signInValue(status: ProviderStatus): { text: string; warning: boolean }
  * ("Signed in · API key", "Signed in · ChatGPT plan (Plus)"), "Unknown" with its reason behind an
  * info icon when it was not read. While signed out, a provider that offers an API key gets Use API
  * key…, which opens the key sheet, unless it duplicates the terminal sign-in command; a provider
- * Peer Spec can sign in offers Sign in, Cancel while
+ * PeerSpec can sign in offers Sign in, Cancel while
  * the program's browser flow waits, and Sign out; any other provider shows the command to run in a
  * terminal with Copy, and no in-app login.
  */
@@ -113,11 +113,7 @@ export function ProviderSignIn({ status, signIn: control }: ProviderSignInProps)
           <ProviderCommand
             command={support.command}
             infoTitle={`How to sign in to ${name}`}
-            info={
-              status.provider === "antigravity"
-                ? "Run this command in a terminal to sign in with Google, then choose Check again. To use a Gemini API key instead, set GEMINI_API_KEY in your environment and restart Peer Spec."
-                : `Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; Peer Spec never sees your credentials.`
-            }
+            info={`Run this command in a terminal, then come back: ${name} reports the sign-in, and the state here refreshes when this window regains focus or when you choose Check again. ${name} keeps the sign-in; PeerSpec never sees your credentials.`}
           />
         ))}
       {keySheet && (

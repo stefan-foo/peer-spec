@@ -751,6 +751,87 @@ fn revocation_closes_every_path_promptly_and_rejoining_needs_admit() {
 }
 
 #[test]
+fn a_departing_member_receives_no_records_or_notes_after_its_delivery_cutoff() {
+    use crate::collaboration::attachment_notes::{AttachmentNote, WireAttachment};
+
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let member = joined.admission.member;
+    let first = host.authority.commit(0);
+    let terminal = host.authority.commit(0);
+    drop(
+        host.session
+            .fence_delivery(&guest.pin(), first.seq)
+            .unwrap(),
+    );
+    assert_eq!(
+        host.session.shared.delivery_limit(member),
+        DeliveryLimit::Unlimited
+    );
+    let fence = host
+        .session
+        .fence_delivery(&guest.pin(), terminal.seq)
+        .unwrap();
+    assert_eq!(fence.member(), member);
+    fence.commit();
+    let after = host.authority.commit(0);
+    let digest = host.authority.add_attachment_object(vec![7; 3]);
+    host.authority.set_attachment_notes(vec![AttachmentNote {
+        message: new_uuid(),
+        attachments: vec![WireAttachment {
+            id: new_uuid(),
+            name: "later.txt".into(),
+            media_type: "text/plain".into(),
+            bytes: 3,
+            width: None,
+            height: None,
+            digest,
+        }],
+    }]);
+
+    joined
+        .group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let mut delivered = Vec::new();
+    while let Ok(frame) = joined.group.control.receive(deadline) {
+        match frame.kind {
+            FrameKind::EventBatch => {
+                let batch = EventBatch::decode(
+                    Frame {
+                        kind: frame.kind,
+                        payload: &frame.payload,
+                    },
+                    &joined.group.control.negotiated().limits,
+                )
+                .unwrap();
+                delivered.extend(
+                    batch
+                        .records()
+                        .map(|bytes| EventRecord::decode(bytes).unwrap().seq),
+                );
+            }
+            FrameKind::AgentNotes | FrameKind::AttachmentNotes | FrameKind::DesignNotes => {
+                panic!("resync notes crossed the delivery cutoff")
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(delivered, vec![first.seq, terminal.seq]);
+    assert!(!delivered.contains(&after.seq));
+
+    assert!(host.session.revoke(member, false));
+    assert_eq!(
+        host.session.shared.delivery_limit(member),
+        DeliveryLimit::Removed
+    );
+    assert_closed(&mut joined.group.control, Duration::from_secs(1));
+}
+
+#[test]
 fn stop_closes_every_connection_and_joins_every_thread_promptly() {
     let host = host(JoinMode::Secured);
     let member = Guest::new();

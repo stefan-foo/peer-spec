@@ -13,6 +13,12 @@ and the accompanying audit files.
 The desktop interface uses Phosphor Icons, copyright 2020 Phosphor Icons,
 under the [MIT license](desktop/src/components/icons/PHOSPHOR-LICENSE.txt).
 
+The desktop pairing screen uses Project Nayuki’s QR Code generator 1.8.0 under
+its [MIT license](vendor/nayuki/LICENSE). The Android companion ships
+ZXing Core 3.5.4 under [Apache-2.0](android/assets/licenses/zxing-3.5.4/LICENSE)
+with its [NOTICE](android/assets/licenses/zxing-3.5.4/NOTICE), and jsoup 1.24.1
+under its [MIT license](android/assets/licenses/jsoup-1.24.1/LICENSE).
+
 The build is offline after dependencies are present in Cargo's cache. Runtime
 builds do not download crates or JavaScript, start Node, or fetch a renderer
 resource.

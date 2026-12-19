@@ -12,7 +12,7 @@ import { codexKeyAccount, installFakeProvider, text, waitForParts } from "./fake
 
 export const name = "codex-api-key";
 export const description =
-  "Settings > Providers: Codex's Use API key… sheet (masked, Show / Hide, Save disabled while empty), Save signs Codex in with the key (row and details read API key), Sign out returns to Not signed in; the key never stays in the page; a refused key keeps the sheet open with an error that never quotes the key, an empty field and Codex still Not signed in, and Cancel or Escape closes it; light, dark and 900 px screenshots (needs fake-codex)";
+  "Settings > Providers: ChatGPT's Use API key… sheet (masked, Show / Hide, Save disabled while empty), Save signs ChatGPT in with the key (row and details read API key), Sign out returns to Not signed in; the key never stays in the page; a refused key keeps the sheet open with an error that never quotes the key, an empty field and ChatGPT still Not signed in, and Cancel or Escape closes it; light, dark and 900 px screenshots (needs fake-codex)";
 
 const KEY = "sk-proj-e2e-fixture-accepted-7Qx2";
 const REFUSED = "sk-proj-e2e-fixture-refused-9Kp4";
@@ -38,7 +38,7 @@ async function saveRefusedKey(window) {
   await window.waitForSelector(FIELD);
   await window.type(REFUSED);
   await window.clickByName("Save", { role: "button" });
-  await waitForParts(window, "the refusal in the sheet", SHEET, "The key was not saved", "Codex refused the API key");
+  await waitForParts(window, "the refusal in the sheet", SHEET, "The key was not saved", "ChatGPT refused the API key");
   const after = await window.evaluate(`(() => {
     const key = ${JSON.stringify(REFUSED)};
     return {
@@ -50,7 +50,7 @@ async function saveRefusedKey(window) {
   if (after.field !== "") throw new StepFailure("The key field still holds the refused key.");
   if (after.inPage) throw new StepFailure("The refused key shows in the page.");
   if (after.codexText) throw new StepFailure("Codex's own error text, which quotes the key, shows in the page.");
-  await waitForParts(window, "Codex still Not signed in", CODEX_ROW, "Not signed in");
+  await waitForParts(window, "ChatGPT still Not signed in", CODEX_ROW, "Not signed in");
 }
 
 const sheetClosed = (window) => window.evaluate(`document.querySelector(${JSON.stringify(SHEET)}) === null`);
@@ -65,8 +65,8 @@ export async function run(app) {
   await window.clickByName("Providers", { role: "option" });
   await window.waitForSelector(CODEX_ROW);
   await window.clickByName("Check again", { role: "button" });
-  await waitForParts(window, "Codex to read Not signed in", CODEX_ROW, "Codex", "Not signed in");
-  await waitForParts(window, "the Codex sign-in buttons", DETAILS, "Use API key…", "Sign in");
+  await waitForParts(window, "ChatGPT to read Not signed in", CODEX_ROW, "ChatGPT", "Not signed in");
+  await waitForParts(window, "the ChatGPT sign-in buttons", DETAILS, "Use API key…", "Sign in");
 
   // A refused key: the sheet stays open with the core's message; Cancel closes it.
   await saveRefusedKey(window);
@@ -77,7 +77,7 @@ export async function run(app) {
 
   await window.clickByName("Use API key…", { role: "button" });
   await window.waitForSelector(FIELD);
-  await waitForParts(window, "the key sheet", SHEET, "Codex API key", "OpenAI API key", "Cancel", "Save");
+  await waitForParts(window, "the key sheet", SHEET, "ChatGPT API key", "OpenAI API key", "Cancel", "Save");
   const empty = await window.evaluate(`(() => {
     const field = document.querySelector(${JSON.stringify(FIELD)});
     const save = [...document.querySelectorAll(${JSON.stringify(`${SHEET} button`)})].find((button) => button.textContent.trim() === "Save");
@@ -103,7 +103,7 @@ export async function run(app) {
   await window.clickByName("Save", { role: "button" });
   await window.waitUntil("the key sheet to close", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(SHEET)}) === null`), { timeout: 60_000 });
-  await waitForParts(window, "Codex's row to read API key", CODEX_ROW, "Ready", "API key");
+  await waitForParts(window, "ChatGPT's row to read API key", CODEX_ROW, "Ready", "API key");
   await waitForParts(window, "the details to read Signed in · API key", DETAILS, "Signed in · API key", "Sign out");
   await expectKeyGone(window, "after Save");
   await window.screenshot("03-signed-in-with-key-light");
@@ -123,7 +123,7 @@ export async function run(app) {
   }
 
   await window.clickByName("Sign out", { role: "button" });
-  await waitForParts(window, "Codex to read Not signed in again", CODEX_ROW, "Not signed in");
+  await waitForParts(window, "ChatGPT to read Not signed in again", CODEX_ROW, "Not signed in");
   await waitForParts(window, "the sign-in buttons again", DETAILS, "Use API key…", "Sign in");
   await window.screenshot("06-signed-out-dark");
 

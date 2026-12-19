@@ -19,7 +19,6 @@
 //! Depends on `storage`, `anchors`, `conversations`, `discussions` and the views' accounting;
 //! `agent` calls [`request_context`](super::request_context) for the turn context.
 use super::views::{BlockedReason, DesignViewAccounting};
-use crate::design_protocol::PlaceReason;
 use crate::agent::{AgentChoice, SubmitReceipt};
 use crate::anchors::{
     AnchorKind, DesignPoint, ElementPlace, ElementScope, Region, SourceAnchor, StandIn,
@@ -28,6 +27,7 @@ use crate::conversations::{
     ComposerPreferences, ComposerRecipient, DiscussionOwner, DiscussionScope, DiscussionVisibility,
     Submission,
 };
+use crate::design_protocol::PlaceReason;
 use crate::discussions::{
     CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source,
 };
@@ -172,7 +172,7 @@ pub(crate) fn upgrade_to_46(connection: &Connection) -> Result<(), WorkbenchErro
 /// Schema 47 → 48 (SPEC-035 D6, D7): the look-again pass is gone, so its state of runs
 /// (`design_checks`, with its primary key index) and the look-again switch of drafts and sent
 /// requests (`look_again`) are dropped; every other value of those rows is kept and no table is
-/// rebuilt. Peer Spec messages it posted keep their pictures (`design_pictures` role
+/// rebuilt. PeerSpec messages it posted keep their pictures (`design_pictures` role
 /// `LookAgain`). A schema 47 build refuses the upgraded store.
 pub(crate) fn upgrade_to_48(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(
@@ -1151,17 +1151,16 @@ impl StoredPlace {
         match &self.target {
             DesignPlaceTarget::Screen => "the whole screen".into(),
             DesignPlaceTarget::Area { .. } => "the area".into(),
-            DesignPlaceTarget::Point { .. } | DesignPlaceTarget::Element { .. } => match self
-                .anchor
-                .element()
-            {
-                Some(landmarks) if !landmarks.text_excerpt.is_empty() => {
-                    let excerpt: String = landmarks.text_excerpt.chars().take(60).collect();
-                    format!("{} “{excerpt}”", landmarks.tag)
+            DesignPlaceTarget::Point { .. } | DesignPlaceTarget::Element { .. } => {
+                match self.anchor.element() {
+                    Some(landmarks) if !landmarks.text_excerpt.is_empty() => {
+                        let excerpt: String = landmarks.text_excerpt.chars().take(60).collect();
+                        format!("{} “{excerpt}”", landmarks.tag)
+                    }
+                    Some(landmarks) => landmarks.tag.clone(),
+                    None => "the element".into(),
                 }
-                Some(landmarks) => landmarks.tag.clone(),
-                None => "the element".into(),
-            },
+            }
         }
     }
 }
@@ -1393,7 +1392,9 @@ fn relocated_component(
         levels += 1;
     }
     for _ in 0..levels {
-        let Some(parent) = after.element(to).and_then(super::source_map::SourceElement::parent)
+        let Some(parent) = after
+            .element(to)
+            .and_then(super::source_map::SourceElement::parent)
         else {
             return Ok(None);
         };

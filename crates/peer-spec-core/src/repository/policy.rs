@@ -1,4 +1,4 @@
-//! How Peer Spec invokes Git (SPEC-008 REQ-055, design §6, decisions D32 and D33).
+//! How PeerSpec invokes Git (SPEC-008 REQ-055, design §6, decisions D32 and D33).
 //!
 //! This module owns the command-line options, configuration overrides and environment of every
 //! Git invocation, and the parsing of the configuration reads they are built from. It is pure:
@@ -18,13 +18,13 @@
 use crate::WorkbenchError;
 use std::ffi::OsString;
 
-/// The oldest Git release Peer Spec runs (`--path-format`, design §6, R-13, SCN-227).
+/// The oldest Git release PeerSpec runs (`--path-format`, design §6, R-13, SCN-227).
 pub(super) const MINIMUM_VERSION: GitVersion = GitVersion {
     major: 2,
     minor: 36,
 };
 
-/// Environment variables passed through from Peer Spec's own environment; every other variable,
+/// Environment variables passed through from PeerSpec's own environment; every other variable,
 /// including all ambient `GIT_*` overrides other than the authentication variables in
 /// [`USER_COMMAND_AUTHENTICATION`], is dropped so nothing can redirect a command away from
 /// the verified repository. Names compare case-insensitively, as Windows does. The list keeps what
@@ -152,10 +152,10 @@ pub(super) fn require_supported_version(output: &str) -> Result<GitVersion, Work
     match GitVersion::parse(found) {
         Some(version) if version >= MINIMUM_VERSION => Ok(version),
         Some(_) => Err(WorkbenchError::Unavailable(format!(
-            "Peer Spec needs Git {MINIMUM_VERSION} or later, but found {found}. Update Git and try again."
+            "PeerSpec needs Git {MINIMUM_VERSION} or later, but found {found}. Update Git and try again."
         ))),
         None => Err(WorkbenchError::Unavailable(format!(
-            "Peer Spec needs Git {MINIMUM_VERSION} or later, but could not read the installed version from \"{found}\"."
+            "PeerSpec needs Git {MINIMUM_VERSION} or later, but could not read the installed version from \"{found}\"."
         ))),
     }
 }
@@ -307,7 +307,7 @@ pub(super) struct Invocation {
 
 impl Invocation {
     /// The settings every invocation carries, without driver or protocol resets. Used for
-    /// Peer Spec's own configuration reads, which run no driver and make no connection.
+    /// PeerSpec's own configuration reads, which run no driver and make no connection.
     pub(super) fn base(hooks: &std::path::Path) -> Self {
         let mut invocation = Self::default();
         invocation.set_path("core.hooksPath", hooks);

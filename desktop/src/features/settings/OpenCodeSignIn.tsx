@@ -43,7 +43,7 @@ export function OpenCodeSignIn({
       <ProviderCommand
         command={login}
         infoTitle="How to sign in to OpenCode"
-        info="Run this command in a terminal. OpenCode stores the credentials. Choose Check again in Peer Spec to refresh the model list."
+        info="Run this command in a terminal. OpenCode stores the credentials. Choose Check again in PeerSpec to refresh the model list."
       />
       {backend !== "any" && (
         <p className="settings-secondary">

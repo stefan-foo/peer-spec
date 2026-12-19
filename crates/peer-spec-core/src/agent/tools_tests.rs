@@ -1,4 +1,4 @@
-//! Peer Spec's tool server over real loopback HTTP: the token, origin and method rules, the
+//! PeerSpec's tool server over real loopback HTTP: the token, origin and method rules, the
 //! JSON-RPC methods every probed provider uses, and attribution to the context's single live turn.
 //! The look itself is covered in `design::look`'s tests.
 use super::*;
@@ -14,7 +14,7 @@ pub(crate) fn offered(core: &Arc<CoreState>, context_id: &str) -> (String, Strin
 fn endpoint(server: &McpServer) -> (String, String) {
     match &server.transport {
         McpTransport::Http { url, token } => (url.clone(), token.clone()),
-        McpTransport::Stdio { .. } => panic!("Peer Spec's tools are an HTTP server"),
+        McpTransport::Stdio { .. } => panic!("PeerSpec's tools are an HTTP server"),
     }
 }
 

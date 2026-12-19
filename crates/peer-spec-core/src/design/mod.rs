@@ -16,7 +16,7 @@
 //! - [`custom_properties`] and [`edit`]: a design's tokens and the person's direct edits
 //!   (REQ-180), written as own changes.
 //! - [`request_context`] and [`guide`]: what an agent turn receives about a design request.
-//! - [`look`]: the agent's look at a design through Peer Spec's own tools (SPEC-035 D7).
+//! - [`look`]: the agent's look at a design through PeerSpec's own tools (SPEC-035 D7).
 //! - [`option_previews`]: the design context an agent's option previews show in, in a design
 //!   discussion (SPEC-035 T13).
 //! - [`canvas`]: `.canvas` files arranging designs as screens, and their map for agents

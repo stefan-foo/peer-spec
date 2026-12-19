@@ -93,7 +93,7 @@ libdir=\${prefix}/lib
 includedir=\${prefix}/include
 
 Name: sqlite3
-Description: SQLite $expected_version vendored static build for Peer Spec
+Description: SQLite $expected_version vendored static build for PeerSpec
 Version: $expected_version
 Libs: -L\${libdir} -lsqlite3
 Cflags: -I\${includedir}

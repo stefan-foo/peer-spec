@@ -90,7 +90,7 @@ describe("provider work line", () => {
       digest: "stored-image",
       media_type: "image/png",
       bytes: 10,
-      screen_path: "Peer Spec window",
+      screen_path: "PeerSpec window",
       width: 10,
       height: 10,
     };

@@ -238,7 +238,10 @@ fn a_chosen_preview_is_sent_as_its_html() {
         panic!()
     };
     let text = ticks.choose(&[0]).unwrap().text;
-    assert_eq!(text, "Option 1 — Code\n\n`````html\n<code>````x</code>\n`````");
+    assert_eq!(
+        text,
+        "Option 1 — Code\n\n`````html\n<code>````x</code>\n`````"
+    );
     let html = render(&text, None);
     assert_eq!(html.matches("<pre").count(), 1, "{html}");
     assert!(html.contains("&lt;code&gt;````x&lt;/code&gt;"), "{html}");

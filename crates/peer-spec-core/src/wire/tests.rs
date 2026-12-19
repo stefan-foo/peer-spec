@@ -106,7 +106,7 @@ fn change_notices_have_a_pinned_shape() {
         },
         json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
     );
-    // Peer Spec's own messages name the app as their author.
+    // PeerSpec's own messages name the app as their author.
     pinned(Actor::PeerSpec, json!("PeerSpec"));
 }
 
@@ -854,7 +854,7 @@ fn extension_types_have_a_pinned_shape() {
             id: "hello-viewer".into(),
             name: "Hello viewer".into(),
             version: "1.0.0".into(),
-            publisher: "Peer Spec examples".into(),
+            publisher: "PeerSpec examples".into(),
             description: None,
             viewers: vec![".demo.yaml".into()],
             program: true,
@@ -864,7 +864,7 @@ fn extension_types_have_a_pinned_shape() {
             installed_version: None,
         },
         json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
-            "publisher": "Peer Spec examples", "description": null, "viewers": [".demo.yaml"],
+            "publisher": "PeerSpec examples", "description": null, "viewers": [".demo.yaml"],
             "program": true, "agent_tools": true, "validators": [".demo.yaml"],
             "checksum": "c", "installed_version": null}),
     );
@@ -873,7 +873,7 @@ fn extension_types_have_a_pinned_shape() {
             id: "hello-viewer".into(),
             name: "Hello viewer".into(),
             version: "1.0.0".into(),
-            publisher: "Peer Spec examples".into(),
+            publisher: "PeerSpec examples".into(),
             description: Some("Cards".into()),
             viewers: vec![".hello.json".into()],
             program: false,
@@ -884,7 +884,7 @@ fn extension_types_have_a_pinned_shape() {
             problem: Some("Other already opens .hello.json files.".into()),
         },
         json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
-            "publisher": "Peer Spec examples", "description": "Cards", "viewers": [".hello.json"],
+            "publisher": "PeerSpec examples", "description": "Cards", "viewers": [".hello.json"],
             "program": false, "agent_tools": false, "validators": [],
             "checksum": "c", "enabled": false,
             "problem": "Other already opens .hello.json files."}),

@@ -12,7 +12,7 @@ import { installFakeClaude, installFakeProvider, text, waitForParts } from "./fa
 
 export const name = "providers-page";
 export const description =
-  "Settings > Providers lists Codex, Claude Code, OpenCode and Google Antigravity with state, version and sign-in; turning Claude Code on shows its models on Models without a restart; the sign-in command, an API key on the row, stacked and side-by-side details (900 and 1400 px), protection and terms info; light and dark screenshots (needs fake-codex and fake-claude)";
+  "Settings > Providers lists ChatGPT, Claude Code and OpenCode with state, version and sign-in; turning Claude Code on shows its models on Models without a restart; the sign-in command, an API key on the row, stacked and side-by-side details (900 and 1400 px), protection and terms info; light and dark screenshots (needs fake-codex and fake-claude)";
 
 const VIEW = ".settings-view";
 const ROWS = `${VIEW} .provider-layout [role=option]`;
@@ -81,22 +81,17 @@ export async function run(app) {
   await window.clickByName("Check again", { role: "button" });
 
   // SCN-399: Codex ready with its plan, Claude Code off.
-  await waitForParts(window, "Codex to read Ready with its plan", CODEX_ROW, "Codex", "Ready", "ChatGPT plan");
+  await waitForParts(window, "ChatGPT to read Ready with its plan", CODEX_ROW, "ChatGPT", "Ready", "ChatGPT plan");
   await waitForParts(window, "Claude Code to read Off", CLAUDE_ROW, "Claude Code", "Off");
   await waitForParts(window, "the OpenCode row", `${ROWS}:nth-child(3)`, "OpenCode");
-  const antigravity = `${ROWS}:nth-child(4)`;
-  await waitForParts(window, "Google Antigravity to read Off", antigravity, "Google Antigravity", "Off");
-  if ((await window.evaluate(`document.querySelectorAll(${JSON.stringify(ROWS)}).length`)) !== 4) {
-    throw new StepFailure("The Providers list does not show exactly the four providers the core reports.");
+  if ((await window.evaluate(`document.querySelectorAll(${JSON.stringify(ROWS)}).length`)) !== 3) {
+    throw new StepFailure("The Providers list does not show exactly the three available connections.");
   }
   await checkLayout(window, true);
   await window.screenshot("01-providers-wide");
 
   // Terms info of the selected provider (Codex), as plain text.
-  await waitForParts(window, "the Codex terms text", `${DETAILS} .ps-info-description`, "Uses your own Codex sign-in. OpenAI's terms apply.");
-
-  await window.click(antigravity);
-  await waitForParts(window, "the optional Antigravity capabilities", DETAILS, "Google Antigravity", "Ask only", "File changes, commands and web tools are disabled.");
+  await waitForParts(window, "the ChatGPT terms text", `${DETAILS} .ps-info-description`, "Uses your own ChatGPT sign-in. OpenAI's terms apply.");
 
   // Turning Claude Code on discovers it without a restart (SCN-399); it is signed out (SCN-400).
   await window.click(CLAUDE_SWITCH);

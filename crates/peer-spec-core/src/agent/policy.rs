@@ -10,7 +10,7 @@
 //! beyond this reach the person as approval requests (`agent::approvals`), or the provider's
 //! reviewer with auto review on. A session without a workspace
 //! (prompt refinement) writes only to scratch. A historical project creation uses its staged
-//! new-specification folder; new project turns write ordinary project files directly. Peer Spec
+//! new-specification folder; new project turns write ordinary project files directly. PeerSpec
 //! does not filter the environment: commands get what the provider builds from the user's own configuration;
 //! only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
 //!
@@ -18,7 +18,7 @@
 //! run: the schema 28 upgrade closed every context recorded under them (SPEC-016 D14), so one that
 //! is still bound is replaced before its next discussion turn.
 //!
-//! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
+//! The mechanism is whatever the installed provider supports on each OS (D14); PeerSpec sets
 //! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
 //! property on this OS; the provider labels the result per tool class in the run's enforcement
 //! matrix ([`RunContainment`]). Codex enforces the policy on Windows only in its elevated sandbox
@@ -87,7 +87,7 @@ impl ContainmentPolicy {
     ) -> Result<Self, WorkbenchError> {
         if version != CONTAINMENT_POLICY_VERSION {
             return Err(WorkbenchError::ContextRefused(format!(
-                "This agent context records containment policy version {version}, which this version of Peer Spec does not run."
+                "This agent context records containment policy version {version}, which this version of PeerSpec does not run."
             )));
         }
         Self::current(data_directory)
@@ -593,7 +593,7 @@ impl RunContainment {
     }
 }
 
-/// Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
+/// Whether the provider's own sandbox is set up for PeerSpec's policy (D14). PeerSpec never
 /// runs that setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

@@ -127,7 +127,7 @@ describe("quitWarning", () => {
       }),
     );
     expect(warning?.stopsAgents).toBe(false);
-    expect(warning?.title).toBe("Peer Spec is still working.");
+    expect(warning?.title).toBe("PeerSpec is still working.");
     expect(warning?.confirmLabel).toBe("Quit anyway");
     expect(warning?.lines).toEqual([
       "1 Git operation will be interrupted.",
@@ -146,13 +146,13 @@ describe("quitWarning for an update", () => {
       "update",
     );
     expect(agents?.message).toBe(
-      "Installing the update quits Peer Spec and stops the active sessions. Your discussions and saved work will remain available.",
+      "Installing the update quits PeerSpec and stops the active sessions. Your discussions and saved work will remain available.",
     );
     expect(agents?.confirmLabel).toBe("Stop sessions and update");
 
     const other = quitWarning(report({ idle: false, git_checkouts: ["/repo"] }), "update");
     expect(other?.message).toBe(
-      "Installing the update quits Peer Spec and interrupts the work below. Your discussions and saved work will remain available.",
+      "Installing the update quits PeerSpec and interrupts the work below. Your discussions and saved work will remain available.",
     );
     expect(other?.confirmLabel).toBe("Update anyway");
   });
@@ -257,7 +257,7 @@ describe("QuitFlow", () => {
     expect(flow.getSnapshot()).toEqual({
       kind: "failed",
       failure: {
-        title: "Peer Spec could not finish closing its data folder.",
+        title: "PeerSpec could not finish closing its data folder.",
         message: "Agent turns are still stopping. Quitting releases the folder.",
         mayQuitAnyway: true,
         mayKeepWorking: true,
@@ -319,7 +319,7 @@ describe("QuitFlow", () => {
       kind: "failed",
       failure: {
         title: "The update could not be installed.",
-        message: "Access is denied. Peer Spec closed its data folder and needs to quit.",
+        message: "Access is denied. PeerSpec closed its data folder and needs to quit.",
         mayQuitAnyway: true,
         mayKeepWorking: false,
       },

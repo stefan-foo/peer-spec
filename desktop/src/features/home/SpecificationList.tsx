@@ -1,8 +1,10 @@
-import { useMinuteClock } from "../../components";
+import { useId, useRef, useState } from "react";
+import { Button, useMinuteClock } from "../../components";
 import { pluralize } from "../../components/pluralize";
 import type { SpecificationRow } from "../../generated/bindings";
 import { HomeSection } from "./HomeSection";
 import type { MarksBySpecification } from "../projects/specificationMarks";
+import { COMPACT_SPECIFICATION_COUNT } from "../projects/treeModel";
 import { specificationLines } from "./homeModel";
 
 import "../projects/projects.css";
@@ -12,7 +14,8 @@ import "../projects/projects.css";
  * last had activity, how many of its discussions need the person and how many have changes to
  * review, from the same counts the navigator's marks come from (a specification without a mark
  * has none, so those cells are empty). A pulsing dot after the name says an agent is working in it.
- * Choosing a row shows the specification. A project without any shows nothing.
+ * The first five rows are shown initially. Choosing a row shows the specification. A project
+ * without any shows nothing.
  */
 export function SpecificationList({
   specifications,
@@ -25,10 +28,15 @@ export function SpecificationList({
   onOpen: (specificationId: string) => void;
 }) {
   const now = useMinuteClock();
+  const tableId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const focusRevealedRow = useRef(false);
   if (specifications.length === 0) return null;
+  const shown = expanded ? specifications : specifications.slice(0, COMPACT_SPECIFICATION_COUNT);
+  const remaining = specifications.length - COMPACT_SPECIFICATION_COUNT;
   return (
     <HomeSection title="Specifications" count={specifications.length} bare>
-      <table className="home-table">
+      <table className="home-table" id={tableId}>
         <thead>
           <tr>
             <th scope="col">Name</th>
@@ -44,7 +52,7 @@ export function SpecificationList({
           </tr>
         </thead>
         <tbody>
-          {specificationLines(specifications, now).map((line) => {
+          {specificationLines(shown, now).map((line, index) => {
             const mark = marks.get(line.id);
             return (
               <tr
@@ -59,6 +67,16 @@ export function SpecificationList({
                     className="home-table-open"
                     title={line.title}
                     data-unavailable={!line.available || undefined}
+                    ref={
+                      index === COMPACT_SPECIFICATION_COUNT
+                        ? (button) => {
+                            if (button !== null && focusRevealedRow.current) {
+                              focusRevealedRow.current = false;
+                              button.focus();
+                            }
+                          }
+                        : undefined
+                    }
                   >
                     {line.title}
                   </button>
@@ -84,6 +102,23 @@ export function SpecificationList({
           })}
         </tbody>
       </table>
+      {remaining > 0 && (
+        <div className="home-table-disclosure">
+          <Button
+            size="small"
+            variant="borderless"
+            aria-controls={tableId}
+            aria-expanded={expanded}
+            onClick={(event) => {
+              // Keyboard navigation continues through the newly revealed rows in table order.
+              focusRevealedRow.current = !expanded && event.detail === 0;
+              setExpanded(!expanded);
+            }}
+          >
+            {expanded ? "Show less" : `Show ${remaining} more`}
+          </Button>
+        </div>
+      )}
     </HomeSection>
   );
 }

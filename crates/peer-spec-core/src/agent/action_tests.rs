@@ -181,6 +181,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
             (AgentActionIntent::Answer, &comment.id),
             admission,
             true,
+            false,
         )
         .unwrap();
         serde_json::to_value(frozen).unwrap()["manifest"]["prompt_input"]["request"]

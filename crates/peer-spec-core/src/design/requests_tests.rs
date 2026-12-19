@@ -863,7 +863,10 @@ fn an_area_follows_the_first_start_tag_and_keeps_its_region() {
         .unwrap();
     assert!(!relocated.places[0].not_found);
     assert_eq!(relocated.places[0].source_revision, revision);
-    assert_eq!(relocated.places[0].target, DesignPlaceTarget::Area { region });
+    assert_eq!(
+        relocated.places[0].target,
+        DesignPlaceTarget::Area { region }
+    );
 
     // A sent area's discussion stays attached to the new first start tag and keeps its region.
     std::fs::write(fixture.design_file(), SOURCE).unwrap();
@@ -1026,7 +1029,7 @@ fn the_request_and_its_views_blocked_files_reach_the_agent_context() {
                 "box": {"x": 22.0, "y": 410.0, "width": 108.0, "height": 64.0},
                 "styles": {"color": "rgb(17, 24, 39)"},
                 "accessibility": {"role": "button", "name": "Pay now",
-                                  "computed_by": "Peer Spec"}
+                                  "computed_by": "PeerSpec"}
             }],
             "blocked_requests": [{"kind": "File",
                                   "url": "specs/checkout/designs/missing.png",
@@ -1129,9 +1132,17 @@ fn the_actions_are_exactly_those_of_design_section_8() {
             instruction.starts_with("This request: "),
             "{action:?} has no instruction"
         );
-        assert!(instructions.insert(instruction), "{action:?} repeats an instruction");
+        assert!(
+            instructions.insert(instruction),
+            "{action:?} repeats an instruction"
+        );
     }
-    for cut in ["Match", "ComponentCreate", "StateOfScreen", "VariationsOfScreen"] {
+    for cut in [
+        "Match",
+        "ComponentCreate",
+        "StateOfScreen",
+        "VariationsOfScreen",
+    ] {
         assert!(DesignAction::from_stored(cut).is_err(), "{cut}");
     }
 }
@@ -1143,8 +1154,16 @@ fn the_actions_are_exactly_those_of_design_section_8() {
 fn more_actions_say_what_they_ask_with_the_words() {
     let fixture = Fixture::new();
     for (action, wording, guided) in [
-        (DesignAction::AddStates, ADD_STATES_WORDING, "#empty, #loading, #error"),
-        (DesignAction::FillContent, FILL_CONTENT_WORDING, "realistic fixture content"),
+        (
+            DesignAction::AddStates,
+            ADD_STATES_WORDING,
+            "#empty, #loading, #error",
+        ),
+        (
+            DesignAction::FillContent,
+            FILL_CONTENT_WORDING,
+            "realistic fixture content",
+        ),
         (DesignAction::CheckSizes, CHECK_SIZES_WORDING, "360 × 780"),
     ] {
         let saved = fixture.save(vec![fixture.element("<p", "")], "");
@@ -1267,7 +1286,12 @@ fn variations_take_one_place_and_a_canvas_varies_a_whole_screen() {
     let error = fixture
         .send(fixture.request(&element, None, None, DesignAction::Variations))
         .unwrap_err();
-    assert!(error.to_string().contains("Open the design file for Variations"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("Open the design file for Variations"),
+        "{error}"
+    );
     assert_eq!(fixture.written(), before);
 
     let screen = on_canvas(fixture.screen(), Some(element.revision));
@@ -1285,7 +1309,12 @@ fn variations_take_one_place_and_a_canvas_varies_a_whole_screen() {
     .unwrap();
     assert_eq!(context.canvas.as_deref(), Some("flow.canvas"));
     let guide = context.guide().text();
-    for expected in ["-v1", "Variations of <screen name>", "80 pixels", "JSON Canvas 1.0"] {
+    for expected in [
+        "-v1",
+        "Variations of <screen name>",
+        "80 pixels",
+        "JSON Canvas 1.0",
+    ] {
         assert!(guide.contains(expected), "{expected}");
     }
     assert!(!guide.contains("data-ps-variants"));
@@ -1432,7 +1461,11 @@ fn a_screen_request_is_recorded_with_its_message_and_names_no_place() {
         ..posted.clone()
     };
     assert!(matches!(
-        record_screen_request(&fixture.app.writer().unwrap().store.connection, &reply, None),
+        record_screen_request(
+            &fixture.app.writer().unwrap().store.connection,
+            &reply,
+            None
+        ),
         Err(WorkbenchError::InvalidInput(_))
     ));
     assert!(
@@ -1809,7 +1842,10 @@ fn a_canvas_draft_holds_places_on_two_screens_and_its_request_names_the_canvas()
         .unwrap();
     assert_eq!(saved.relative_path, "flow.canvas");
     assert_eq!(saved.places[0].screen_node.as_deref(), Some("pay"));
-    assert!(fixture.stored().is_none(), "the design's own draft stays empty");
+    assert!(
+        fixture.stored().is_none(),
+        "the design's own draft stays empty"
+    );
     let other = DesignPlaceInput {
         target: DesignPlaceTarget::Element {
             offset: done.find("<h1").unwrap() as u64,
@@ -1946,7 +1982,12 @@ fn a_point_reaches_the_agent_with_its_element_and_its_close_up() {
     let saved = fixture.save(Vec::new(), "");
     let receipt = fixture
         .send_with(
-            fixture.request(&saved, Some(&dialog), Some(current.clone()), DesignAction::Describe),
+            fixture.request(
+                &saved,
+                Some(&dialog),
+                Some(current.clone()),
+                DesignAction::Describe,
+            ),
             vec![
                 captured(png(786, 1704, 0)),
                 CapturedPicture {
@@ -2004,7 +2045,7 @@ fn a_point_reaches_the_agent_with_its_element_and_its_close_up() {
             "point": {"x": 48.5, "y": 432.0},
             "box": {"x": 22.0, "y": 410.0, "width": 108.0, "height": 64.0},
             "styles": {"color": "rgb(17, 24, 39)"},
-            "accessibility": {"role": "button", "name": "Pay now", "computed_by": "Peer Spec"}
+            "accessibility": {"role": "button", "name": "Pay now", "computed_by": "PeerSpec"}
         }])
     );
     assert_eq!(
@@ -2115,10 +2156,7 @@ fn a_design_discussions_option_previews_show_in_the_designs_context() {
         .unwrap()
         .html;
     assert!(
-        html.contains(&format!(
-            "data-ps-option-context=\"{}\"",
-            context.encoded()
-        )),
+        html.contains(&format!("data-ps-option-context=\"{}\"", context.encoded())),
         "{html}"
     );
 }
@@ -2138,12 +2176,21 @@ const TABLE_SOURCE: &str = "<!doctype html>
 ";
 
 /// A component reported with a pick: `offset` of its place, why it is there, and its cell.
-fn component(offset: u64, reason: PlaceReason, tag: &str, cell: Option<DesignPlaceCell>) -> DesignPlaceComponent {
+fn component(
+    offset: u64,
+    reason: PlaceReason,
+    tag: &str,
+    cell: Option<DesignPlaceCell>,
+) -> DesignPlaceComponent {
     DesignPlaceComponent {
         offset,
         reason,
         tag: tag.into(),
-        role: if tag == "table" { "table".into() } else { "list".into() },
+        role: if tag == "table" {
+            "table".into()
+        } else {
+            "list".into()
+        },
         name: "Plans".into(),
         children: 2,
         bounds: DesignPlaceBox {
@@ -2166,14 +2213,16 @@ fn a_pointed_cell_reaches_the_agent_with_its_table_and_a_script_made_list_its_an
     std::fs::write(fixture.design_file(), TABLE_SOURCE).unwrap();
     let revision = files::digest(TABLE_SOURCE.as_bytes());
     let at = |tag: &str| TABLE_SOURCE.find(tag).unwrap() as u64;
-    let place = |offset: u64, stand_in: Option<StandIn>, component: DesignPlaceComponent| DesignPlaceInput {
-        target: DesignPlaceTarget::Element { offset, stand_in },
-        source_revision: revision.clone(),
-        details: DesignPlaceDetails {
-            component: Some(component),
-            ..details()
-        },
-        ..fixture.element("<button", "Change the prices")
+    let place = |offset: u64, stand_in: Option<StandIn>, component: DesignPlaceComponent| {
+        DesignPlaceInput {
+            target: DesignPlaceTarget::Element { offset, stand_in },
+            source_revision: revision.clone(),
+            details: DesignPlaceDetails {
+                component: Some(component),
+                ..details()
+            },
+            ..fixture.element("<button", "Change the prices")
+        }
     };
     let cell = DesignPlaceCell {
         row: 2,
@@ -2183,12 +2232,23 @@ fn a_pointed_cell_reaches_the_agent_with_its_table_and_a_script_made_list_its_an
     };
     let stand_in = StandIn {
         reason: crate::anchors::StandInReason::ScriptMade,
-        path: vec!["html".into(), "body".into(), "main".into(), "section.list".into(), "ul".into(), "li".into()],
+        path: vec![
+            "html".into(),
+            "body".into(),
+            "main".into(),
+            "section.list".into(),
+            "ul".into(),
+            "li".into(),
+        ],
         text_excerpt: "Second".into(),
     };
     let saved = fixture.save(
         vec![
-            place(at("<td"), None, component(at("<table"), PlaceReason::Own, "table", Some(cell))),
+            place(
+                at("<td"),
+                None,
+                component(at("<table"), PlaceReason::Own, "table", Some(cell)),
+            ),
             place(
                 at("<section"),
                 Some(stand_in),
@@ -2239,11 +2299,21 @@ fn a_pointed_cell_reaches_the_agent_with_its_table_and_a_script_made_list_its_an
 fn a_component_that_is_not_a_start_tag_is_refused() {
     let fixture = Fixture::new();
     let mut place = fixture.element("<button", "");
-    place.details.component = Some(component(offset_of("<main") + 1, PlaceReason::Own, "main", None));
+    place.details.component = Some(component(
+        offset_of("<main") + 1,
+        PlaceReason::Own,
+        "main",
+        None,
+    ));
     let expected = fixture.stored().map(|draft| draft.revision);
     let error = fixture
         .app
-        .save_design_draft(fixture.specification(), DESIGN, expected, fixture.draft(vec![place], ""))
+        .save_design_draft(
+            fixture.specification(),
+            DESIGN,
+            expected,
+            fixture.draft(vec![place], ""),
+        )
         .unwrap_err();
     assert!(matches!(error, WorkbenchError::InvalidInput(_)), "{error}");
 }
@@ -2254,17 +2324,32 @@ fn a_component_that_is_not_a_start_tag_is_refused() {
 fn relocation_moves_the_component_with_its_element() {
     let fixture = Fixture::new();
     let mut place = fixture.element("<button", "");
-    place.details.component = Some(component(offset_of("<main"), PlaceReason::Own, "main", None));
+    place.details.component = Some(component(
+        offset_of("<main"),
+        PlaceReason::Own,
+        "main",
+        None,
+    ));
     let saved = fixture.save(vec![place], "");
     let changed = SOURCE.replace("<body>", "<body>\n<header>Ride</header>");
     std::fs::write(fixture.design_file(), &changed).unwrap();
     let revision = files::digest(changed.as_bytes());
     let relocated = fixture
         .app
-        .relocate_design_draft(&saved.id, saved.revision, fixture.specification(), DESIGN, &revision)
+        .relocate_design_draft(
+            &saved.id,
+            saved.revision,
+            fixture.specification(),
+            DESIGN,
+            &revision,
+        )
         .unwrap();
     assert_eq!(
-        relocated.places[0].details.component.as_ref().map(|component| component.offset),
+        relocated.places[0]
+            .details
+            .component
+            .as_ref()
+            .map(|component| component.offset),
         Some(changed.find("<main").unwrap() as u64)
     );
 }
@@ -2274,8 +2359,13 @@ fn relocation_moves_the_component_with_its_element() {
 #[test]
 fn a_place_stored_without_a_component_still_loads() {
     let stored = r#"{"bounds":null,"viewport":{"width":393,"height":852,"name":null},"styles":{},"role":"","name":"","not_found":false}"#;
-    let (details, not_found) = serde_json::from_str::<StoredDetails>(stored).unwrap().split();
+    let (details, not_found) = serde_json::from_str::<StoredDetails>(stored)
+        .unwrap()
+        .split();
     assert_eq!(details.component, None);
     assert!(!not_found);
-    assert_eq!(serde_json::to_string(&StoredDetails::of(&details, false)).unwrap(), stored);
+    assert_eq!(
+        serde_json::to_string(&StoredDetails::of(&details, false)).unwrap(),
+        stored
+    );
 }

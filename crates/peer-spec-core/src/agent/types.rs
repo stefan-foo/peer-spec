@@ -156,8 +156,8 @@ pub struct ClaudeCodeSettings {
 /// allows). Each provider has a default mode (`[provider.*] mode` in `settings.toml`, default
 /// [`Self::Ask`]); a discussion may override it (`ComposerPreferences::mode`).
 ///
-/// At every mode the agent reads anywhere except the credential paths and Peer Spec's store, and
-/// Peer Spec's own and the extensions' tools never ask.
+/// At every mode the agent reads anywhere except the credential paths and PeerSpec's store, and
+/// PeerSpec's own and the extensions' tools never ask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -170,7 +170,7 @@ pub enum AgentMode {
     /// Code's auto mode. A provider without one does not offer it
     /// ([`ProviderKind::mode_unavailable`]).
     AutoReview,
-    /// Nobody is asked: Peer Spec allows what reaches it, and an action the provider's sandbox
+    /// Nobody is asked: PeerSpec allows what reaches it, and an action the provider's sandbox
     /// blocks fails with the agent told. Specification changes are always applied directly.
     FullAccess,
 }
@@ -306,7 +306,7 @@ impl Default for CodexSettings {
     }
 }
 
-/// What Peer Spec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
+/// What PeerSpec found of one provider's installation (REQ-063.2, SPEC-021 REQ-139.1): one shape
 /// for every provider, so an interface decides by these fields, not by the provider's name.
 /// Reading it starts the provider's checks only while the provider is turned on; only the sign-in
 /// state and method are read, never a credential or the account's address.
@@ -331,7 +331,7 @@ pub struct ProviderStatus {
     /// What confines this provider's commands on this computer; known without starting anything.
     pub protection: ProviderProtection,
     /// Where the models this status's discovery listed came from (SPEC-021 REQ-140.2): Codex
-    /// lists only what its program advertises; Claude Code falls back to Peer Spec's curated list
+    /// lists only what its program advertises; Claude Code falls back to PeerSpec's curated list
     /// when its program's list cannot be read, and says why.
     pub model_source: ModelSource,
 }
@@ -343,7 +343,7 @@ pub struct ProviderStatus {
 pub enum ModelSource {
     /// Read from the installed program.
     Program,
-    /// Peer Spec's curated list, because the program's own list could not be read; `reason` is
+    /// PeerSpec's curated list, because the program's own list could not be read; `reason` is
     /// the failure, for the provider's details.
     Curated { reason: String },
 }
@@ -428,13 +428,13 @@ pub enum InstallState {
     /// The provider definitely reports no sign-in; sign in through the provider itself. An
     /// unread or unrecognised sign-in never produces this verdict.
     NotSignedIn,
-    /// Older than the oldest version this Peer Spec supports.
+    /// Older than the oldest version this PeerSpec supports.
     TooOld { minimum: String },
     /// Installed but could not be checked (the program failed or its report was not understood).
     Unavailable { reason: String },
 }
 
-/// What a provider's own program reports about its sign-in (SPEC-021 D3, D8). Peer Spec never
+/// What a provider's own program reports about its sign-in (SPEC-021 D3, D8). PeerSpec never
 /// reads or holds the stored credential.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -462,7 +462,7 @@ pub enum SignInMethod {
     ApiKey,
     /// A cloud platform's credentials (Amazon Bedrock, Google Vertex AI, ...).
     CloudProvider { name: String },
-    /// A method Peer Spec does not recognise, with the program's own label shown verbatim.
+    /// A method PeerSpec does not recognise, with the program's own label shown verbatim.
     Other { label: String },
 }
 
@@ -470,7 +470,7 @@ pub enum SignInMethod {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SignInSupport {
-    /// Peer Spec can start the program's own sign-in and sign-out (Codex's app-server login,
+    /// PeerSpec can start the program's own sign-in and sign-out (Codex's app-server login,
     /// REQ-135.2).
     pub in_app: bool,
     /// The command a person runs in a terminal to sign in, offered with Copy (Claude Code,
@@ -481,11 +481,11 @@ pub struct SignInSupport {
 }
 
 /// How a person signs in to a provider with an API key, so usage bills their own API account
-/// (REQ-135.4). The provider's own program stores the key; Peer Spec never keeps it.
+/// (REQ-135.4). The provider's own program stores the key; PeerSpec never keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ApiKeySignIn {
-    /// The person pastes a key and Peer Spec passes it once to the program's own key login, which
+    /// The person pastes a key and PeerSpec passes it once to the program's own key login, which
     /// stores it (Codex: `account/login/start` with `apiKey`, `Workbench::sign_in_with_api_key`).
     InApp,
     /// The program's own command signs in with an API account and stores the key it creates;
@@ -500,15 +500,15 @@ pub enum ApiKeySignIn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderProtection {
-    /// The provider runs without command tools in Peer Spec.
+    /// The provider runs without command tools in PeerSpec.
     NoCommands,
-    /// Commands run in the provider's own OS sandbox, which Peer Spec requires: a turn whose
+    /// Commands run in the provider's own OS sandbox, which PeerSpec requires: a turn whose
     /// sandbox is unavailable is refused.
     Sandboxed { check: ProtectionCheck },
     /// The provider has no command sandbox on this OS: commands its turns run are unconfined.
     /// Whether its turns may run commands at all is that provider's own option.
     Unconfined,
-    /// Peer Spec refuses this provider's turns on this OS because its sandbox is not verified
+    /// PeerSpec refuses this provider's turns on this OS because its sandbox is not verified
     /// here (Codex on Linux).
     Unsupported,
 }

@@ -1,9 +1,6 @@
 //! Provider-native account/selector responses, grant boundaries and conversation continuity.
 use super::*;
-use crate::agent::{
-    AgentRunStatus,
-    providers::acp::fixture::{self, FakeAgent},
-};
+use crate::agent::providers::acp::fixture::{self, FakeAgent};
 use crate::test_support::fake_provider;
 use serde_json::Value;
 
@@ -137,90 +134,74 @@ fn antigravity_discovers_current_account_models_without_a_prompt_and_handles_sig
 }
 
 #[test]
-fn antigravity_answers_without_tools_resumes_and_replaces_a_missing_session_once() {
-    if run_in_clean_account(
-        "antigravity_answers_without_tools_resumes_and_replaces_a_missing_session_once",
-    ) {
-        return;
-    }
-    let mut steps = fixture::completed("Here is the answer.");
-    steps.as_array_mut().unwrap().insert(0,json!({
-        "emit":{"id":"tool","method":"session/request_permission","params":{"sessionId":"oc-session",
-            "options":[{"optionId":"allow","kind":"allow_once"}],
-            "toolCall":{"toolCallId":"read","kind":"read","locations":[{"path":"unneeded"}]}}}
-    }));
-    let script = fake_script(MODEL, steps);
-    let fake = FakeAgent::for_provider(PROVIDER, MODEL, script.clone());
-    let ask = || {
-        let run = fake.ask(AgentActionIntent::Answer);
-        let finished = fake.wait(&run.run_id, |run| !run.status.is_active());
-        assert_eq!(
-            finished.status,
-            AgentRunStatus::Completed,
-            "{:?}",
-            finished.error
-        );
+fn antigravity_saved_enabled_and_selected_is_unavailable_without_starting_the_cli() {
+    let fake = FakeAgent::for_provider(
+        PROVIDER,
+        MODEL,
+        fake_script(MODEL, fixture::completed("Unused")),
+    );
+    let app = &fake.app;
+    let saved = app.provider_program(PROVIDER).unwrap();
+    assert!(saved.enabled);
+    let cancellation = Cancellation::new();
+    let reason = PROVIDER.unavailable_reason().unwrap();
+    let refuses = |error: WorkbenchError| {
+        assert!(matches!(error, WorkbenchError::Unavailable(detail) if detail == reason))
     };
-    ask();
-    ask();
-    let boundary: String = fake
-        .app
-        .core
-        .reads()
-        .unwrap()
-        .query_row(
-            "SELECT boundary FROM agent_continuity WHERE provider='antigravity'",
-            [],
-            |row| row.get(0),
+
+    for provider in [
+        ProviderKind::Codex,
+        ProviderKind::ClaudeCode,
+        ProviderKind::OpenCode,
+    ] {
+        app.save_provider_program(
+            provider,
+            ProviderProgram {
+                enabled: false,
+                executable_path: None,
+            },
         )
         .unwrap();
-    let boundary: Value = serde_json::from_str(&boundary).unwrap();
-    for excluded in [
-        "project_write_directory",
-        "repository_root",
-        "denied_reads",
-        "full_access",
-        "native_execution",
-    ] {
-        assert!(boundary.get(excluded).is_none(), "{excluded}");
     }
-    assert_eq!(boundary["answer_only"], true);
-    assert_eq!(boundary["mcp_servers"], json!([]));
-    let frames = fake.frames();
-    assert!(frames.iter().any(|f| f["method"] == "session/load"));
+    let setup = app.discover_agent().unwrap();
     assert!(
-        frames
+        !setup
+            .providers
             .iter()
-            .any(|f| f["id"] == "tool" && f["result"]["outcome"]["outcome"] == "cancelled")
+            .any(|status| status.provider == PROVIDER)
     );
-    assert!(
-        frames
-            .iter()
-            .filter(|f| f["method"] == "session/new" || f["method"] == "session/load")
-            .all(|f| f["params"]["mcpServers"] == json!([])
-                && Path::new(f["params"]["cwd"].as_str().unwrap()).ends_with("workspace")
-                && !Path::new(f["params"]["cwd"].as_str().unwrap())
-                    .starts_with(fake.fixture.root.join("spec")))
+    assert!(!setup.models.iter().any(|model| model.provider == PROVIDER));
+    assert_eq!(setup.configuration.unwrap().model.provider, PROVIDER);
+    refuses(app.check_provider(PROVIDER, &cancellation).unwrap_err());
+    refuses(app.refresh_sign_in(PROVIDER, &cancellation).unwrap_err());
+    refuses(
+        app.save_provider_program(PROVIDER, saved.clone())
+            .unwrap_err(),
     );
-    let prompt_count = frames
-        .iter()
-        .filter(|f| f["method"] == "session/prompt")
-        .count();
-    assert_eq!(prompt_count, 2);
-    let mut stale = script;
-    stale["requests"] = json!(fake.requests);
-    stale["rules"].as_array_mut().unwrap().insert(0,json!({
-        "method":"session/load","steps":[{"emit":{"id":"${/id}","error":{"code":-32002,"message":"not found"}}}]
-    }));
-    fake_provider::write_script(&fake.executable, &stale);
-    ask();
-    assert_eq!(
-        fake.frames()
-            .iter()
-            .filter(|f| f["method"] == "session/prompt")
-            .count(),
-        3
+    refuses(
+        app.sign_in_provider(PROVIDER, &mut |_| panic!("unexpected login"), &cancellation)
+            .unwrap_err(),
     );
+    let conversation = app
+        .read_conversation(&fake.fixture.conversation_id)
+        .unwrap();
+    let trigger = app
+        .latest_human_message(&fake.fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    refuses(
+        app.begin_agent_action(
+            &conversation.id,
+            &uuid::Uuid::new_v4().to_string(),
+            conversation.message_version,
+            &trigger.id,
+            AgentActionIntent::Answer,
+            None,
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(app.provider_program(PROVIDER).unwrap(), saved);
+    assert!(fake.frames().is_empty());
 }
 
 #[test]

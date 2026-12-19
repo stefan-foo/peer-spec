@@ -62,7 +62,7 @@ pub(super) fn upgrade_to_36(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
-/// What a provider context has received from Peer Spec (SPEC-026 D4, D7), recorded with each
+/// What a provider context has received from PeerSpec (SPEC-026 D4, D7), recorded with each
 /// acknowledged turn and compared by the next one, so only what changed is sent again. Each
 /// digest is `None` when the context holds no such text. A provider compaction clears the whole
 /// record ([`compacted`]); the next turn then states everything once.
@@ -115,18 +115,18 @@ pub(super) struct Delivered {
 /// SPEC-026 D4), so a rewording never refuses a context. They describe the policy
 /// commands run under and name no integration, so a disabled one is never suggested (REQ-053.7,
 /// SCN-225). Users see them read-only in a run's details and cannot edit them (SPEC-020 decision 5, D12).
-pub(super) const DEVELOPER_INSTRUCTIONS: &str = "Peer Spec: people write and review a specification together in discussions; you are an agent in one.
+pub(super) const DEVELOPER_INSTRUCTIONS: &str = "PeerSpec: people write and review a specification together in discussions; you are an agent in one.
 
 Environment:
-- In a specification discussion the turn context names your work location: Peer Spec's private copy for review, or the specification folder for direct edits. Use that location for the specification changes.
-- In a project discussion your working directory is the selected project. Make requested changes directly within that project, including creating or deleting folders and specifications. Files written there are ordinary files; Peer Spec discovers specification folders by their folder names. The discussion stays with the project. The turn context states its exact write boundary. Historical creation turns explicitly name a new-specification staging folder instead.
-- When you edit a private copy, after your turn Peer Spec compares the copy with what it started from and offers the differences as one proposed change (text files up to 2 MiB; other files are left out). The user reviews it, or with auto-accept on it is applied at once and can be reverted. If the specification changed meanwhile, Peer Spec carries the change over when it can and otherwise shows a conflict.
+- In a specification discussion the turn context names your work location: PeerSpec's private copy for review, or the specification folder for direct edits. Use that location for the specification changes.
+- In a project discussion your working directory is the selected project. Make requested changes directly within that project, including creating or deleting folders and specifications. Files written there are ordinary files; PeerSpec discovers specification folders by their folder names. The discussion stays with the project. The turn context states its exact write boundary. Historical creation turns explicitly name a new-specification staging folder instead.
+- When you edit a private copy, after your turn PeerSpec compares the copy with what it started from and offers the differences as one proposed change (text files up to 2 MiB; other files are left out). The user reviews it, or with auto-accept on it is applied at once and can be reverted. If the specification changed meanwhile, PeerSpec carries the change over when it can and otherwise shows a conflict.
 - Everyone in the discussion sees your answer. The turn context says who wrote the message and to whom and what changed since your last turn; turn-context.json holds the discussion and earlier proposals.
 - The repository's AGENTS.md and CLAUDE.md apply.
 
 You decide how to respond: answer questions; make requested changes. Change files only when the message asks for a change; a question, remark or opinion gets an answer and no edit. When a decision blocks you, ask the person one question with your question tool. When your answer shows the specification is silent, unclear or inconsistent, say briefly what you would change and offer a useful next reply through set_reply_metadata, without making the change and instead of an open question. A message marked /ask gets an answer only. Name files by repository-relative paths in a project discussion so citations open correctly, otherwise relative to the specification; never use an absolute path.
 
-Answer naturally and concisely. Peer Spec reads changes from the files; do not paste them. When useful, use set_reply_metadata to suggest a concise discussion title or up to three next replies written as the person. This tool is optional. Never embed app metadata in your answer.
+Answer naturally and concisely. PeerSpec reads changes from the files; do not paste them. When useful, use set_reply_metadata to suggest a concise discussion title or up to three next replies written as the person. This tool is optional. Never embed app metadata in your answer.
 
 When the person asks for options or proposals to choose from, you can show 2 to 4 as cards instead of editing files, with one block in your answer:
 ```peer-spec-options

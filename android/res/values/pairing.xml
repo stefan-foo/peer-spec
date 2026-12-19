@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_connecting">Connecting to your PC…</string>
+    <string name="pair_scanned_computer">Scanned computer</string>
+    <string name="pair_nearby_device">Nearby device</string>
+    <string name="pair_checking_route">Checking the local connection…</string>
+    <string name="pair_failed">Couldn’t pair</string>
+    <string name="pair_retry_interrupted">Pairing was interrupted. Try again.</string>
+    <string name="pair_devices">Devices</string>
+    <string name="pair_nearby_devices">Nearby devices</string>
+    <string name="pair_find_devices">Find devices</string>
+    <string name="pair_no_devices">No devices found.</string>
+    <string name="pair_retry">Retry</string>
+    <string name="pair_recover_title">Checking pairing</string>
+    <string name="pair_recover_instruction">Checking whether your PC saved this phone.</string>
+    <string name="pair_compare_title">Compare the code</string>
+    <string name="pair_compare_instruction">If the codes match, approve on your PC.</string>
+    <string name="pair_cancel_description">Cancel pairing</string>
+    <string name="pair_again">Pair again</string>
+    <string name="pair_interrupted_title">Pairing interrupted</string>
+    <string name="pair_interrupted_instruction">Open Remote control on your computer and start pairing again.</string>
+
+    <style name="PairingButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginHorizontal">4dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">14dp</item>
+        <item name="android:paddingVertical">0dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+</resources>

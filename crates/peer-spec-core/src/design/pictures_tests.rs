@@ -116,7 +116,9 @@ fn a_stored_picture_is_found_again_and_served_by_name() {
     let keys = [key(None), key(Some("payment-failed"))];
     assert_eq!(app.canvas_pictures(&keys).unwrap(), vec![None, None]);
 
-    let stored = app.store_canvas_picture(&keys[1], &png(393, 852, 40)).unwrap();
+    let stored = app
+        .store_canvas_picture(&keys[1], &png(393, 852, 40))
+        .unwrap();
     assert_eq!((stored.width, stored.height), (393, 852));
     assert_eq!(stored.name, keys[1].name().unwrap());
     assert_eq!(
@@ -134,9 +136,14 @@ fn a_stored_picture_is_found_again_and_served_by_name() {
         "no temporary file is left"
     );
 
-    let replaced = app.store_canvas_picture(&keys[1], &png(786, 1704, 8)).unwrap();
+    let replaced = app
+        .store_canvas_picture(&keys[1], &png(786, 1704, 8))
+        .unwrap();
     assert_eq!((replaced.width, replaced.height), (786, 1704));
-    assert_eq!(app.canvas_picture_bytes(&stored.name).unwrap(), png(786, 1704, 8));
+    assert_eq!(
+        app.canvas_picture_bytes(&stored.name).unwrap(),
+        png(786, 1704, 8)
+    );
 
     for refused in ["../state", "picture", &REVISION.to_uppercase()] {
         assert!(matches!(

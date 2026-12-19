@@ -22,7 +22,7 @@ spec.loader.exec_module(feed)
 
 FIXTURES = Path(__file__).with_name('fixtures') / 'update-feed'
 FIXTURE_PASSWORD = 'fixture-password'
-INSTALLER_NAME = 'Peer Spec_0.1.0_x64-unsigned-internal-setup.exe'
+INSTALLER_NAME = 'PeerSpec_0.1.0_x64-unsigned-internal-setup.exe'
 
 
 def public_key_text(key):
@@ -156,7 +156,7 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertEqual(manifest['notes'], 'First notes')
         self.assertRegex(manifest['pub_date'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         expected = {
-            'url': 'https://example.test/releases/Peer%20Spec_0.1.0_x64-unsigned-internal-setup.exe',
+            'url': 'https://example.test/releases/PeerSpec_0.1.0_x64-unsigned-internal-setup.exe',
             'signature': signature_path.read_text(encoding='utf-8'),
         }
         self.assertEqual(manifest['platforms'], {'windows-x86_64-nsis': expected, 'windows-x86_64': expected})
@@ -174,7 +174,7 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertIn('linux-x86_64', merged['platforms'])
         self.assertEqual(merged['notes'], 'First notes')
 
-        newer = self.directory / 'Peer Spec_0.2.0_x64-unsigned-internal-setup.exe'
+        newer = self.directory / 'PeerSpec_0.2.0_x64-unsigned-internal-setup.exe'
         newer.write_bytes(b'newer installer')
         self.write_feed(version='0.2.0', notes='Second notes', installer=newer)
         replaced = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -186,6 +186,84 @@ class FixtureKeyTests(unittest.TestCase):
     def test_feed_refuses_a_base_url_without_a_scheme(self):
         with self.assertRaises(feed.UpdateFeedError):
             feed.write_feed(self.installer, '0.1.0', self.directory / 'out', 'example.test/', None, 'windows-x86_64', self.key)
+
+    def public_feed(self, version, name='PeerSpec x64-setup.exe'):
+        source = self.directory / name
+        source.write_bytes(b'public release fixture ' + version.encode())
+        return feed.write_feed(source, version, self.directory / 'stage',
+                               'https://example.test/releases/' + version, 'New release',
+                               'windows-x86_64', self.key)
+
+    def promote(self):
+        return feed.publish_release(self.directory / 'stage', self.directory / 'www' / 'releases',
+                                    'https://example.test', self.public)
+
+    def test_publication_keeps_versioned_bytes_and_retries_safely(self):
+        first, _, first_manifest = self.public_feed('1.2.0')
+        latest = self.promote()
+        self.assertEqual(latest.read_bytes(), first_manifest.read_bytes())
+        self.assertEqual(self.promote(), latest)
+        first_bytes = first.read_bytes()
+        second, _, _ = self.public_feed('1.10.0')
+        self.promote()
+        self.assertEqual(json.loads(latest.read_bytes())['version'], '1.10.0')
+        self.assertEqual((latest.parent / '1.2.0' / first.name).read_bytes(), first_bytes)
+        self.assertEqual((latest.parent / '1.10.0' / second.name).read_bytes(), second.read_bytes())
+        self.public_feed('1.3.0')
+        with self.assertRaisesRegex(feed.UpdateFeedError, 'higher version'):
+            self.promote()
+        self.assertEqual(json.loads(latest.read_bytes())['version'], '1.10.0')
+
+    def test_tampering_and_competing_publishers_leave_the_active_release_usable(self):
+        self.public_feed('1.0.0')
+        latest = self.promote()
+        before = latest.read_bytes()
+        installer, _, _ = self.public_feed('1.1.0')
+        installer.write_bytes(b'tampered')
+        with self.assertRaisesRegex(feed.UpdateFeedError, 'signature'):
+            self.promote()
+        self.assertFalse((latest.parent / '1.1.0').exists())
+        lock = latest.parent / '.publishing'
+        lock.mkdir()
+        with self.assertRaisesRegex(feed.UpdateFeedError, 'publication is active'):
+            self.promote()
+        self.assertTrue(lock.is_dir())
+        self.assertEqual(latest.read_bytes(), before)
+
+    def test_only_the_configured_public_origin_and_public_installer_are_accepted(self):
+        self.public_feed('1.0.0', name=INSTALLER_NAME)
+        with self.assertRaisesRegex(feed.UpdateFeedError, 'Internal builds'):
+            self.promote()
+        installer, _, manifest_path = self.public_feed('1.0.0')
+        manifest = json.loads(manifest_path.read_bytes())
+        for target in manifest['platforms'].values():
+            target['url'] = 'https://other.example/releases/1.0.0/' + feed.urllib.parse.quote(installer.name)
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        with self.assertRaisesRegex(feed.UpdateFeedError, 'versioned release URL'):
+            self.promote()
+
+    def test_retry_after_manifest_replacement_failed(self):
+        installer, _, _ = self.public_feed('1.0.0')
+        with mock.patch.object(feed.os, 'replace', side_effect=OSError('simulated interruption')):
+            with self.assertRaises(OSError):
+                self.promote()
+        releases = self.directory / 'www' / 'releases'
+        self.assertTrue((releases / '1.0.0' / installer.name).is_file())
+        self.assertFalse((releases / 'latest.json').exists())
+        self.assertTrue(self.promote().is_file())
+
+    def test_unreadable_desktop_metadata_cannot_replace_a_working_manifest(self):
+        self.public_feed('1.0.0')
+        latest = self.promote()
+        original = latest.read_bytes()
+        _, _, candidate = self.public_feed('1.1.0')
+        metadata = json.loads(candidate.read_bytes())
+        for change in ({'pub_date': '2026-02-31'}, {'pub_date': '2026-1-17T1:10:09Z'}, {'name': '2.0.0'}):
+            with self.subTest(change=change):
+                candidate.write_text(json.dumps(metadata | change), encoding='utf-8')
+                with self.assertRaises(feed.UpdateFeedError):
+                    self.promote()
+                self.assertEqual(latest.read_bytes(), original)
 
     def run_cli(self, *arguments):
         out, err = io.StringIO(), io.StringIO()
@@ -212,6 +290,18 @@ class FixtureKeyTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue((out / 'latest.json').is_file())
         self.assertNotIn(FIXTURE_PASSWORD, output)
+
+    def test_public_feed_refuses_wrong_signing_key_before_writing(self):
+        out = self.directory / 'public-feed'
+        arguments = ['feed', '--installer', str(self.installer), '--version', '1.0.0',
+                     '--out', str(out), '--base-url', 'https://example.test/releases/1.0.0',
+                     '--require-pinned-key']
+        code, _, error = self.run_cli(*arguments)
+        self.assertEqual(code, 1)
+        self.assertIn('pinned', error)
+        self.assertFalse(out.exists())
+        with mock.patch.object(feed, 'public_key_from_config', return_value=self.public):
+            self.assertEqual(self.run_cli(*arguments)[0], 0)
 
     def test_missing_key_is_reported(self):
         with mock.patch.object(feed, 'DEFAULT_KEY_PATH', self.directory / 'none.key'), \

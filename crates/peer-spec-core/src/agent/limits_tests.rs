@@ -43,7 +43,7 @@ fn failed(account: Option<&str>) -> LimitsReadOutcome {
         account: account.map(str::to_owned),
         result: Err(LimitsFailure::new(
             LimitsFailureKind::ProviderFailed,
-            "Codex setup timed out waiting for account/rateLimits/read after 15 seconds.",
+            "ChatGPT setup timed out waiting for account/rateLimits/read after 15 seconds.",
         )),
     }
 }

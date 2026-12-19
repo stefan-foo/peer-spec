@@ -113,7 +113,7 @@ pub(in crate::agent) fn open(
     let configuration = &choice::with_offered_effort(target.configuration.clone(), &models)?;
     let image_input = selected_image_input(&models, &configuration.model);
     if target.contract.images && image_input == InputSupport::Unsupported {
-        return Err(images_unreadable("The selected Codex model"));
+        return Err(images_unreadable("The selected ChatGPT model"));
     }
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;

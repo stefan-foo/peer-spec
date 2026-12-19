@@ -524,7 +524,7 @@ pub(super) fn save_mode(
 /// file holds only provider settings).
 fn write_settings(store: &Store, settings: &ProviderSettings) -> Result<(), WorkbenchError> {
     let mut body = String::from(
-        "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\n",
+        "# PeerSpec user settings. Other sections may be added without changing provider settings.\n\n[provider]\n",
     );
     if let Some(model) = &settings.default_model {
         body.push_str(&format!(
@@ -1070,7 +1070,7 @@ pub(crate) fn recover(store: &Store) -> Result<RunRecovery, WorkbenchError> {
                 conversation_id,
                 specification_id,
                 diagnostic: format!(
-                    "This agent run could not be recovered: {error}. It is left as stored and recovery is retried when Peer Spec restarts."
+                    "This agent run could not be recovered: {error}. It is left as stored and recovery is retried when PeerSpec restarts."
                 ),
             }),
         }
@@ -1482,7 +1482,7 @@ access = \"full_access\"
         assert_eq!(settings(store).unwrap(), expected);
         assert_eq!(
             fixture.source(),
-            "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n\
+            "# PeerSpec user settings. Other sections may be added without changing provider settings.\n\n\
              [provider]\nmodel_provider = \"codex\"\nmodel = \"gpt-6-astra\"\nreasoning_effort = \"high\"\ndebug_diagnostics = true\n\n\
              [provider.codex]\nenabled = true\nexecutable_path = \"/fixture/codex\"\nmcp_servers_enabled = false\nplugins_enabled = true\nskills_enabled = false\nweb = false\nmode = \"ask\"\n\n\
              [provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\nweb = true\nmode = \"auto_review\"\n\n\

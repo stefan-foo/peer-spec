@@ -80,11 +80,11 @@ export function quitWarning(report: ShutdownReport, purpose: QuitPurpose = "quit
     );
   }
   const stopsAgents = report.requires_agent_stop;
-  const subject = purpose === "update" ? "Installing the update quits Peer Spec and" : "Quitting";
+  const subject = purpose === "update" ? "Installing the update quits PeerSpec and" : "Quitting";
   const action = purpose === "update" ? "update" : "quit";
   return {
     stopsAgents,
-    title: stopsAgents ? "Agent sessions are still working." : "Peer Spec is still working.",
+    title: stopsAgents ? "Agent sessions are still working." : "PeerSpec is still working.",
     message: stopsAgents
       ? `${subject} stops the active sessions. Your discussions and saved work will remain available.`
       : `${subject} interrupts the work below. Your discussions and saved work will remain available.`,
@@ -262,7 +262,7 @@ export class QuitFlow {
           kind: "failed",
           failure: {
             title: "The update could not be installed.",
-            message: `${outcome.message} Peer Spec closed its data folder and needs to quit.`,
+            message: `${outcome.message} PeerSpec closed its data folder and needs to quit.`,
             mayQuitAnyway: true,
             mayKeepWorking: false,
           },
@@ -274,7 +274,7 @@ export class QuitFlow {
         failure: {
           title: installing
             ? "The update could not be installed."
-            : "Peer Spec could not finish closing its data folder.",
+            : "PeerSpec could not finish closing its data folder.",
           message: `${describeFailure(error)} Quitting releases the folder.`,
           mayQuitAnyway: true,
           mayKeepWorking: true,

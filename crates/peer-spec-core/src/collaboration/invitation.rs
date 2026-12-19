@@ -66,7 +66,7 @@ pub enum InvitationError {
 impl fmt::Display for InvitationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::Malformed => "this is not a Peer Spec invitation",
+            Self::Malformed => "this is not a PeerSpec invitation",
             Self::UnsupportedVersion => "the invitation was made by an incompatible version",
             Self::Endpoints => "the invitation has no usable address",
             Self::Expired => "the invitation has expired",

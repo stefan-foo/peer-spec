@@ -16,7 +16,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 /// The `mcpServers` of `session/new` and `session/load`: each extension server as an ACP stdio
-/// server (SPEC-031 §5), with bridge variables only for hosted sessions, and Peer Spec's own tools as an `http` server
+/// server (SPEC-031 §5), with bridge variables only for hosted sessions, and PeerSpec's own tools as an `http` server
 /// with its bearer token (SPEC-035 D7); empty without either.
 pub(in crate::agent) fn session_servers(servers: &[McpServer]) -> Value {
     Value::Array(
@@ -69,7 +69,19 @@ impl Client {
             provider,
             images: InputSupport::Unknown,
         };
-        let initialized = client.request("initialize", json!({"protocolVersion":1,"clientInfo":{"name":"Peer Spec","version":env!("CARGO_PKG_VERSION")},"clientCapabilities":{}}), cancellation)?;
+        let initialized = client.request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientInfo": {
+                    "name": "Peer Spec",
+                    "title": "PeerSpec",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "clientCapabilities": {}
+            }),
+            cancellation,
+        )?;
         if initialized["protocolVersion"] != 1
             || initialized["agentCapabilities"]["loadSession"] != true
         {
@@ -245,7 +257,7 @@ impl Client {
         if frame.get("method").is_some()
             && let Some(id) = frame.get("id")
         {
-            self.process.send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Peer Spec does not offer this client operation."}}), &Cancellation::new())?;
+            self.process.send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"PeerSpec does not offer this client operation."}}), &Cancellation::new())?;
         }
         Ok(())
     }

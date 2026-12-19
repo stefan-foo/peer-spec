@@ -560,7 +560,8 @@ impl Workbench {
                     || matches!(error, WorkbenchError::Conflict(_))
                         && tx.query_row(
                             &format!("SELECT {DISCUSSION_BUSY} FROM editing_jobs j WHERE j.id=?1"),
-                            [&job.job_id], |row| row.get::<_, bool>(0),
+                            [&job.job_id],
+                            |row| row.get::<_, bool>(0),
                         )?)
             {
                 tx.execute(
@@ -673,10 +674,15 @@ pub(super) fn claim_head(
         .retain(|j| j.mode != EditingMode::ParallelSessions || j.state == EditingJobState::Queued);
     let mut personal_asks_waiting = false;
     if view.effective_mode != EditingMode::ParallelSessions {
-        let asks = tx.prepare(&format!("SELECT j.id, {DISCUSSION_BUSY} FROM editing_jobs j
+        let asks = tx
+            .prepare(&format!(
+                "SELECT j.id, {DISCUSSION_BUSY} FROM editing_jobs j
             WHERE j.specification_id=?1 AND j.state='Queued' AND {PERSONAL_CAPACITY_ASK}
-            ORDER BY j.ordinal"))?
-            .query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
+            ORDER BY j.ordinal"
+            ))?
+            .query_map([id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         if let Some((ask, _)) = asks.iter().find(|(_, busy)| !busy)
             && let Some(job) = view.jobs.iter().find(|job| &job.job_id == ask)
@@ -685,7 +691,8 @@ pub(super) fn claim_head(
         }
         // Personal asks with a busy conversation do not hold the ordered editing head.
         personal_asks_waiting = !asks.is_empty();
-        view.jobs.retain(|job| !asks.iter().any(|(ask, _)| &job.job_id == ask));
+        view.jobs
+            .retain(|job| !asks.iter().any(|(ask, _)| &job.job_id == ask));
     }
     for job in &mut view.jobs {
         if job.state == EditingJobState::Running
@@ -702,9 +709,10 @@ pub(super) fn claim_head(
             }
             let settled = settlement(state, job)?;
             if settled != job.state {
-                tx.execute(
-                    "UPDATE editing_jobs SET state=?2,version=version+1 WHERE id=?1",
+                job.version = tx.query_row(
+                    "UPDATE editing_jobs SET state=?2,version=version+1 WHERE id=?1 RETURNING version",
                     params![job.job_id, encoded(&settled)?],
+                    |row| row.get(0),
                 )?;
                 bump_revision(&tx, id)?;
             }
@@ -726,6 +734,20 @@ pub(super) fn claim_head(
                 "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                 params![job.job_id, serde_json::to_string(&receipt)?],
             )?;
+            // Only a refusal before delivery is safe to repeat. The ordinary
+            // dispatch path rotates the unusable discussion or worker context.
+            if settled == EditingJobState::Failed
+                && job.run.failure_kind == Some(crate::agent::RunFailureKind::ContextRefused)
+                && job.mode == view.effective_mode
+                && !view.mode_change_pending
+                && crate::agent::retries::can_repeat_action(&tx, &job.run)?
+            {
+                let retry = Workbench::retry_refused_job(state, &tx, job)?;
+                tx.commit()?;
+                persistence::publish_run(state, &job.job_id)?;
+                persistence::publish_run(state, &retry)?;
+                return Ok(HeadClaim::Wait);
+            }
             // A failure, a question or a recovery pauses the queue; a rejected result (the
             // person's own decision) and a stopped request (Stop, Quit) let the next one start.
             if let Some(reason) = settled.pause_reason() {
@@ -773,7 +795,11 @@ pub(super) fn claim_head(
     }) else {
         tx.commit()?;
         settle_mode_transition(&state.store, id)?;
-        return Ok(if personal_asks_waiting { HeadClaim::Wait } else { HeadClaim::Idle });
+        return Ok(if personal_asks_waiting {
+            HeadClaim::Wait
+        } else {
+            HeadClaim::Idle
+        });
     };
     claim_job(state, tx, compactions, id, &view, job, false)
 }
@@ -857,13 +883,16 @@ fn claim_job(
         return Ok(HeadClaim::Wait);
     }
     let (count, busy): (i64, bool) = tx.query_row(
-        &format!("SELECT (SELECT COUNT(*) FROM agent_reservations),
+        &format!(
+            "SELECT (SELECT COUNT(*) FROM agent_reservations),
             {DISCUSSION_BUSY} OR (j.mode!='ParallelSessions' AND EXISTS(
                 SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id
                 WHERE r.specification_id=j.specification_id
                 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit'))
-            FROM editing_jobs j WHERE j.id=?1"),
-        [&job.job_id], |row| Ok((row.get(0)?, row.get(1)?)),
+            FROM editing_jobs j WHERE j.id=?1"
+        ),
+        [&job.job_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if count >= crate::agent::AGENT_CAPACITY || busy {
         tx.commit()?;
@@ -871,7 +900,11 @@ fn claim_job(
     }
     // Round-robin eligible specification heads; blocked review/recovery heads do not take turns.
     // A job waiting for review whose revision is pending does not hold its head (REQ-102.8).
-    if !personal_ask && first_ready_specification(&tx)?.as_deref().is_some_and(|first| first != id) {
+    if !personal_ask
+        && first_ready_specification(&tx)?
+            .as_deref()
+            .is_some_and(|first| first != id)
+    {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
     }

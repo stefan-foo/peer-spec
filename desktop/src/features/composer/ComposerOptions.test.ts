@@ -327,7 +327,7 @@ describe("composer model control", () => {
       groups.map(
         (group) => document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
       ),
-    ).toEqual(["Codex", "Claude Code"]);
+    ).toEqual(["ChatGPT", "Claude Code"]);
     expect(
       [...(groups[0]?.querySelectorAll('[role="menuitemradio"]') ?? [])].map((n) => n.textContent),
     ).toEqual(["Astra", "Borealis"]);

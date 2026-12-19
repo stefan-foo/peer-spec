@@ -416,7 +416,7 @@ fn is_settled(journal: Journal<'_>, root: &File, operation: &OperationRow) -> bo
 /// The detail of a settled change whose entry could not be appended.
 fn not_in_history(relative_path: &str, error: &WorkbenchError) -> String {
     format!(
-        "{relative_path} holds the change, but it could not be added to Version history: {error}. It is added when Peer Spec starts again."
+        "{relative_path} holds the change, but it could not be added to Version history: {error}. It is added when PeerSpec starts again."
     )
 }
 

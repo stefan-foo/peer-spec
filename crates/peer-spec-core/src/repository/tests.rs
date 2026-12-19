@@ -948,8 +948,12 @@ fn repository_branch_preview_lists_folders_with_any_file() {
     let f = Fixture::new();
     git(&f.repo, &["switch", "-c", "feature/data"]);
     std::fs::create_dir_all(f.repo.join(".specs/data-only")).unwrap();
-    std::fs::write(f.repo.join(".specs/data-only/table.csv"), "a,b
-").unwrap();
+    std::fs::write(
+        f.repo.join(".specs/data-only/table.csv"),
+        "a,b
+",
+    )
+    .unwrap();
     std::fs::create_dir_all(f.repo.join(".specs/tools-only/node_modules")).unwrap();
     std::fs::write(
         f.repo.join(".specs/tools-only/node_modules/package.json"),
@@ -961,7 +965,11 @@ fn repository_branch_preview_lists_folders_with_any_file() {
     git(&f.repo, &["switch", "main"]);
     let preview = f
         .app()
-        .repository_branch_preview(&f.project_id, "refs/heads/feature/data", &Cancellation::new())
+        .repository_branch_preview(
+            &f.project_id,
+            "refs/heads/feature/data",
+            &Cancellation::new(),
+        )
         .unwrap();
     assert_eq!(
         preview.relative_paths,

@@ -14,14 +14,15 @@ import {
   PANEL,
   PANEL_THREAD,
   pinDiscussionsPanel,
+  selectedFileTab,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
 export const name = "context-refusal";
 export const description =
-  "a turn refused because the session's permission settings changed is retried on its own in a new session: the answer arrives with no failed work line or Start new session, and switching the settings back is answered the same way; screenshots";
+  "a turn refused because the session's permission settings changed is retried on its own in a new session: the answer arrives without a failed work line, its Design link opens the whole document, and switching the settings back also succeeds";
 
-const ANSWER = "Answer in the session";
+const ANSWER = "Answer in the session. [Design](design.md)";
 const QUESTION = "Question before the refusal";
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
 const FAILED = ".discussion-work.is-failed";
@@ -72,14 +73,20 @@ export async function run(app) {
   await window.waitUntil("the discussion row", async () => window.evaluate(`!![...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)}))`), { timeout: 60_000 });
   await window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)})).click()`);
   await window.waitUntil(
-    "the transcript with both answers",
-    async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `document.body.textContent.split(${JSON.stringify(ANSWER)}).length - 1 >= 2`).catch(() => false),
+    "both agent answers with clickable whole-file links",
+    async () => window.evaluateInFrame(TRANSCRIPT_FRAME, `
+      [...document.querySelectorAll('a[data-ps-citation="design.md"]')]
+        .filter(link => link.textContent === "Design").length === 2
+    `).catch(() => false),
     { timeout: 60_000 },
   );
   await new Promise((resolve) => setTimeout(resolve, 300));
   await window.screenshot("01-new-session");
   const failedLine = await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelector(${JSON.stringify(FAILED)}) !== null`);
   if (failedLine) throw new StepFailure("The transcript still shows a failed work line for the refused turn.");
+
+  await window.evaluateInFrame(TRANSCRIPT_FRAME, `document.querySelectorAll('a[data-ps-citation="design.md"]')[1].click()`);
+  await window.waitUntil("the linked Design document", async () => (await selectedFileTab(window)) === "Design");
 
   // Back under the settings the first session used: refused by the new session, answered the same way.
   await askAgain(window, turn.conversation_id, "A question under the first settings", CHOICE);

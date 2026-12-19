@@ -53,7 +53,7 @@ describe("extension commands", () => {
       { name: "/other:design", note: "Other extension" },
     ]);
     const builtin = commandSource(null).items("design")[0];
-    expect(builtin && itemPresentation(builtin)).toMatchObject({ name: "/design", note: "Peer Spec" });
+    expect(builtin && itemPresentation(builtin)).toMatchObject({ name: "/design", note: "PeerSpec" });
     expect(extensionCommandItems([flow, other], "event-demo:")).toEqual([items[0]]);
   });
 

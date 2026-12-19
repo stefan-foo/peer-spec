@@ -1,5 +1,5 @@
 //! The Claude Code provider (SPEC-010): Anthropic's headless CLI, installed and signed in by the
-//! user, driven with newline-delimited JSON on stdio (E2). Peer Spec never bundles, installs,
+//! user, driven with newline-delimited JSON on stdio (E2). PeerSpec never bundles, installs,
 //! updates or signs in to it (REQ-063.3, REQ-064).
 //!
 //! Increment 1 (E13) runs Ask and Request edit turns that return the shared structured output,

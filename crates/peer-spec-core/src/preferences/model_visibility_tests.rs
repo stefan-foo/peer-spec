@@ -91,6 +91,24 @@ fn old_file_upgrade_intersects_each_model_and_retains_its_first_supported_level(
 }
 
 #[test]
+fn phone_picker_read_only_does_not_upgrade_visibility_or_repair_defaults() {
+    let fixture = Fixture::new();
+    let visibility_path = fixture.root.join("model-visibility.json");
+    let legacy =
+        r#"{"shown_models":[{"provider":"codex","model_id":"b"}],"shown_reasoning_efforts":null}"#;
+    std::fs::write(&visibility_path, legacy).unwrap();
+    let defaults_path = fixture.root.join("inline-chat-defaults.json");
+    let saved_default = serde_json::to_vec(&pair("a", "high")).unwrap();
+    std::fs::write(&defaults_path, &saved_default).unwrap();
+
+    let picker = fixture.app.model_picker_state_read_only().unwrap();
+    assert_eq!(picker.models.len(), 1);
+    assert_eq!(picker.models[0].id, "b");
+    assert_eq!(std::fs::read_to_string(visibility_path).unwrap(), legacy);
+    assert_eq!(std::fs::read(defaults_path).unwrap(), saved_default);
+}
+
+#[test]
 fn per_model_visibility_enforces_supported_nonempty_choices_and_provider_identity() {
     let fixture = Fixture::new();
     fixture
@@ -581,6 +599,33 @@ fn unknown_defaults_stay_explicit_until_their_choice_is_hidden() {
     assert_eq!(
         fixture.app.effective_diagram_repair_defaults().unwrap(),
         Some(pair("unknown", "high"))
+    );
+}
+
+#[test]
+fn hidden_historical_antigravity_default_is_preserved_when_other_models_change() {
+    let fixture = Fixture::new();
+    let selection = InlineChatDefaults {
+        model: ModelRef {
+            provider: ProviderKind::Antigravity,
+            model_id: "gemini".into(),
+        },
+        reasoning_effort: "high".into(),
+    };
+    let defaults_path = fixture.root.join("inline-chat-defaults.json");
+    std::fs::write(&defaults_path, serde_json::to_vec(&selection).unwrap()).unwrap();
+    std::fs::write(
+        fixture.root.join("model-visibility.json"),
+        r#"{"hidden_models":[{"provider":"antigravity","model_id":"gemini"}],"model_reasoning":[]}"#,
+    )
+    .unwrap();
+    fixture
+        .app
+        .toggle_model_visibility(ModelRef::codex("a"), None, false)
+        .unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(selection)
     );
 }
 

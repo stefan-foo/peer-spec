@@ -289,13 +289,13 @@ def run_tree(command: list[str], cwd: Path, env: dict[str, str], timeout: float)
 
 # P7: Git neutralisation (design §6, REQ-055.1-2, 055.7, D32, SCN-171, SCN-228) ------------------
 #
-# D32 (2026-10-05): repositories Peer Spec opens are the user's own and trusted; Peer Spec keeps only
+# D32 (2026-10-05): repositories PeerSpec opens are the user's own and trusted; PeerSpec keeps only
 # cheap defaults, and P7 proves only those. Phases:
 #   1. Marker self-test: each marker records itself the way Git runs such a value.
-#   2. Control pairs, one isolated fixture per kept protection: the exact Peer Spec operation runs
+#   2. Control pairs, one isolated fixture per kept protection: the exact PeerSpec operation runs
 #      once WITHOUT the policy (its marker must run) and once under `GitPolicy` (a repository program
 #      must not run; a user-level program, such as a system filter or a global helper, must still run).
-#   3. One hostile fixture combining every kept key: each operation Peer Spec issues (argv from
+#   3. One hostile fixture combining every kept key: each operation PeerSpec issues (argv from
 #      `repository.rs` and `repository/deletion.rs`) runs unflagged, then under `GitPolicy`.
 
 APP_ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
@@ -459,7 +459,7 @@ class GitPolicy:
     def command(args: list[str]) -> list[str]:
         """`-c remote.<n>.uploadpack=` cannot replace a repository value (Git keeps the first), the
         `--upload-pack` option can; `--no-recurse-submodules` keeps a fetch from running a
-        submodule's own upload-pack. Peer Spec never pushes, so `receivepack` is never consulted."""
+        submodule's own upload-pack. PeerSpec never pushes, so `receivepack` is never consulted."""
         if args and args[0] == "fetch":
             return ["fetch", "--upload-pack=git-upload-pack", "--no-recurse-submodules", *args[1:]]
         return args
@@ -794,7 +794,7 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
     run.pair("`url.<base>.insteadOf` rewriting to `ext::` via `fetch ext2`", ext,
              lambda t: ["fetch", "ext2", "--prune", "--no-tags"], passive=False, control_requires={"ext-insteadof"}, policy_succeeds=False)
 
-    # ---- Phase 3: one hostile fixture, every operation Peer Spec issues ----
+    # ---- Phase 3: one hostile fixture, every operation PeerSpec issues ----
     hostile_upstream = root / "hostile-upstream.git"
     run.setup("hostile upstream", ["init", "-q", "--bare", str(hostile_upstream)], root)
     hostile = run.new_repo("hostile", {"notes.md": "# Notes\n", "data.bin": "bin\n", "file.eq": "eq\n", "file.inc": "inc\n",
@@ -870,7 +870,7 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
     passive_hits = len(AuthServer.hits)
     report.check("Phase 3 passive operations: requests to the fixture's HTTP remote", "none (inspection makes no network connection)",
                  f"{passive_hits} request(s)", passive_hits == 0)
-    # Guard demonstration (not a Peer Spec operation): a network command on the same fixture
+    # Guard demonstration (not a PeerSpec operation): a network command on the same fixture
     # connects without the policy and is refused by `protocol.allow=never` under it.
     env = policy.environment(home, passive=True)
     AuthServer.hits.clear()
@@ -936,14 +936,14 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
                  f"assigned: {TREE_OWNERSHIP.assigned}; fallbacks: {len(TREE_OWNERSHIP.fallbacks)}"
                  + (f" ({'; '.join(TREE_OWNERSHIP.fallbacks[:3])})" if TREE_OWNERSHIP.fallbacks else ""), True)
     for key, reason in [
-        ("`diff.<n>.textconv`, `diff.<n>.command`, `diff.external`", "Peer Spec runs no diff, log -p or show"),
-        ("`merge.<n>.driver`", "Peer Spec never merges (switch without `-m`)"),
-        ("`gpg.program`, `gpg.ssh.program`", "Peer Spec never signs or verifies signatures"),
-        ("`core.editor`", "Peer Spec runs no interactive commit or rebase"),
-        ("`remote.<n>.receivepack`", "Peer Spec never pushes"),
-        ("`core.pager`", "Git starts no pager when stdout is a pipe; Peer Spec always pipes (`core.pager=cat` kept as a cheap default). Set in the hostile fixture; no row ran it"),
+        ("`diff.<n>.textconv`, `diff.<n>.command`, `diff.external`", "PeerSpec runs no diff, log -p or show"),
+        ("`merge.<n>.driver`", "PeerSpec never merges (switch without `-m`)"),
+        ("`gpg.program`, `gpg.ssh.program`", "PeerSpec never signs or verifies signatures"),
+        ("`core.editor`", "PeerSpec runs no interactive commit or rebase"),
+        ("`remote.<n>.receivepack`", "PeerSpec never pushes"),
+        ("`core.pager`", "Git starts no pager when stdout is a pipe; PeerSpec always pipes (`core.pager=cat` kept as a cheap default). Set in the hostile fixture; no row ran it"),
     ]:
-        report.check(f"Not reached by any Peer Spec operation: {key}", "no control (not claimed neutralised)", reason, True)
+        report.check(f"Not reached by any PeerSpec operation: {key}", "no control (not claimed neutralised)", reason, True)
     for item in [
         "a submodule's own filters during `status` (dirty-submodule detection and the delete guard keep working)",
         "`includeIf` targets that apply only in another worktree or on another branch (run by `worktree add`)",
@@ -955,7 +955,7 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
 
     report.steps = [
         "Phase 1: run each marker the way Git runs such a value (via `sh -c` or as a script) and require that it records itself.",
-        "Phase 2: one fixture per kept protection. The exact Peer Spec operation runs once WITHOUT the policy and must run the repository's marker (Control row), "
+        "Phase 2: one fixture per kept protection. The exact PeerSpec operation runs once WITHOUT the policy and must run the repository's marker (Control row), "
         "then under `GitPolicy` (Policy row): no repository program may run, and the system-scope LFS-style driver must still run.",
         "Phase 3: one hostile fixture sets every kept key (process, dotted `d.d`, `=`-named `a=b` and `include.path` drivers, fsmonitor, hooks, pager, uploadpack, "
         "`git://` with `core.gitProxy`, `ext::`, and the repository's own `protocol.git.allow=always`/`protocol.ext.allow=always`) plus an HTTP remote. Every operation in `repository.rs` and "
@@ -975,7 +975,7 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
         "repository's own; they are not tested here. Passive inspection makes no network connection and shows no prompts (`GIT_TERMINAL_PROMPT=0`, "
         "`GCM_INTERACTIVE=never`). A repository's own `protocol.<name>.allow=always` outranks `-c protocol.allow=never` (shown above), so the policy also sets "
         "`protocol.<name>.allow=never` for `file`, `http`, `https`, `ssh` and every `protocol.*.allow` key found in configuration.",
-        "`fetch --all` honours `--upload-pack` with a single remote (fetched in-process) and drops it with two or more (one child fetch per remote, shown above); Peer Spec fetches each remote by name.",
+        "`fetch --all` honours `--upload-pack` with a single remote (fetched in-process) and drops it with two or more (one child fetch per remote, shown above); PeerSpec fetches each remote by name.",
         "Harness process ownership: on Windows each run is created suspended, assigned to a kill-on-close Job Object through `Popen`'s own handle, then resumed (`NtResumeProcess`; T1.17 "
         "should use `ResumeThread` on the primary thread). On POSIX the harness uses a new session and `killpg`; a descendant that calls `setsid()` escapes it (not exercised here).",
         "`--no-optional-locks` is a global option and must precede the subcommand (`git --no-optional-locks status`); `status --no-optional-locks` is rejected.",
@@ -988,7 +988,7 @@ def _p7_body(run: P7Run, git_version: str, out: Path) -> int:
     ]
     report.decision = (
         "Passed: every kept D32 protection has a firing control on its own fixture and on the hostile fixture, and under `GitPolicy` no repository program ran for any "
-        "operation Peer Spec issues, while the system-scope LFS-style driver still ran, and passive inspection made no network connection. "
+        "operation PeerSpec issues, while the system-scope LFS-style driver still ran, and passive inspection made no network connection. "
         "REQ-055.1 as revised by D32/D33 holds on this Git version. The Git 2.36 run stays open."
         if report.passed else
         "Failed: see the rows marked **no**. A Control row that fails means the key was not reached (the matching Policy row proves nothing); a Policy row that fails means a "
@@ -1252,7 +1252,7 @@ def proof_p8(out: Path) -> int:
         return 2
 
     report.steps = [
-        f"Enumerate candidates in the design §5.5 order without a shell for target triple `{target_triple()}`: saved path (none: no Peer Spec settings on this host), `CODEX_INSTALL_DIR`, "
+        f"Enumerate candidates in the design §5.5 order without a shell for target triple `{target_triple()}`: saved path (none: no PeerSpec settings on this host), `CODEX_INSTALL_DIR`, "
         "official installer locations (MSIX packages newest first), `PATH` (absolute entries, quotes stripped; on Windows only `.exe`), then npm package layouts resolved from "
         "`@openai/codex/package.json` `optionalDependencies` to `vendor/<triple>/bin/`.",
         "For each existing candidate: classify it by header bytes only, including the PE machine type (x64 vs arm64) against the target; record the identity (size, mtime, SHA-256); "
@@ -1381,7 +1381,7 @@ def proof_p2(codex: Path | None, out: Path, modes: list[str], handshake_only: bo
         f"Create `{root}` under the user profile with an owner-only access list (like `~/.peerspec`, REQ-073.2): a repository, capture, scratch and an outside folder, "
         "and fake credential files in `home/.ssh` and `home/.aws`.",
         "For each Codex Windows sandbox mode, start `codex app-server --stdio` with the `peer-ask` permission profile used by the core (`:root` and `:minimal` read, repository and "
-        "capture read, scratch write, network off) plus `deny` entries for the fake credential folders, and the mode in `windows.sandbox`. Peer Spec never runs Codex's sandbox setup (D14).",
+        "capture read, scratch write, network off) plus `deny` entries for the fake credential folders, and the mode in `windows.sandbox`. PeerSpec never runs Codex's sandbox setup (D14).",
         "Through `command/exec` with `permissionProfile = peer-ask`: read a repository file, read each fake credential file, write into scratch and into the outside folder, "
         "and connect to a listener on 127.0.0.1 opened by the proof.",
     ]

@@ -1,4 +1,4 @@
-//! Installs explicitly approved extension packages into an existing Peer Spec workbench.
+//! Installs explicitly approved extension packages into an existing PeerSpec workbench.
 //!
 //! This binary owns argument validation and orchestration only; package validation, registry
 //! persistence, and directory locking remain in the core's [`Workbench`] APIs.
@@ -7,7 +7,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "Peer Spec extension installer\n\
+const HELP: &str = "PeerSpec extension installer\n\
 \n\
 Usage: peer-spec-install-extensions --data-directory <absolute-existing-directory> \\\n  --package <absolute-zip> <trusted-lowercase-sha256> [--package <absolute-zip> <sha256> ...]\n\
 \n\
@@ -108,7 +108,7 @@ fn install(
     let directory = directory
         .to_str()
         .ok_or_else(|| invalid("data directory path is not valid Unicode"))?;
-    let workbench = Workbench::open(Some(directory), "Peer Spec extension installer")?;
+    let workbench = Workbench::open(Some(directory), "PeerSpec extension installer")?;
 
     // Inspect every package and verify each caller-supplied checksum before the first write.
     for package in packages {

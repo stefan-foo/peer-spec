@@ -3,7 +3,7 @@
 //! design's own context instead of as unstyled snippets.
 //!
 //! The agent writes only the option's HTML fragment (with its own `<style>` when it needs one);
-//! Peer Spec supplies the rest from the design the request's first place is on: the text of its
+//! PeerSpec supplies the rest from the design the request's first place is on: the text of its
 //! stylesheets in document order (its inline `<style>` elements and the local stylesheets it
 //! links, read as its design view serves them), the classes of its `html` and `body`, and the
 //! place's size in CSS pixels (its box as the frame measured it, else the request's viewport).

@@ -77,7 +77,7 @@ export function StartupGate({ children }: { children: (appearance: AppearanceMod
       )}
       {quitFailure !== null && (
         <div className="startup-gate-notice">
-          <InlineNotice title="Peer Spec could not finish closing its data folder.">
+          <InlineNotice title="PeerSpec could not finish closing its data folder.">
             {quitFailure}
           </InlineNotice>
         </div>

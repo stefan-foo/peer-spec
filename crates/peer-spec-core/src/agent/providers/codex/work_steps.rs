@@ -562,7 +562,7 @@ mod tests {
                 Kind::ViewedImage
             ]
         );
-        // Peer Spec's own look is labelled with the screen it named, which joins its picture.
+        // PeerSpec's own look is labelled with the screen it named, which joins its picture.
         assert_eq!(steps[9].label, "designs/home.html");
         assert_eq!(steps[9].detail, None);
         assert_eq!(steps[7].label, "agent protocol");

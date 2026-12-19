@@ -139,7 +139,7 @@ fn stderr_echo_redacts_and_flattens_application_events() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(
         stderr.trim_end(),
-        "Peer Spec (test): retry Bearer [redacted]"
+        "PeerSpec (test): retry Bearer [redacted]"
     );
 }
 

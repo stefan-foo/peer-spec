@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="phone_text">#202124</color>
+    <color name="phone_text_secondary">#575962</color>
+    <color name="phone_accent">#375F9D</color>
+    <color name="phone_accent_surface">#E0E9FA</color>
+    <color name="phone_pill">#DFE1E6</color>
+</resources>

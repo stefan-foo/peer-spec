@@ -100,7 +100,7 @@ function pickerOf(...rows: ModelVisibilityRow[]): ModelPickerState {
 function status(provider: ProviderKind, overrides: Partial<ProviderStatus> = {}): ProviderStatus {
   return {
     provider,
-    display_name: provider === "codex" ? "Codex" : "Claude Code",
+    display_name: provider === "codex" ? "ChatGPT" : "Claude Code",
     enabled: true,
     executable_path: null,
     version: null,
@@ -158,7 +158,7 @@ describe("Models table groups", () => {
     ]);
     expect(headings(view.container)).toEqual([
       "Claude Code 2 of 2 shown Hide all",
-      "Codex 1 of 2 shown Show all",
+      "ChatGPT 1 of 2 shown Show all",
     ]);
     view.unmount();
   });
@@ -178,7 +178,7 @@ describe("Models table groups", () => {
 
     const again = mountTable(picker, providers);
     await settle();
-    expect(disclosure(again.container, "Codex").getAttribute("aria-expanded")).toBe("true");
+    expect(disclosure(again.container, "ChatGPT").getAttribute("aria-expanded")).toBe("true");
     expect(disclosure(again.container, "Claude Code").getAttribute("aria-expanded")).toBe("false");
     const body = query(again.container, '[aria-label="Claude Code models"]').parentElement;
     expect(body?.hidden).toBe(true);
@@ -193,7 +193,7 @@ describe("Models table groups", () => {
       vi.fn(),
       onSaved,
     );
-    click(query(view.container, 'button[aria-label="Show all Codex models"]'));
+    click(query(view.container, 'button[aria-label="Show all ChatGPT models"]'));
     await settle();
     expect(setProviderModelsShown).toHaveBeenCalledExactlyOnceWith("codex", true);
     expect(onSaved).toHaveBeenCalledOnce();
@@ -231,7 +231,7 @@ describe("Models table groups", () => {
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Keep at least one model shown");
     // The group with nothing shown can still show its models.
     expect(
-      query(view.container, 'button[aria-label="Show all Codex models"]').getAttribute("aria-disabled"),
+      query(view.container, 'button[aria-label="Show all ChatGPT models"]').getAttribute("aria-disabled"),
     ).toBeNull();
     view.unmount();
     vi.useRealTimers();
@@ -244,7 +244,7 @@ describe("Models table groups", () => {
       [status("codex"), status("claude", { enabled: false, state: "Disabled" })],
       onOpenProvider,
     );
-    expect(headings(view.container)).toEqual(["Codex 1 of 1 shown Hide all", "Claude Code Off Providers"]);
+    expect(headings(view.container)).toEqual(["ChatGPT 1 of 1 shown Hide all", "Claude Code Off Providers"]);
     expect(view.container.querySelectorAll('[role="table"]')).toHaveLength(1);
     expect(view.container.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
     click(query(view.container, 'button[aria-label="Open Claude Code in Providers"]'));

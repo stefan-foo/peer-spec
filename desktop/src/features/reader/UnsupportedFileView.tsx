@@ -20,7 +20,7 @@ export function UnsupportedFileView({
         <Icon name="file" size={40} />
       </span>
       <h1 className="reader-selection-title">{document.title}</h1>
-      <p className="reader-selection-detail">Peer Spec can’t preview this file.</p>
+      <p className="reader-selection-detail">PeerSpec can’t preview this file.</p>
       <NativeAppActions specification={specification} document={document} />
     </div>
   );

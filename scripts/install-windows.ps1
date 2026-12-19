@@ -1,13 +1,13 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Reinstalls a verified Peer Spec installer without taking mouse or keyboard focus.
+    Reinstalls a verified PeerSpec installer without taking mouse or keyboard focus.
 .DESCRIPTION
     Requires an existing installation and an installer whose source and checksum the caller
     has already verified. Backs up and verifies the program files, uses NSIS silent mode,
     then compares installed files with the installer. Extensions are opt-in and use the core's
-    headless installer, never direct registry edits. Peer Spec must already be closed safely.
-    Does not build, download, force-close applications, or launch Peer Spec.
+    headless installer, never direct registry edits. PeerSpec must already be closed safely.
+    Does not build, download, force-close applications, or launch PeerSpec.
 #>
 [CmdletBinding()]
 param(
@@ -46,10 +46,10 @@ function Assert-SameFiles([string] $Source, [string] $Destination) {
 
 function Assert-Idle {
     if (Get-Process -Name 'peer-spec-desktop' -ErrorAction SilentlyContinue) {
-        throw 'Peer Spec is running. Quit it normally after saving work, then rerun this command.'
+        throw 'PeerSpec is running. Quit it normally after saving work, then rerun this command.'
     }
-    if (Get-Process | Where-Object { $_.ProcessName -like 'Peer Spec_*setup*' }) {
-        throw 'A Peer Spec installer is already running. Finish it before starting a background install.'
+    if (Get-Process | Where-Object { $_.ProcessName -match '^Peer ?Spec_.*setup' }) {
+        throw 'A PeerSpec installer is already running. Finish it before starting a background install.'
     }
 }
 
@@ -57,7 +57,7 @@ $Installer = Absolute-Path $Installer 'Installer'
 $InstallDirectory = Absolute-Path $InstallDirectory 'InstallDirectory'
 Assert-Checksum $Installer $InstallerSha256
 if (-not (Test-Path -LiteralPath (Join-Path $InstallDirectory 'peer-spec-desktop.exe') -PathType Leaf)) {
-    throw 'The destination is not an existing Peer Spec installation.'
+    throw 'The destination is not an existing PeerSpec installation.'
 }
 if ($PluginPackage.Count -ne $PluginSha256.Count) { throw 'Each extension package needs one matching SHA-256.' }
 if ($PluginPackage.Count -gt 0) {

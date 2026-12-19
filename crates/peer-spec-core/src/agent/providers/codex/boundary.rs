@@ -464,7 +464,7 @@ mod project_write_tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// A project turn turns Codex's own project instructions off, since Peer Spec sends the
+    /// A project turn turns Codex's own project instructions off, since PeerSpec sends the
     /// repository's instruction files itself; a private-copy turn keeps them. A project context
     /// bound before they were turned off still resumes.
     #[test]

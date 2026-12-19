@@ -59,7 +59,7 @@ export function ProviderDetails({
   const { provider, enabled } = status;
   const name = status.display_name;
   const view = installStateView(status);
-  const modelSource = modelSourceView(name, status.model_source);
+  const modelSource = modelSourceView(status.provider, status.model_source);
   return (
     <section className="provider-details" aria-label={`${name} details`}>
       <div className="provider-detail-header">

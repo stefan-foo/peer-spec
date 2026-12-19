@@ -20,6 +20,28 @@ purpose = "Rust licence, source, duplicate and RustSec advisory checks (T0.2)"
 approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
+name = "if-addrs"
+ecosystem = "cargo"
+version = "0.15.0"
+class = "shipped"
+license = "MIT OR BSD-3-Clause"
+source = "crates.io, messense/if-addrs, already locked through mdns-sd"
+maintenance = "Published 2026-02-08. See reviews/2026-12-05-phone-access.md for source and checksum verification."
+purpose = "Read the selected IPv4 interface mask to restrict phone access to its subnet."
+approval = "Approved direct use of the existing locked version for desktop pairing."
+
+[[dependency]]
+name = "windows"
+ecosystem = "cargo"
+version = "0.61.3"
+class = "shipped"
+license = "MIT OR Apache-2.0"
+source = "crates.io, Microsoft windows-rs; previously locked through tauri-plugin-opener"
+maintenance = "Microsoft Windows SDK bindings. This release was published 2025-06-12."
+purpose = "Read the current Windows Private network profile and adapter identity for remembered remote control."
+approval = "2026-12-06 approved direct use of the existing version; see reviews/2026-12-06-private-network.md"
+
+[[dependency]]
 name = "windows-sys"
 ecosystem = "cargo"
 version = "0.61.2"
@@ -421,6 +443,17 @@ purpose = "Native folder dialog for Add project from the desktop host (T2.8), in
 approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
+name = "QR Code generator"
+ecosystem = "vendored"
+version = "1.8.0"
+class = "shipped"
+license = "MIT"
+source = "Project Nayuki official Git revision 720f62bddb7226106071d4728c292cb1df519ceb. Source, archive and bundled module verification in supply-chain/reviews/2026-12-06-nayuki-qr.md."
+maintenance = "Project Nayuki, stable tag published April 2022, upstream maintained with later revisions. No transitive dependencies or package scripts."
+purpose = "Offline encoding of public nearby pairing coordinates in desktop Remote control."
+approval = "User approved a vetted offline desktop QR generator, 2026-12-06."
+
+[[dependency]]
 name = "Phosphor Icons (vendored glyph geometry)"
 ecosystem = "vendored"
 version = "2.1.10"
@@ -617,3 +650,25 @@ source = "crates.io; direct dependency of peer-spec-core with default features o
 maintenance = "toml-rs (epage); the standard TOML crate for Rust, used by Cargo"
 purpose = "Parses extension manifests (`plugin.toml`, SPEC-022 D9)"
 approval = "user, SPEC-022 D9, 2026-10-25 (zip and toml crates approved)"
+
+[[dependency]]
+name = "com.google.zxing:core"
+ecosystem = "android-vendored-source"
+version = "3.5.4"
+class = "shipped"
+license = "Apache-2.0"
+source = "Maven Central core-3.5.4-sources.jar, source-matched to zxing/zxing tag f651b0a0375676e47144f73397dddff8868b0e4c; android/vendor/zxing-core-3.5.4-sources.jar; SHA-256 a611e3b63b661aeb2a81b8b4f4bde2daace1e2976adbb37917a674a0019c8fac"
+maintenance = "ZXing authors; Sean Owen released 3.5.4 on 2025-11-11; predecessor 3.5.3 released 2024-01-30"
+purpose = "Offline QR decoding in the Android pairing camera; compiled from reviewed Java source with annotation processing disabled, no Maven binary JAR or transitive dependency"
+approval = "user, Android in-app QR scanner, 2026-12-06; review supply-chain/reviews/2026-12-06-zxing-core.md"
+
+[[dependency]]
+name = "org.jsoup:jsoup"
+ecosystem = "maven"
+version = "1.24.1"
+class = "shipped"
+license = "MIT"
+source = "https://repo.maven.apache.org/maven2/org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar, SHA-256 fabbb4aaf7fb5340aed0613826ecd110427999d765d8e0367cedde2950d7097c, android/vendor/jsoup-1.24.1.jar"
+maintenance = "Jonathan Hedley and contributors, release 2026-11-03, tag commit 5e3c2843106967cba8ac1b12e6f821518fb2f5d2"
+purpose = "Parse and clean in-memory specification HTML for the isolated Android preview"
+approval = "User approved the sandboxed preview and jsoup review on 2026-12-06. See supply-chain/reviews/2026-12-06-jsoup.md."

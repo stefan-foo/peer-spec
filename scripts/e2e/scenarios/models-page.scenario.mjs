@@ -13,7 +13,7 @@ import { installFakeClaude, installFakeProvider } from "./fake-provider.mjs";
 
 export const name = "models-page";
 export const description =
-  "Settings > Models groups Codex and Claude Code with shown counts, a collapse that survives a restart and Show all / Hide all per group; hiding all Codex models but one keeps one shown and the last shown one is refused with a tooltip; the Home picker reflects added and withdrawn models at launch and keeps deliberate hides; light and dark screenshots (needs fake-codex and fake-claude)";
+  "Settings > Models groups ChatGPT and Claude Code with shown counts, a collapse that survives a restart and Show all / Hide all per group; hiding all ChatGPT models but one keeps one shown and the last shown one is refused with a tooltip; the Home picker reflects added and withdrawn models at launch and keeps deliberate hides; light and dark screenshots (needs fake-codex and fake-claude)";
 
 const VIEW = ".settings-view";
 const TABLE = `${VIEW} [aria-label="Models shown in pickers"]`;
@@ -97,8 +97,8 @@ export async function run(app) {
 
   await openModels(app.window);
   let { window: page } = app;
-  await waitForGroups(page, "Codex and Claude Code with every model shown", [
-    { name: "Codex", count: "3 of 3 shown", expanded: "true", toggle: "Hide all" },
+  await waitForGroups(page, "ChatGPT and Claude Code with every model shown", [
+    { name: "ChatGPT", count: "3 of 3 shown", expanded: "true", toggle: "Hide all" },
     { name: "Claude Code", count: "3 of 3 shown", expanded: "true", toggle: "Hide all" },
   ]);
   await page.screenshot("01-both-groups");
@@ -106,7 +106,7 @@ export async function run(app) {
   // Collapsing Claude Code hides its rows, not its models: they stay counted as shown.
   await page.clickByName("Claude Code", { role: "button" });
   await waitForGroups(page, "Claude Code collapsed with its count kept", [
-    { name: "Codex", expanded: "true" },
+    { name: "ChatGPT", expanded: "true" },
     { name: "Claude Code", count: "3 of 3 shown", expanded: "false" },
   ]);
   if (await page.evaluate(`document.querySelector(${JSON.stringify(`${TABLE} button[aria-label="Show Opus 5.5"]`)})?.checkVisibility() === true`)) {
@@ -115,17 +115,17 @@ export async function run(app) {
   await page.screenshot("02-claude-collapsed");
 
   // Hide all Codex models, then show one: it is the only Codex model left, Claude Code keeps three.
-  await page.clickByName("Hide all Codex models", { role: "button" });
-  await waitForGroups(page, "Codex hidden", [{ name: "Codex", count: "0 of 3 shown", toggle: "Show all" }]);
+  await page.clickByName("Hide all ChatGPT models", { role: "button" });
+  await waitForGroups(page, "ChatGPT hidden", [{ name: "ChatGPT", count: "0 of 3 shown", toggle: "Show all" }]);
   await saved(page);
   await page.clickByName("Show Duo", { role: "button" });
-  await waitForGroups(page, "Duo shown", [{ name: "Codex", count: "1 of 3 shown" }]);
+  await waitForGroups(page, "Duo shown", [{ name: "ChatGPT", count: "1 of 3 shown" }]);
   await saved(page);
 
   // Hiding Claude Code too leaves Duo the last shown model: its eye is refused, with the reason.
   await page.clickByName("Hide all Claude Code models", { role: "button" });
   await waitForGroups(page, "Claude Code hidden", [
-    { name: "Codex", count: "1 of 3 shown" },
+    { name: "ChatGPT", count: "1 of 3 shown" },
     { name: "Claude Code", count: "0 of 3 shown", toggle: "Show all", expanded: "false" },
   ]);
   await saved(page);
@@ -138,16 +138,16 @@ export async function run(app) {
   await page.screenshot("03-last-model-refused");
 
   // With every Codex model shown again, Codex holds all the shown models: its Hide all is refused.
-  await page.clickByName("Show all Codex models", { role: "button" });
-  await waitForGroups(page, "Codex shown again", [{ name: "Codex", count: "3 of 3 shown", toggle: "Hide all", toggleDisabled: true }]);
+  await page.clickByName("Show all ChatGPT models", { role: "button" });
+  await waitForGroups(page, "ChatGPT shown again", [{ name: "ChatGPT", count: "3 of 3 shown", toggle: "Hide all", toggleDisabled: true }]);
   await saved(page);
-  const hideAll = `${TABLE} button[aria-label="Hide all Codex models"]`;
+  const hideAll = `${TABLE} button[aria-label="Hide all ChatGPT models"]`;
   const groupTip = await tooltipOf(page, hideAll);
   if (groupTip !== "Keep at least one model shown") throw new StepFailure(`The group toggle's tooltip reads ${JSON.stringify(groupTip)}.`);
-  await page.clickByName("Hide all Codex models", { role: "button" });
+  await page.clickByName("Hide all ChatGPT models", { role: "button" });
   await saved(page);
   const after = await groups(page);
-  if (after[0].count !== "3 of 3 shown") throw new StepFailure(`The refused Hide all changed Codex: ${JSON.stringify(after)}.`);
+  if (after[0].count !== "3 of 3 shown") throw new StepFailure(`The refused Hide all changed ChatGPT: ${JSON.stringify(after)}.`);
 
   // Dark.
   await chooseAppearance(page, "Dark");
@@ -157,12 +157,12 @@ export async function run(app) {
   // Claude Code's models are shown again before the restart, collapsed as they were.
   await page.clickByName("Show all Claude Code models", { role: "button" });
   await waitForGroups(page, "Claude Code shown again", [
-    { name: "Codex" },
+    { name: "ChatGPT" },
     { name: "Claude Code", count: "3 of 3 shown", expanded: "false" },
   ]);
   await saved(page);
   await page.clickByName("Show Mono", { role: "button" });
-  await waitForGroups(page, "Mono hidden deliberately", [{ name: "Codex", count: "2 of 3 shown" }]);
+  await waitForGroups(page, "Mono hidden deliberately", [{ name: "ChatGPT", count: "2 of 3 shown" }]);
   await saved(page);
   await closeSettings(page);
   await addFixtureProject(app);
@@ -198,15 +198,15 @@ export async function run(app) {
     page.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`));
 
   await openModels(page);
-  await waitForGroups(page, "Codex visibility and Claude Code collapse retained after restart", [
-    { name: "Codex", count: "2 of 3 shown", expanded: "true" },
+  await waitForGroups(page, "ChatGPT visibility and Claude Code collapse retained after restart", [
+    { name: "ChatGPT", count: "2 of 3 shown", expanded: "true" },
     { name: "Claude Code", expanded: "false" },
   ]);
   const eyes = await page.evaluate(`Object.fromEntries([...document.querySelectorAll(
-    '${TABLE} [aria-label="Codex models"] .settings-model-eye'
+    '${TABLE} [aria-label="ChatGPT models"] .settings-model-eye'
   )].map((eye) => [eye.getAttribute("aria-label"), eye.getAttribute("aria-pressed")]))`);
   if (eyes["Show Nova"] !== "true" || eyes["Show Mono"] !== "false" || "Show Duo" in eyes) {
-    throw new StepFailure(`Unexpected Codex model visibility after restart: ${JSON.stringify(eyes)}.`);
+    throw new StepFailure(`Unexpected ChatGPT model visibility after restart: ${JSON.stringify(eyes)}.`);
   }
   await page.screenshot("05-collapsed-after-restart");
   await closeSettings(page);

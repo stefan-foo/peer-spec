@@ -260,7 +260,7 @@ const UPGRADES: &[Upgrade] = &[
     },
     // The look-again pass is removed (SPEC-035 D6, D7): `design_checks` and the `look_again`
     // columns of design drafts and requests are dropped; the other values of their rows are kept
-    // and none is rebuilt. The pictures agents look at through Peer Spec's tools get their new
+    // and none is rebuilt. The pictures agents look at through PeerSpec's tools get their new
     // table (`agent_looks`). A schema 47 build refuses the upgraded store.
     Upgrade {
         apply: upgrade_to_48,
@@ -335,7 +335,8 @@ pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
 /// The data-directory files that hold the store's records (the database and its SQLite side
-/// files), the personal provider settings and the collaboration user key. Agent commands are
+/// files), the personal provider settings, the collaboration user key and phone-access admission
+/// state. Agent commands are
 /// denied reading them (SPEC-008 T1.23); a file that does not exist yet is still named.
 pub(crate) const PRIVATE_STORE_FILES: &[&str] = &[
     DATABASE_FILE,
@@ -344,6 +345,7 @@ pub(crate) const PRIVATE_STORE_FILES: &[&str] = &[
     "workbench.sqlite-journal",
     "settings.toml",
     crate::collaboration::identity::USER_KEY_FILE,
+    "phone-access.json",
 ];
 pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
 /// Explicit wait for the writer lock instead of relying on the library default (C-15).
@@ -400,9 +402,9 @@ pub(crate) enum StoreGeneration {
     /// [`SCHEMA_VERSION`]. `layout_recorded` is false only when creation stopped after the database
     /// committed and before `objects/LAYOUT` was written, with no objects installed yet.
     Baseline { layout_recorded: bool },
-    /// A store from before the baseline: a Peer Spec database with an older schema.
+    /// A store from before the baseline: a PeerSpec database with an older schema.
     PreBaseline,
-    /// Not a Peer Spec data directory: other files and no Peer Spec database (or only the
+    /// Not a PeerSpec data directory: other files and no PeerSpec database (or only the
     /// uninitialized one an interrupted creation leaves). It is never offered for archiving.
     Unrelated,
     /// A store or object layout written by a newer core.
@@ -515,7 +517,7 @@ fn inspect_for(directory: &Path, schema_version: i64) -> Result<StoreGeneration,
 
 /// What a directory's entry names say, before any file is opened.
 pub(crate) struct DirectoryContents {
-    /// The directory has a Peer Spec database file.
+    /// The directory has a PeerSpec database file.
     pub database_present: bool,
     /// Every other entry is one a baseline creation may leave ([`is_creation_entry`]).
     pub only_creation_entries: bool,
@@ -538,7 +540,7 @@ impl DirectoryContents {
         Ok(contents)
     }
 
-    /// Other files without a Peer Spec database: a folder this application does not own.
+    /// Other files without a PeerSpec database: a folder this application does not own.
     pub(crate) fn is_unrelated(&self) -> bool {
         !self.database_present && !self.only_creation_entries
     }

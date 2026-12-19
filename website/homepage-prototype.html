@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>PeerSpec homepage excerpt · HTML design example</title>
+  <link rel="stylesheet" href="site.css">
+  <style>
+    html.embedded { overflow: hidden; }
+    body { min-height: 0; }
+    .mast { min-height: 3rem; }
+    .brand { font-size: 1rem; }
+    .brand img { width: 24px; height: 24px; }
+    .founder-note { border: 0; padding-block: clamp(1.4rem, 4vw, 2.6rem); }
+    @media (min-width: 32rem) { .founder-note { align-items: start; } }
+    .founder-note h2 { font-size: clamp(1.5rem, 4vw, 2.35rem); }
+    .founder-copy .founder-opening { font-size: clamp(1.05rem, 2.65vw, 1.45rem); }
+    .founder-illustration { display: none; }
+    #after:target ~ main .founder-illustration { display: block; outline: 2px solid #17663a; }
+    @media (min-width: 32rem) and (max-width: 44.99rem) {
+      .founder-note { display: grid; grid-template-columns: minmax(0, .72fr) minmax(0, 1fr); }
+      .founder-intro { display: block; }
+      .founder-illustration { width: 100%; margin-top: 1.25rem; }
+    }
+    .founder-note[data-layout] .founder-illustration { display: block; }
+    [data-layout="under-heading"] .founder-intro { display: block; }
+    [data-layout="under-heading"] .founder-illustration { margin-top: .9rem; }
+    .founder-note[data-layout="image-first"] {
+      display: grid; grid-template-columns: minmax(6rem, .62fr) minmax(0, 1fr);
+      grid-template-areas: "art title" "art story"; gap: .65rem 1.3rem;
+    }
+    [data-layout="image-first"] .founder-intro, [data-layout="in-text"] .founder-intro { display: contents; }
+    [data-layout="image-first"] h2 { grid-area: title; }
+    [data-layout="image-first"] .founder-copy { grid-area: story; }
+    [data-layout="image-first"] .founder-illustration { grid-area: art; width: 100%; margin: 0; align-self: center; }
+    .founder-note[data-layout="in-text"] { display: flow-root; }
+    [data-layout="in-text"] h2 { margin-bottom: .85rem; }
+    [data-layout="in-text"] .founder-illustration { float: right; width: 34%; margin: 0 0 .4rem .85rem; }
+    @media (max-width: 26rem) {
+      .founder-note[data-layout="image-first"] { grid-template-columns: 1fr; grid-template-areas: "art" "title" "story"; }
+      [data-layout="image-first"] .founder-illustration { width: 55%; }
+    }
+    .point-heading { display: inline-block; position: relative; cursor: crosshair; outline: 2px solid #1065d5; outline-offset: 3px; }
+    .point-heading:is(:hover,:focus-visible) { background: #dbeaff; }
+    .point-heading::before {
+      content: "<h2>"; position: absolute; bottom: calc(100% + 3px); left: -5px;
+      padding: 1px 4px; background: #1065d5; color: white; font: 11px/1.3 var(--mono); letter-spacing: 0;
+    }
+  </style>
+</head>
+<body>
+  <span id="before" hidden></span><span id="after" hidden></span>
+  <span id="under-heading" hidden></span><span id="image-first" hidden></span><span id="in-text" hidden></span>
+  <header class="mast wrap"><span class="brand"><img src="assets/passage-pin.webp" width="24" height="24" alt="">PeerSpec</span></header>
+  <main>
+    <section class="founder-note wrap" aria-labelledby="origin-title">
+      <div class="founder-intro">
+        <h2 id="origin-title">Why I built PeerSpec</h2>
+        <img class="founder-illustration" src="assets/pair-programming.webp" srcset="assets/pair-programming-204.webp 204w, assets/pair-programming-408.webp 408w, assets/pair-programming.webp 816w" sizes="auto, 23rem" width="816" height="612" loading="lazy" decoding="async" alt="Two programmers share a keyboard. One points to a line on a CRT monitor.">
+      </div>
+      <div class="founder-copy">
+        <p class="founder-opening">Writing code is cheap now. Working out what to build and how to build it still takes time. I built PeerSpec to work through those decisions in the specification, before handing the plan to a coding harness.</p>
+      </div>
+    </section>
+  </main>
+  <script>
+    const heading = document.querySelector("#origin-title");
+    const parentOrigin = location.protocol === "file:" ? "*" : location.origin;
+    const layouts = ["under-heading", "image-first", "in-text"];
+    function setLayout(layout) {
+      const section = document.querySelector(".founder-note");
+      if (layouts.includes(layout)) section.dataset.layout = layout;
+      else delete section.dataset.layout;
+    }
+    setLayout(location.hash.slice(1));
+    window.addEventListener("hashchange", () => setLayout(location.hash.slice(1)));
+    function selectHeading() {
+      if (window.parent === window) location.href = "design.html#feedback-title";
+      else window.parent.postMessage({ type: "peerspec-homepage-selection" }, parentOrigin);
+    }
+    if (!location.hash) {
+      heading.classList.add("point-heading");
+      heading.tabIndex = 0;
+      heading.setAttribute("role", "button");
+      heading.setAttribute("aria-label", "Select the HTML heading Why I built PeerSpec");
+      heading.addEventListener("click", selectHeading);
+      heading.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectHeading();
+        }
+      });
+    }
+    if (window.parent !== window) {
+      document.documentElement.classList.add("embedded");
+      const report = () => window.parent.postMessage({ type: "peerspec-homepage-size", height: Math.ceil(document.body.getBoundingClientRect().height) }, parentOrigin);
+      new ResizeObserver(report).observe(document.body);
+      window.addEventListener("message", event => {
+        const localFile = location.protocol === "file:" && event.origin === "null";
+        if (event.source !== window.parent || (event.origin !== location.origin && !localFile)) return;
+        if (event.data === "peerspec-homepage-size") report();
+        if (event.data === "peerspec-focus-heading") heading.focus({ preventScroll: true });
+        if (layouts.includes(location.hash.slice(1)) && event.data?.type === "peerspec-layout-variation" && layouts.includes(event.data.layout)) {
+          setLayout(event.data.layout);
+        }
+      });
+    }
+  </script>
+</body>
+</html>

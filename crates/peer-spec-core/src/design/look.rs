@@ -1,4 +1,4 @@
-//! The agent's look at a design (SPEC-035 D7): the `look_at_design` tool of Peer Spec's own MCP
+//! The agent's look at a design (SPEC-035 D7): the `look_at_design` tool of PeerSpec's own MCP
 //! server (`agent::tools`) renders a design screen of the turn's specification, as the turn's
 //! working folder has it now, and gives the agent the picture.
 //!
@@ -90,7 +90,7 @@ pub struct LookedPicture {
     /// `image/png` or `image/jpeg`.
     pub media_type: String,
     pub bytes: u64,
-    /// The screen's relative path or the named Peer Spec surface in the image.
+    /// The screen's relative path or the named PeerSpec surface in the image.
     pub screen_path: String,
     pub width: u32,
     pub height: u32,
@@ -297,7 +297,7 @@ impl Looks {
 }
 
 /// The tool error of a look while the workbench closes.
-const CLOSED: &str = "Peer Spec is closing, so the screen could not be shown.";
+const CLOSED: &str = "PeerSpec is closing, so the screen could not be shown.";
 
 fn remove(state: &mut LooksState, look_id: &str) -> Entry {
     state.order.retain(|id| id != look_id);

@@ -23,10 +23,10 @@ impl Workbench {
     /// `access` as the defaults: the mode of every provider that offers it (the test provider
     /// always asks) and the specification changes.
     pub(crate) fn save_default_access(&self, access: Access) -> Result<(), WorkbenchError> {
-        for provider in ProviderKind::all() {
-            if *provider != ProviderKind::Fake && provider.mode_unavailable(access.mode()).is_none()
+        for provider in ProviderKind::offered() {
+            if provider != ProviderKind::Fake && provider.mode_unavailable(access.mode()).is_none()
             {
-                self.save_provider_mode(*provider, access.mode())?;
+                self.save_provider_mode(provider, access.mode())?;
             }
         }
         Ok(())

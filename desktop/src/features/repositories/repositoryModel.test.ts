@@ -71,7 +71,7 @@ const entry = (change: Partial<RepositoryEntry>): RepositoryEntry => ({
 describe("footerTitle", () => {
   it("shows the unavailable Git state when the first read fails, e.g. Git too old (SCN-227)", () => {
     expect(
-      footerTitle(entry({ failure: "Peer Spec needs Git 2.36 or later, but found git version 2.30.0." })),
+      footerTitle(entry({ failure: "PeerSpec needs Git 2.36 or later, but found git version 2.30.0." })),
     ).toBe("Git unavailable");
   });
 

@@ -10,7 +10,7 @@
 //! | `item/permissions/requestApproval` | more permissions | `{"permissions":<requested>,"scope":"turn"}` | `{"permissions":{},"scope":"turn"}` |
 //!
 //! `decline` lets the turn continue; nothing is granted for the session. An MCP elicitation
-//! (`mcpServer/elicitation/request`) asks for a form Peer Spec does not show, so it is declined
+//! (`mcpServer/elicitation/request`) asks for a form PeerSpec does not show, so it is declined
 //! ([`elicitation_decline`]).
 use crate::agent::approvals::ApprovalDecision;
 use crate::agent::{AgentApprovalKind, AgentApprovalRequest};
@@ -24,14 +24,14 @@ pub(super) fn elicitation_decline() -> Value {
     json!({"action": "decline"})
 }
 
-/// The answer to Codex's request `id` of a `method` Peer Spec does not take: an MCP elicitation
+/// The answer to Codex's request `id` of a `method` PeerSpec does not take: an MCP elicitation
 /// is declined, anything else is unsupported (-32601), and the turn goes on.
 pub(super) fn refusal(id: &Value, method: &str) -> Value {
     if method == ELICITATION {
         json!({"id": id, "result": elicitation_decline()})
     } else {
         json!({"id": id, "error": {"code": -32601,
-            "message": "Peer Spec does not implement this provider callback."}})
+            "message": "PeerSpec does not implement this provider callback."}})
     }
 }
 

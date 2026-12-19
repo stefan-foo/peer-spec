@@ -1,4 +1,4 @@
-//! LAN collaboration (SPEC-009): sessions shared between Peer Spec installations on one network.
+//! LAN collaboration (SPEC-009): sessions shared between PeerSpec installations on one network.
 //!
 //! The P0 protocol foundation and P1 optional-capability lifecycle. Session/discovery entry
 //! points require an enabled Workbench and register ownership before startup; the Tauri

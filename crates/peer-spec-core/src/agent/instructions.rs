@@ -1,4 +1,4 @@
-//! What Peer Spec tells an agent besides the stable instructions (`continuity::DEVELOPER_INSTRUCTIONS`)
+//! What PeerSpec tells an agent besides the stable instructions (`continuity::DEVELOPER_INSTRUCTIONS`)
 //! and the user's templates, and how the user sees it read-only on a run (SPEC-020 REQ-132).
 //!
 //! - The per-turn context: who wrote the message and to whom, who wrote in the discussion,
@@ -262,7 +262,7 @@ pub(super) fn project_context(
 /// stable instructions once after they changed (SPEC-026 D4, probes 1 and 2).
 pub(super) fn instructions_update() -> String {
     format!(
-        "Peer Spec's instructions for this discussion are now:\n{}",
+        "PeerSpec's instructions for this discussion are now:\n{}",
         continuity::DEVELOPER_INSTRUCTIONS
     )
 }
@@ -271,7 +271,7 @@ pub(super) fn instructions_update() -> String {
 /// session instructions (ACP and OpenCode; Codex and Claude Code set them up with the session).
 pub(super) fn instructions_message() -> String {
     format!(
-        "<peerspec_instructions kind=\"application\">\nPeer Spec's instructions for this discussion:\n{}\n</peerspec_instructions>\n\n",
+        "<peerspec_instructions kind=\"application\">\nPeerSpec's instructions for this discussion:\n{}\n</peerspec_instructions>\n\n",
         continuity::DEVELOPER_INSTRUCTIONS
     )
 }
@@ -307,7 +307,7 @@ impl From<String> for AgentInputText {
     }
 }
 
-/// Who supplied a context entry: Peer Spec, or user data the agent must treat as untrusted
+/// Who supplied a context entry: PeerSpec, or user data the agent must treat as untrusted
 /// (discussion messages, references and source fragments).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -374,7 +374,7 @@ pub(super) fn record_answer_only_input(
 
 /// Records the effective input of `capture`'s turn next to it before the turn is sent, in every
 /// mode (SPEC-020 REQ-132.3): the stable instructions when the turn sent them, `prompt`, every
-/// entry of `context` by name, kind and size, with the text of Peer Spec's own entries, and
+/// entry of `context` by name, kind and size, with the text of PeerSpec's own entries, and
 /// `output_schema` when the turn sends one. Written once per run; the file is never replaced.
 pub(super) fn record_effective_input(
     capture: &Capture,

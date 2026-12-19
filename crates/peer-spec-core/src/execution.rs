@@ -322,7 +322,7 @@ impl Executor {
                 Some(delay) => Sleep::new(&self.timer, *delay).await,
                 None => {
                     return Err(WorkbenchError::NotAdmitted(format!(
-                        "Peer Spec is busy with other {} work; the request did not run. Try again shortly.",
+                        "PeerSpec is busy with other {} work; the request did not run. Try again shortly.",
                         lane.name()
                     )));
                 }
@@ -438,7 +438,7 @@ where
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "no detail".into());
         WorkbenchError::RecoveryRequired(format!(
-            "A core operation stopped unexpectedly ({detail}). Retry it; if it fails again, restart Peer Spec."
+            "A core operation stopped unexpectedly ({detail}). Retry it; if it fails again, restart PeerSpec."
         ))
     })
 }

@@ -13,12 +13,12 @@ describe("refusalView", () => {
       refused({
         InUse: {
           path: "C:\\data",
-          holder: { interface: "Peer Spec", process_id: 4242, started_at: "2026-10-05T14:02:00Z" },
+          holder: { interface: "PeerSpec", process_id: 4242, started_at: "2026-10-05T14:02:00Z" },
         },
       }),
     );
     expect(view.title).toBe("Data folder in use");
-    expect(view.explanation).toContain("Peer Spec (process 4242");
+    expect(view.explanation).toContain("PeerSpec (process 4242");
     expect(view.detail).toEqual(["C:\\data"]);
     expect([view.canRetry, view.canStartFresh]).toEqual([true, false]);
   });
@@ -41,7 +41,7 @@ describe("refusalView", () => {
 
   it("shows the core's message when the failure is not a store refusal", () => {
     const view = refusalView({ code: "invalid_input", message: "Unknown option --x.", store_refusal: null });
-    expect(view.title).toBe("Peer Spec could not start");
+    expect(view.title).toBe("PeerSpec could not start");
     expect(view.explanation).toBe("Unknown option --x.");
   });
 });
