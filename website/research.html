@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f9f8f4">
-  <meta name="description" content="Plan changes in PeerSpec with GitHub Spec Kit or OpenSpec, then use the agreed specification in OpenCode, Claude Code or your coding agent through T3 Code.">
-  <title>Specification kits and coding harnesses | PeerSpec</title>
+  <meta name="description" content="Open an existing GitHub Spec Kit feature or OpenSpec change in PeerSpec. Find the right folder, review the requirements and hand the tasks to a coding agent.">
+  <title>Using GitHub Spec Kit or OpenSpec with PeerSpec</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="site.css">
   <script src="site-nav.js" defer></script>
@@ -50,27 +50,27 @@
   <main id="main">
     <article class="research-article wrap" aria-labelledby="research-title">
       <header>
-        <h1 id="research-title">Where PeerSpec fits</h1>
-        <p>PeerSpec is where you work out what to build and how. It works alongside the tools you use to write and review code. If you already use a specification kit to organize a feature’s requirements, design and tasks, PeerSpec can open those files in your repository.</p>
+        <h1 id="research-title">GitHub Spec Kit and OpenSpec in PeerSpec</h1>
+        <p>You can review an existing spec in PeerSpec without moving it. <a href="docs.html#project">Open your project’s root folder</a>, then choose the feature or change you want to discuss.</p>
       </header>
 
       <section aria-labelledby="research-tools">
-        <h2 id="research-tools">Specification kits you can bring</h2>
+        <h2 id="research-tools">Where to find your specifications</h2>
         <dl class="tool-comparison">
           <div>
             <dt>GitHub Spec Kit</dt>
-            <dd>PeerSpec already looks in <code>specs/</code>, where Spec Kit keeps its feature folders. Open a feature to discuss the behavior in <code>spec.md</code>, the technical approach in <code>plan.md</code> and the work laid out in <code>tasks.md</code>. <a href="https://github.github.io/spec-kit/cheat-sheet.html">Spec Kit’s workflow</a>.</dd>
+            <dd>PeerSpec looks in <code>specs/</code> by default. In a feature such as <code>001-track-shipment/</code>, read <code>spec.md</code> for the rule, <code>plan.md</code> for the approach and <code>tasks.md</code> for the work left to do. <a href="https://github.github.io/spec-kit/cheat-sheet.html">Spec Kit’s workflow</a>.</dd>
           </div>
           <div>
             <dt>OpenSpec</dt>
-            <dd>OpenSpec keeps proposed changes in <code>openspec/changes/</code>. Add that folder to the project’s <a href="docs.html#project">Specification locations</a> to read each proposal alongside its design, tasks and edits to the requirements. <a href="https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md#changes">OpenSpec’s change workflow</a>.</dd>
+            <dd>PeerSpec looks in <code>openspec/changes/</code> and <code>openspec/specs/</code> by default. Open <strong>track-shipment · Change</strong> to read <code>proposal.md</code>, then choose <strong>More</strong> and expand <code>specs/</code> to read <code>tracking/spec.md</code>. For the rules in effect today, open <strong>tracking · Current</strong>. <a href="https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md#changes">OpenSpec’s change workflow</a>.</dd>
           </div>
         </dl>
       </section>
       <section aria-labelledby="research-review">
-        <h2 id="research-review">Keep your coding harness for implementation</h2>
-        <p>A coding harness gives an agent the tools to edit code and run tests. PeerSpec focuses on the work that comes first, while a requirement still has open questions, an architecture needs review or a prototype needs another revision.</p>
-        <p>Once the team agrees on the plan, a developer can open the same repository in <a href="https://opencode.ai/docs/">OpenCode</a> or <a href="https://code.claude.com/docs/en/overview">Claude Code</a>, or use <a href="https://t3.codes/docs">T3 Code</a> to work with their preferred coding agent. The developer can implement the tasks there and review the code against the decisions the team recorded.</p>
+        <h2 id="research-review">If the project has code but no specs</h2>
+        <p>Start with one behavior you want to change. For example, a parcel has been delivered, but the tracking page shows it in transit. <a href="docs.html#existing-code">Trace the status back to the carrier update</a> before you decide whether to change the query, the stored status or the page itself.</p>
+        <p>Once you agree on the rule, open the same repository in <a href="https://opencode.ai/docs/">OpenCode</a>, <a href="https://code.claude.com/docs/en/overview">Claude Code</a> or <a href="https://t3.codes/docs">T3 Code</a>. Ask the agent to reproduce the failure with <a href="docs.html#tasks">both arrival orders</a> before it changes the code.</p>
       </section>
       <section aria-labelledby="research-fit">
         <h2 id="research-fit">How OpenSpec shaped PeerSpec</h2>

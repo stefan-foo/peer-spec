@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f9f8f4">
-  <meta name="description" content="Tour the PeerSpec workbench. Ask an agent about a line, review a web design in place and hand requirements and acceptance cases to a coding harness.">
-  <title>Writing a specification | PeerSpec</title>
+  <meta name="description" content="See how spec-driven development works in PeerSpec. Review a real Undo requirement, test an edge case and hand the agreed rules to a coding agent.">
+  <title>Spec-driven development in practice | PeerSpec</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="site.css">
   <script src="site-nav.js" defer></script>
@@ -52,7 +52,7 @@
   <main id="main">
     <header class="page-lead wrap">
       <h1>Write a specification</h1>
-      <p class="lede">A specification states what a system must do and the constraints it must meet. In spec-driven development, you work out the requirements, design and implementation tasks in that document before writing code.</p>
+      <p class="lede">In specification-driven development, you agree on how a feature should behave before writing the code. Start with a rule, find a case where two people might interpret it differently and write down the expected result.</p>
     </header>
     <section class="passage-study wrap" aria-labelledby="passage-title">
       <div class="feature-copy">
@@ -100,9 +100,10 @@
     </section>
     <section class="repo-files wrap" id="web-design" aria-labelledby="repo-files-title">
       <div class="feature-copy">
-        <h2 id="repo-files-title">Take the plan into your coding harness</h2>
-        <p>You can choose where specifications live in each repository. By default, PeerSpec looks for them in <code>.specs/</code> and <code>specs/</code>.</p>
-        <p>A developer can open that same repository in their coding harness, implement the tasks and review the result against the agreed requirements. For an interface change, they can also check it against <a href="design.html">the screen design the team reviewed</a>.</p>
+        <h2 id="repo-files-title">Hand the spec to a coding agent</h2>
+        <p>By default, PeerSpec looks in <code>.specs/</code>, <code>specs/</code>, <code>openspec/changes/</code> and <code>openspec/specs/</code>. You can <a href="docs.html#project">choose other folders</a> for each repository.</p>
+        <p>For AI-driven development, give the agent a way to check its work. In the <a href="docs.html#tasks">shipment tracking example</a>, the test sends two scans in both possible orders. Ask the agent to reproduce the bug with that test, then fix it and run the test again.</p>
+        <p>If you already use <a href="research.html">GitHub Spec Kit or OpenSpec</a>, you can keep your existing files. For interface changes, compare the result with <a href="design.html">the design your team reviewed</a>.</p>
       </div>
       <figure class="repo-capture"><a href="assets/specification-files.webp" aria-label="Open the full-size specification file browser"><img src="assets/specification-files.webp" width="492" height="904" loading="lazy" decoding="async" alt="The Files view shows both projects. Track a shipment is expanded to its requirements, design, tasks and carrier timestamp decision."></a></figure>
     </section>

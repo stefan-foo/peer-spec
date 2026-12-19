@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { DocumentEntry, DocumentKind } from "../generated/bindings";
-import { adjacentDocument, folderSections, quickDocuments } from "./fileStripModel";
+import {
+  adjacentDocument,
+  folderSections,
+  openingDocument,
+  quickDocuments,
+  switcherPaths,
+} from "./fileStripModel";
 
 function entry(relativePath: string, kind: DocumentKind = "Markdown"): DocumentEntry {
   return { relative_path: relativePath, title: relativePath, kind, size: 1, viewer: null };
@@ -119,5 +125,56 @@ describe("moving between documents", () => {
   it("has nowhere to move with one document or none", () => {
     expect(adjacentDocument([entry("design.md")], "design.md", "next")).toBeNull();
     expect(adjacentDocument([], null, "next")).toBeNull();
+  });
+});
+
+describe("generated documents", () => {
+  it("opens a Spec Kit feature on its spec and keeps supporting files reachable", () => {
+    const entries = [
+      entry("checklists/requirements.md"),
+      entry("contracts/api.yaml", "SourceText"),
+      entry("data-model.md"),
+      entry("plan.md"),
+      entry("quickstart.md"),
+      entry("research.md"),
+      entry("spec.md"),
+      entry("tasks.md"),
+    ];
+    expect(openingDocument(entries)).toBe("spec.md");
+    expect(quickDocuments(entries).map((tab) => tab.label)).toEqual(["Spec", "Plan", "Tasks"]);
+    expect(switcherPaths(entries)).toEqual([
+      "spec.md",
+      "plan.md",
+      "tasks.md",
+      "data-model.md",
+      "quickstart.md",
+      "research.md",
+      "checklists/requirements.md",
+      "contracts/api.yaml",
+    ]);
+  });
+
+  it("opens an OpenSpec change on its proposal and keeps distinct review paths", () => {
+    const entries = [
+      entry(".openspec.yaml", "SourceText"),
+      entry("design.md"),
+      entry("proposal.md"),
+      entry("specs/auth/spec.md"),
+      entry("specs/billing/spec.md"),
+      entry("tasks.md"),
+    ];
+    expect(openingDocument(entries)).toBe("proposal.md");
+    expect(quickDocuments(entries).map((tab) => tab.label)).toEqual(["Proposal", "Design", "Tasks"]);
+    expect(folderSections(entries).flatMap((section) => section.documents.map((doc) => doc.path))).toEqual(
+      switcherPaths(entries),
+    );
+    expect(adjacentDocument(entries, "specs/auth/spec.md", "next")).toBe("specs/billing/spec.md");
+  });
+
+  it("preserves the original flow even when there is a proposal alongside requirements", () => {
+    const mixed = [...conventional, entry("proposal.md"), entry("plan.md")];
+    expect(openingDocument(mixed)).toBe("design.md");
+    expect(quickDocuments(mixed)).toEqual(quickDocuments(conventional));
+    expect(switcherPaths(mixed).slice(0, 3)).toEqual(["requirements.md", "design.md", "tasks.md"]);
   });
 });

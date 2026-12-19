@@ -117,8 +117,7 @@ function DocumentSwitcher({
 
 /**
  * The document tabs of the document bar (desktop/DESIGN.md, improvement 66), as a tab list in this
- * order: a quick tab for each of the conventional `README.md`, `requirements.md`, `design.md` and
- * `tasks.md` the specification has (none is assumed), then the Documents pop-up ("More"). The pop-up
+ * order: quick tabs for conventional top-level documents, then the Documents pop-up ("More"). The pop-up
  * tab opens a searchable folder tree of every document, so a specification of any format and size is
  * reachable; it names the shown document unless a quick tab does. One indicator under the selected tab glides between
  * tabs (prototype `.tab-ind`). Left and Right arrow, Home and End move between tabs, Enter or Space

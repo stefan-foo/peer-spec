@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f9f8f4">
-  <meta name="description" content="Find available PeerSpec desktop installers and release notes.">
-  <title>Download the desktop workbench | PeerSpec</title>
+  <meta name="description" content="Find PeerSpec desktop installers and release notes, run the Windows app from source or pair the Android companion with your PC.">
+  <title>Download PeerSpec for desktop</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="site.css">
   <script src="site-nav.js" defer></script>
@@ -51,17 +51,19 @@
   <main id="main">
     <section class="downloads wrap" id="downloads" aria-labelledby="download-title">
       <h1 id="download-title">Download PeerSpec</h1>
+      <p class="release-summary">You can read specifications and <a href="git-review.html#sharing-title">join a review</a> without an agent account. To work with a coding agent, <a href="docs.html#provider">connect your provider</a> after installation.</p>
       <div class="release-summary" aria-live="polite">
         <h2 id="release-heading" hidden>Latest release</h2>
-        <p id="release-info">Checking for the latest release…</p>
+        <div data-nosnippet><p id="release-info">Checking for the latest release…</p></div>
       </div>
       <div class="systems" hidden>
-        <article><h3>Windows</h3><p data-release-status="windows">Checking availability…</p><a class="primary" data-release-installer="windows" hidden>Download for Windows</a></article>
-        <article><h3>macOS</h3><p data-release-status="macos">Checking availability…</p><a class="primary" data-release-installer="macos" hidden>Download for macOS</a></article>
-        <article><h3>Linux</h3><p data-release-status="linux">Checking availability…</p><a class="primary" data-release-installer="linux" hidden>Download for Linux</a></article>
+        <article><h3>Windows</h3><div data-nosnippet><p data-release-status="windows">Checking availability…</p></div><a class="primary" data-release-installer="windows" hidden>Download for Windows</a></article>
+        <article><h3>macOS</h3><div data-nosnippet><p data-release-status="macos">Checking availability…</p></div><a class="primary" data-release-installer="macos" hidden>Download for macOS</a></article>
+        <article><h3>Linux</h3><div data-nosnippet><p data-release-status="linux">Checking availability…</p></div><a class="primary" data-release-installer="linux" hidden>Download for Linux</a></article>
       </div>
-      <noscript>Enable JavaScript to check the release feed for installers.</noscript>
-      <p class="release-summary">If you already have the PeerSpec source, you can <a href="docs.html#source">run the desktop app on Windows</a> without an installer.</p>
+      <noscript><span data-nosnippet>Enable JavaScript to check the release feed for installers.</span></noscript>
+      <p class="release-summary">If you have access to the <a href="https://github.com/stefan-foo/peer-spec">private GitHub repository</a>, sign in to <a href="https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1">download the Windows test build for 0.0.1</a>. This installer is unsigned and intended for internal testing.</p>
+      <p class="release-summary">You can also <a href="docs.html#source">run the desktop app on Windows from source</a>.</p>
       <section id="android" class="release-summary" aria-labelledby="android-title">
         <h2 id="android-title">Pair an Android phone</h2>
         <p>The <a href="android.html">Android companion</a> connects to a matching version of PeerSpec running on your PC. Both devices need the same Wi-Fi network, or you can connect the PC to your phone’s hotspot on Android 16 or later.</p>

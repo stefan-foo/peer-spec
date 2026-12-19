@@ -355,6 +355,13 @@ test("site screenshots and interactive design previews", async t => {
           section.id && document.querySelector('.guide-index a[href="#' + section.id + '"]')?.checkVisibility())`),
           "Every guide section has a visible shortcut");
         assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "Guide fits the window");
+        const existing = '.guide-index a[href="#existing-code"]';
+        await evaluate(q(existing) + '.scrollIntoView({block: "center"})');
+        await activate(await point(existing));
+        await until(() => evaluate('location.hash === "#existing-code" && document.querySelector("#existing-code:target pre").getBoundingClientRect().top < innerHeight'),
+          "The project discussion example is reachable from the guide");
+        assert.ok(await evaluate('document.querySelector("#existing-code pre").scrollWidth <= document.querySelector("#existing-code pre").clientWidth'),
+          "The example prompt wraps within the reading column");
         const review = '.guide-index a[href="#review"]';
         await evaluate(q(review) + '.scrollIntoView({block: "center"})');
         await activate(await point(review));

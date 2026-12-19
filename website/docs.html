@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f9f8f4">
-  <meta name="description" content="Set up PeerSpec, open a repository, write your first specification and review the changes your coding agent makes.">
-  <title>Getting started with PeerSpec | Docs</title>
+  <meta name="description" content="Follow a shipment tracking example from a vague requirement to testable acceptance criteria. Set up PeerSpec, ask a coding agent about the code and review its edits.">
+  <title>Write a Markdown spec with acceptance criteria | PeerSpec Docs</title>
   <link rel="icon" href="favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="site.css">
   <script src="site-nav.js" defer></script>
@@ -53,7 +53,7 @@
   <main id="main" class="wrap plugin-guide app-guide">
     <header>
       <h1>Getting started</h1>
-      <p class="lede">PeerSpec is a desktop app for planning software changes. Here you’ll turn “Show the latest shipment status” into a rule a developer can test, even when tracking updates arrive out of order.</p>
+      <p class="lede">A parcel arrives. Four minutes later the tracking page switches back to “In transit.” <a href="#existing-code">Trace the fault in an existing project</a> or start with an empty folder and <a href="#tasks">write the regression case</a>.</p>
     </header>
     <nav class="guide-index" aria-label="Documentation">
       <p>Docs</p>
@@ -61,11 +61,12 @@
         <li><a href="docs.html" aria-current="page">Getting started</a>
           <ul class="guide-sections" aria-label="Guide sections">
             <li><a href="#project">Open a project</a></li>
+            <li><a href="#existing-code">Trace existing behavior</a></li>
             <li><a href="#specification">Write a specification</a></li>
             <li><a href="#provider">Connect an agent</a></li>
             <li><a href="#discussion">Discuss a passage</a></li>
             <li><a href="#review">Review changes</a></li>
-            <li><a href="#tasks">Plan the work</a></li>
+            <li><a href="#tasks">Example specification</a></li>
             <li><a href="#android">Pair a phone</a></li>
             <li><a href="#source">Run from source</a></li>
           </ul>
@@ -88,12 +89,21 @@
             <a href="assets/guide-add-project.webp" aria-label="Enlarge the Add project dialog"><img src="assets/guide-add-project.webp" width="800" height="568" alt="The Add project dialog shows Storefront with Don’t trust selected."></a>
           </figure>
         </div>
-        <p>PeerSpec looks for specifications in <code>.specs/</code> and <code>specs/</code>. If yours are elsewhere, open <strong>Specification locations…</strong> in the project menu, choose <strong>Add location</strong>, enter the folder relative to your project and click <strong>Save</strong>.</p>
+        <p>PeerSpec looks in <code>.specs/</code>, <code>specs/</code>, <code>openspec/changes/</code> and <code>openspec/specs/</code> by default. Each feature, change or current capability appears under its project. <a href="research.html">See how Spec Kit and OpenSpec files appear</a>.</p>
+        <p>To adjust a project’s saved folders, open <strong>Specification locations…</strong> in its menu. Choose <strong>Spec Kit</strong> or <strong>OpenSpec</strong> to add missing locations, or <strong>Add location</strong> to enter a custom path relative to your project. Click <strong>Save</strong>.</p>
+      </section>
+
+      <section id="existing-code">
+        <h2>Trace existing behavior</h2>
+        <p>If your repository has no specs yet, start with the change you’re about to make. In a trusted project, <a href="#provider">connect an agent</a> and start a discussion from the project page. You can ask about the code before creating a specification.</p>
+        <pre><code>/ask Where do we choose the shipment status shown on the order page? Trace it back to the carrier update. Which timestamp wins when scans arrive out of order? Point me to the code and any test that covers this case.</code></pre>
+        <p><code>/ask</code> requests an answer without edits. It doesn’t change the agent’s file permissions. In <strong>Agent</strong> mode, the agent can edit project files directly.</p>
+        <p>Check the references. If the server picks the last update it received, record that as the current behavior. Ask the team which scan the customer should see, then capture the decision in <a href="#tasks">a test that fails under the old rule</a>.</p>
       </section>
 
       <section id="specification">
         <h2>Write a specification</h2>
-        <p>A specification records what a feature should do and how you plan to build it. Open one under its project or choose <strong>Add specification…</strong> from the project menu.</p>
+        <p>Open an existing specification under its project or choose <strong>Add specification…</strong> from the project menu.</p>
         <p>For this example, select <code>.specs</code> as the location. Enter <strong>SHIP-42 Track a shipment</strong> as the title and <code>SHIP-42</code> as the folder name. Check the destination and click <strong>Create</strong>.</p>
         <p>A new specification starts with a <code>README.md</code>. Choose <strong>View (…) → Open in editor</strong> and write “Show the latest shipment status.” PeerSpec refreshes the document when you save.</p>
         <p>For separate tabs, use your editor to create three files beside the README. Move the rule into <code>requirements.md</code>, record technical decisions in <code>design.md</code> and put the implementation checklist in <code>tasks.md</code>.</p>
@@ -149,10 +159,22 @@
       </section>
 
       <section id="tasks">
-        <h2>Plan the work</h2>
-        <p>In <code>design.md</code>, record the decision to order events by the carrier’s scan time. In <code>tasks.md</code>, add a test for the case that prompted the discussion.</p>
-        <p>“Record a <strong>Delivered</strong> scan from 15:20. Then receive an <strong>In transit</strong> scan from 14:10. Verify that the order stays <strong>Delivered</strong> and the timeline shows both scans, 14:10 first.”</p>
-        <p>You can <a href="design.html">preview an HTML design</a> or <a href="git-review.html#sharing-title">share the specification</a> with teammates on your private network. Once the plan is ready, use your usual coding tools to implement it and review the code.</p>
+        <h2>Example specification in Markdown</h2>
+        <p>Two updates arrive in the opposite order from the scans. In <code>requirements.md</code>, specify both the status on the order page and the sequence in the timeline.</p>
+        <pre><code># SHIP-42 · Track a shipment
+
+Show the status of the most recent carrier scan.
+List all scans from earliest to latest by scan time.
+
+## Acceptance criteria
+
+- Given a “Delivered” scan at 15:20
+- When an “In transit” scan from 14:10 arrives at 15:24
+- Then the order still shows “Delivered”
+- And the timeline lists “In transit” before “Delivered”</code></pre>
+        <p>In <code>tasks.md</code>, add a test that sends the scans in both possible orders. The customer should see the same status and timeline both times.</p>
+        <p>One question remains for the carrier. If two scans have the same timestamp, is there a sequence number that tells us which came first? Record the answer in <code>design.md</code> before choosing a tie-breaker.</p>
+        <p>You can <a href="git-review.html#sharing-title">invite a client to review the rule without cloning the repository</a> or <a href="design.html">preview the tracking page</a> alongside the spec.</p>
       </section>
 
       <section id="android">

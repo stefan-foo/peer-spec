@@ -1,6 +1,6 @@
 [package]
 name = "peer-spec-desktop"
-version = "0.1.0"
+version = "0.0.1"
 description = "PeerSpec desktop application: Tauri 3 host for the in-process core (SPEC-008 ADR-001)"
 edition.workspace = true
 license-file.workspace = true

@@ -594,6 +594,12 @@
   list-style: none;
 }
 
+.location-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .location-row {
   display: flex;
   gap: var(--space-3);
