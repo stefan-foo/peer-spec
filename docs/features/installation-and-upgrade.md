@@ -18,9 +18,23 @@ Launches use `~/.peerspec` by default, or `PEERSPEC_HOME` when set. `--data-dire
 
 Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol app_windows::tests`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol content::`. In the real bundle, open the untrusted project under `scripts/e2e/fixtures/reading-project`, inspect the Design document and Mermaid diagram, switch Read/Source, search with Cmd+F, open settings with Cmd+, and quit/reopen with the same disposable data.
 
+## Choose a Windows data folder
+
+For everyday use, install [PeerSpec for Windows](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1) and start it from the Start menu. Your projects, settings, discussions and local history reopen from `%USERPROFILE%\.peerspec` unless you set `PEERSPEC_HOME`. The app reads and writes specifications in your chosen repository.
+
+When you build from source, choose a folder according to which history you want to open.
+
+| Purpose | PowerShell command |
+| --- | --- |
+| Keep a separate development profile across launches | `pwsh scripts/run-desktop.ps1 -DataDirectory "$HOME\.peerspec-dev"` |
+| Reopen the installed app's default profile | `pwsh scripts/run-desktop.ps1 -DataDirectory "$HOME\.peerspec"` |
+| Reopen the launcher's original profile in `%LOCALAPPDATA%\peerspec-demo-data` | `pwsh scripts/run-desktop.ps1` |
+
+All three commands run the full app. The folder name only determines which saved state you see. The Windows build script passes an explicit directory, so if you normally use `PEERSPEC_HOME`, supply `-DataDirectory $env:PEERSPEC_HOME` to use that same folder. Close the other copy and back up the folder before opening it with a newer development build. Database upgrades may prevent older builds from reopening it.
+
 ## Windows installer
 
-By default, `scripts/package-windows.ps1` builds the internal NSIS installer, `PeerSpec_<version>_x64-unsigned-internal-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Use the public packaging mode below for distribution.
+By default, `scripts/package-windows.ps1` builds the NSIS installer, `PeerSpec_<version>_x64-unsigned-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Use the signed packaging mode below to publish automatic updates.
 
 - **Per user, no administrator rights.** It installs to `%LOCALAPPDATA%\PeerSpec` (or the folder you choose), writes only to your own registry hive and creates a Start menu shortcut. There is no machine-wide mode.
 - When upgrading the former **Peer Spec** installation, the installer reuses its registered folder, including a custom location. Windows lists the updated app as **PeerSpec**. Existing shortcuts to the app keep their launch arguments when renamed. The upgrade leaves the application data directory in place.
@@ -122,7 +136,7 @@ pwsh scripts/package-windows.ps1 -PublicSiteUrl $siteOrigin -CertificateThumbpri
 
 Run `python scripts/test-package-windows.py` for the packaging workflow and `python scripts/test-update-feed.py` for signing and promotion. A live rollout also needs a signed two-version test on a disposable Windows installation. Install the older public build, publish the higher version, then use **Settings → About → Updates → Check now → Install and restart** and verify the reported version and retained data.
 
-### Preparing an internal test feed
+### Preparing a local test feed
 
 1. Raise `version` in `crates/peer-spec-desktop/Cargo.toml`; the updater offers only a higher version.
 2. Run `pwsh scripts/package-windows.ps1 [-UpdateNotes "<what changed>"] [-UpdateBaseUrl <url of the feed folder>]`. When the updater key exists, the script also writes `.build\release\x86_64-pc-windows-msvc\update-feed\`: the installer, its `.sig` and `latest.json` for that version. Without the key it warns that the feed was skipped and builds only the installer, as before. The base URL defaults to the folder of the pinned endpoint, or to `http://127.0.0.1:8787/` for local testing when none is pinned.

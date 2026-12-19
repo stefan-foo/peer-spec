@@ -4,6 +4,12 @@ PeerSpec runs on your computer and on your phone. The Android app connects over 
 
 Use desktop and Android builds from the same revision. The [Remote control guide](../docs/features/phone-access.md) covers pairing, photos and files, Active work, read-only diffs and stopping a specific turn. Remote control stays local to your network. The computer still contacts the configured provider for agent requests.
 
+## Install the APK
+
+[Download PeerSpec for Android 10 or later](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.1.0_android.apk) and open the APK on your phone. Android companion 0.1.0 ships alongside desktop 0.0.1. Verify the file against the [release checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1).
+
+A locally signed debug build has a different signing identity. Android cannot upgrade it in place to the release APK. Uninstalling clears the phone's local drafts and pairings. Save any drafts first and pair again after installation.
+
 ## Build and install
 
 On Windows, install Android SDK Platform 36, Build Tools 36.0.0 and a JDK 17 or later. Android Studio includes a suitable JDK. From the repository root run:
@@ -40,6 +46,8 @@ icon in the bottom bar to see its destination.
 On Android 12 or later, **Add connection → Scan QR code** reads the code displayed on your PC. The scanner requests camera access when opened and processes frames in memory. The QR contains the PC's local address, port and public key fingerprint. Compare the six digits on both devices and approve the phone on the PC. The pairing-link form is also available on Android 10 and 11.
 
 The offline build checks SHA-256 for both Android libraries before compiling. ZXing Core 3.5.4 is compiled from reviewed source with annotation processing disabled. jsoup 1.24.1 is packaged from the verified release JAR for the HTML preview. The APK includes both licenses under `assets/licenses/`. [ZXing review](../supply-chain/reviews/2026-12-06-zxing-core.md) · [jsoup review](../supply-chain/reviews/2026-12-06-jsoup.md)
+
+Use `pwsh android/build.ps1 -Unsigned` to run the same Java tests and prepare `.build/android/peer-spec-unsigned.apk` for release signing. CI checks that output without access to the release key. For distribution, sign the aligned APK offline with the existing Android release key and verify the result using `apksigner verify --verbose --print-certs`. Keep the same signing identity and increase the manifest version code for updates.
 
 Keep the debug signing key under `.build/android` to install later debug builds over the same installation. The build uses Android framework views and the system Android Keystore.
 

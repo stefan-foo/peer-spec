@@ -2,7 +2,15 @@
 
 PeerSpec is a desktop app for writing and reviewing software specifications in your repository. Select a passage to discuss it with a teammate or ask a coding agent how the code works today.
 
-[Build and run](#build-and-run) · [Try it out](#try-it-out) · [Feature guide](docs/features/README.md) · [Extension SDK](sdk/plugins/README.md)
+[Install](#install) · [Build and run](#build-and-run) · [Try it out](#try-it-out) · [Feature guide](docs/features/README.md) · [Extension SDK](sdk/plugins/README.md)
+
+## Install
+
+For everyday use, [download PeerSpec for Windows x64](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.0.1_x64-setup.exe), run the installer and open **PeerSpec** from the Start menu. Choose **Add project…** and select your repository. You do not need Rust, Node.js or a coding agent to read and discuss a specification.
+
+The desktop app keeps your settings, discussions and local history in `%USERPROFILE%\.peerspec` by default. Your specification files stay in the project you opened.
+
+[Download the Android companion](https://github.com/stefan-foo/peer-spec/releases/download/v0.0.1/PeerSpec_0.1.0_android.apk) for Android 10 or later. On the PC, open **Settings → Remote control → Turn on and pair**. Connect both devices to the same Wi-Fi network, choose the PC on the phone and confirm that the codes match. See the [pairing guide](docs/features/phone-access.md) and [release checksums](https://github.com/stefan-foo/peer-spec/releases/tag/v0.0.1).
 
 ## What counts as the latest shipment status?
 
@@ -21,10 +29,12 @@ Install [Rust 1.98.1](rust-toolchain.toml) via rustup and Node.js with npm (24.x
 Install PowerShell 7, Python 3.11.4 or later, and Visual Studio Build Tools with MSVC x64 and **C++ CMake tools for Windows**.
 
 ```powershell
-pwsh scripts/run-desktop.ps1
+pwsh scripts/run-desktop.ps1 -DataDirectory "$HOME\.peerspec-dev"
 ```
 
-The script prepares Chromium (CEF) and SQLite, builds the app, and launches it with data in `%LOCALAPPDATA%\peerspec-demo-data`.
+This builds the full app with Chromium (CEF) and SQLite. Open your own repository and use the same command each time to keep your development settings and discussions. Edits still change the files in that repository.
+
+To use the installed app's data instead, close PeerSpec and back up the data folder first. A newer build may upgrade it. See [choosing a data folder](docs/features/installation-and-upgrade.md#choose-a-windows-data-folder) for the exact commands.
 
 ### macOS 14 or later on Apple silicon
 

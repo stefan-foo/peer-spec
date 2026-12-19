@@ -10,7 +10,7 @@
 
 .PARAMETER DataDirectory
     Absolute or relative data directory for the app. Default: %LOCALAPPDATA%\peerspec-demo-data
-    (outside the repository; disposable state, like the macOS run command in AGENTS.md).
+    (separate from the installed app). Reuse the same folder to reopen your discussions.
 
 .PARAMETER SkipFrontend
     Reuse desktop\dist instead of running npm ci and npm run build.

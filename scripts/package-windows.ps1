@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Builds the per-user Windows installer of PeerSpec for internal or public use.
+    Builds the per-user Windows installer of PeerSpec for direct installation or signed updates.
 
 .DESCRIPTION
     Prepares the pinned CEF distribution and the reviewed SQLite like run-desktop.ps1, builds the
@@ -10,7 +10,7 @@
     with the Windows packaging configuration (crates\peer-spec-desktop\tauri.package-windows.conf.json).
     The installer installs per user without administrator rights, does not bundle or download
     WebView2 (the app runs on CEF, D29), and carries the CEF runtime, the probe helper, the product
-    license, third-party notices and SBOM. Internal builds are marked unsigned. Public builds require signing.
+    license, third-party notices and SBOM. Local builds are marked unsigned. Public update feeds require signing.
 
     Tauri downloads its pinned NSIS build and plugins into %LOCALAPPDATA%\tauri on the first build
     (recorded in supply-chain/approvals.toml). Everything else runs offline from the locks.
@@ -32,7 +32,7 @@
     Reuse desktop\dist instead of running npm ci and npm run build.
 
 .PARAMETER UpdateBaseUrl
-    Internal feed folder URL. Default: the directory of the first
+    Local feed folder URL. Default: the directory of the first
     plugins.updater.endpoints entry in tauri.conf.json, else http://127.0.0.1:8787/ (local testing only).
 
 .PARAMETER UpdateNotes
@@ -95,7 +95,7 @@ if ($publicRelease) {
         Fail 'Public packaging requires -PublicSiteUrl, -CertificateThumbprint and -TimestampUrl.'
     }
     if ($PSBoundParameters.ContainsKey('UpdateBaseUrl')) {
-        Fail '-UpdateBaseUrl is for internal builds. Public packaging derives asset URLs from -PublicSiteUrl.'
+        Fail '-UpdateBaseUrl is for local builds. Public packaging derives asset URLs from -PublicSiteUrl.'
     }
 
     $siteUri = $null
@@ -201,10 +201,10 @@ if ($publicRelease) {
     $installer = $installers[0]
 } else {
     $installer = $installers | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    # Unsigned internal builds are labelled in the file name (REQ-058.2).
-    $labelled = $installer.Name -replace '-setup\.exe$', '-unsigned-internal-setup.exe'
+    # Unsigned builds are labelled in the file name (REQ-058.2).
+    $labelled = $installer.Name -replace '-setup\.exe$', '-unsigned-setup.exe'
     $installer = Move-Item -Force -Path $installer.FullName -Destination (Join-Path $bundleDir $labelled) -PassThru
-    Write-Host ("Installer: {0} ({1:N1} MB, unsigned internal build)" -f $installer.FullName, ($installer.Length / 1MB))
+    Write-Host ("Installer: {0} ({1:N1} MB, unsigned build)" -f $installer.FullName, ($installer.Length / 1MB))
 }
 
 # --- Update feed (REQ-261.3) -------------------------------------------------------------------

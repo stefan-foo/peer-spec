@@ -1,12 +1,16 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Builds and verifies a sideloadable debug APK with the installed Android SDK and JDK.
+    Builds a local debug APK or an aligned APK for separate release signing.
+
+.PARAMETER Unsigned
+    Run the tests and build without reading or creating a signing key. Sign the result before installation.
 #>
 [CmdletBinding()]
 param(
     [string] $Sdk = $env:ANDROID_HOME,
-    [string] $Jdk
+    [string] $Jdk,
+    [switch] $Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,11 +59,11 @@ try {
         & "$tools/aapt2.exe" compile --dir "$PSScriptRoot/res" -o $resources
         $compileResources = @($resources)
     }
-    $unsigned = Join-Path $stage 'unsigned.apk'
+    $unaligned = Join-Path $stage 'unsigned.apk'
     $assets = Join-Path $stage 'assets'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $assets -Recurse
     Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'LICENSE') -Destination $assets
-    & "$tools/aapt2.exe" link -I $platform --min-sdk-version 29 --target-sdk-version 36 --manifest "$PSScriptRoot/AndroidManifest.xml" --java $generated -A $assets -o $unsigned @compileResources
+    & "$tools/aapt2.exe" link -I $platform --min-sdk-version 29 --target-sdk-version 36 --manifest "$PSScriptRoot/AndroidManifest.xml" --java $generated -A $assets -o $unaligned @compileResources
 
     $sources = @(Get-ChildItem -Path "$PSScriptRoot/src/main/java", $generated -Recurse -Filter '*.java' -File)
     $sourceList = Join-Path $stage 'sources.txt'
@@ -68,9 +72,16 @@ try {
     $archive = Join-Path $stage 'classes.jar'
     & "$Jdk/bin/jar.exe" cf $archive -C $classes .
     & "$Jdk/bin/java.exe" -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib $platform --output $dex $archive $jsoup
-    & "$Jdk/bin/jar.exe" uf $unsigned -C $dex classes.dex
+    & "$Jdk/bin/jar.exe" uf $unaligned -C $dex classes.dex
     $aligned = Join-Path $stage 'aligned.apk'
-    & "$tools/zipalign.exe" -p -f 4 $unsigned $aligned
+    & "$tools/zipalign.exe" -p -f 4 $unaligned $aligned
+
+    if ($Unsigned) {
+        $apk = Join-Path $output 'peer-spec-unsigned.apk'
+        Copy-Item -LiteralPath $aligned -Destination $apk -Force
+        Write-Output $apk
+        return
+    }
 
     $keystore = Join-Path $output 'debug.keystore'
     if (-not (Test-Path -LiteralPath $keystore)) {
