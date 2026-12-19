@@ -39,7 +39,9 @@ jobs:
       - name: Prepare locked Rust dependencies
         run: |
           rustup show active-toolchain || rustup toolchain install
-          cargo fetch --locked --target aarch64-apple-darwin
+          # The inventory resolves offline metadata for the whole lockfile before filtering by target.
+          cargo fetch --locked
+          cargo metadata --format-version 1 --locked --offline > /dev/null
       - name: Build and verify the app and containment probe
         run: |
           ./scripts/run-desktop.sh --release --build-only
@@ -59,7 +61,7 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$restored/Contents/Info.plist")" = "${TAG#v}"
           for binary in peer-spec-desktop peer-spec-probe; do
             test -x "$restored/Contents/MacOS/$binary"
-            lipo -verify_arch arm64 "$restored/Contents/MacOS/$binary"
+            lipo "$restored/Contents/MacOS/$binary" -verify_arch arm64
           done
           shasum -a 256 "$file" | tee "$file.sha256"
           echo "ARCHIVE=$file" >> "$GITHUB_ENV"
