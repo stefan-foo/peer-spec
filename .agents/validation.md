@@ -21,7 +21,7 @@ Use the [build prerequisites](../README.md#build-and-run). Select the checks for
 
 - After editing `crates/peer-spec-core/src/renderer_protocol.rs`, regenerate `renderer/protocol.json` by setting `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1` for the core test command with filter `renderer_protocol`.
 - Regenerate `desktop/src/generated/bindings.ts` from Rust using the [desktop instructions](../desktop/README.md). Never edit either generated file by hand.
-- Keep build caches. Preserve reviewed inputs under `vendor/`. Use the [dependency review](dependencies.md) for updates.
+- Keep build caches. Preserve reviewed inputs under `vendor/`. For dependency updates follow the [project rules](../AGENTS.md) and run `python scripts/dependency-gate.py consistency`.
 
 ## Coordinating work
 
