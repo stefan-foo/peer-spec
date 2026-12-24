@@ -53,8 +53,9 @@ pub(crate) const SNAPSHOT_FILE_LIMIT: u64 = files::ASSET_LIMIT;
 pub(crate) const CROWDED_FOLDER_FILES: usize = 200;
 /// How often a turn waiting for another in-place turn of its specification checks for a stop.
 const WAIT_CHECK: Duration = Duration::from_millis(250);
-/// The most files [`Outside`] stamps; a larger project is not checked.
-pub(crate) const OUTSIDE_FILE_LIMIT: usize = 20_000;
+/// The most files [`Outside`] stamps; a larger project is not checked. Large monorepos hold tens of
+/// thousands of files, and stamping one is a single metadata read.
+pub(crate) const OUTSIDE_FILE_LIMIT: usize = 50_000;
 
 /// Why a path was left out of a turn's snapshot; a change below it is not recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

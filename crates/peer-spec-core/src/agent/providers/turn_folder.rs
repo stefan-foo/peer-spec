@@ -19,7 +19,7 @@
 //! turns; [`prepare`] makes it again with the same canonical paths, so a live process keeps
 //! working.
 use crate::WorkbenchError;
-use crate::platform;
+use crate::{files, platform};
 use std::path::{Path, PathBuf};
 
 /// Separate roots keep a provider switch from carrying over scratch files.
@@ -72,14 +72,19 @@ pub(super) fn folder(
 }
 
 /// Makes the context's [`folder`] and copies `capture`'s `turn-context.json` into it. Runs on the
-/// run's thread before the provider gets the turn.
+/// run's thread before the provider gets the turn. The capture's file is read-only and a copied
+/// file keeps that access on Unix, so the previous turn's copy is replaced, never written into.
 ///
 /// Errors: filesystem errors, and a capture without its turn context.
 pub(super) fn prepare(
     mut folder: TurnFolder,
     capture: &Path,
 ) -> Result<TurnFolder, WorkbenchError> {
-    std::fs::copy(capture.join(TURN_CONTEXT), &folder.turn_context)?;
+    files::replace_file(
+        &files::open_root(&folder.context, None)?,
+        TURN_CONTEXT,
+        &std::fs::read(capture.join(TURN_CONTEXT))?,
+    )?;
     let run = capture
         .parent()
         .and_then(Path::file_name)
@@ -106,4 +111,36 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), WorkbenchError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::capture::write_captured;
+
+    /// Every later turn of a context replaces the turn context the turn before it left, also a
+    /// read-only copy that an earlier version made.
+    #[test]
+    fn a_later_turn_replaces_the_read_only_turn_context() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-turn-folder-{}", uuid::Uuid::new_v4()));
+        let context_id = uuid::Uuid::new_v4().to_string();
+        let turn = |run: &str, text: &str| {
+            let capture = base.join("agent-runs").join(run).join("capture");
+            std::fs::create_dir_all(&capture).unwrap();
+            write_captured(&capture.join(TURN_CONTEXT), text.as_bytes()).unwrap();
+            let folder = folder(Provider::Codex, &base, &context_id).unwrap();
+            prepare(folder, &capture).unwrap().turn_context
+        };
+        let shared = turn("first", "first turn");
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "first turn");
+        assert_eq!(turn("second", "second turn"), shared);
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "second turn");
+
+        std::fs::remove_file(&shared).unwrap();
+        write_captured(&shared, b"copy of an earlier version").unwrap();
+        turn("third", "third turn");
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "third turn");
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
