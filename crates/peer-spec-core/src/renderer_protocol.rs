@@ -591,7 +591,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "messageSelection",
-        purpose: "The person's text selection changed in a discussion transcript. It lies in the body of one posted message (`messageID`, the id of its `article` without `message-`), outside the message's reported work, quote cards and side-chat links; `excerpt` is its text with white space runs collapsed, or null with `tooLong` true when it has more than `maximumExcerptCharacters` characters; `geometry` is where the selection is. `messageID`, `excerpt` and `geometry` are null and `tooLong` is false when no such selection exists (it was cleared, collapsed or reaches outside one message body). The host decides whether to offer a reply.",
+        purpose: "The person's text selection changed in a discussion transcript. It lies in the body of one posted message (`messageID`, the id of its `article` without `message-`), outside the message's reported activity (the agent's commentary counts as its text), quote cards and side-chat links; `excerpt` is its text with white space runs collapsed, or null with `tooLong` true when it has more than `maximumExcerptCharacters` characters; `geometry` is where the selection is. `messageID`, `excerpt` and `geometry` are null and `tooLong` is false when no such selection exists (it was cleared, collapsed or reaches outside one message body). The host decides whether to offer a reply.",
         fields: &[
             GENERATION,
             Field::new("messageID", Kind::String)

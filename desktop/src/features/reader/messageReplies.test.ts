@@ -71,7 +71,12 @@ const article = (id: string, body: string) =>
   `<div class="discussion-message-actions"></div></article>`;
 const transcript = (...articles: string[]) =>
   `\n<section class="discussion-transcript">${articles.join("")}</section>`;
-const work = '<div class="discussion-work" id="work-m1"><p class="work-text">Read the fixtures</p></div>';
+const workOf = (...steps: string[]) =>
+  `<div class="discussion-work" id="work-m1"><ol class="discussion-work-steps">${steps.join("")}</ol></div>`;
+const thought = '<li class="work-thought"><p class="work-text">Read the fixtures</p></li>';
+const commentary = (text: string) =>
+  `<li class="work-commentary"><div class="work-text"><ul><li>${text}</li></ul></div></li>`;
+const work = workOf(thought);
 
 const textOf = (selector: string): Text => {
   const text = document.querySelector(selector)?.firstChild;
@@ -175,6 +180,44 @@ describe("selecting text in a posted message", () => {
     ]);
   });
 
+  it("reports a triple-clicked last block, whose range ends at the start of the hover row or the next step", async () => {
+    await rendererWindow.peerSpecRender(
+      transcript(
+        article("m1", `${workOf(commentary("Only seven lines"), thought)}<p class="said">Done.</p>`),
+      ),
+      "g1",
+      {},
+    );
+    const row = document.querySelector("#message-m1 .discussion-message-actions");
+    const step = document.querySelector(".work-thought");
+    if (row === null || step === null) throw new Error("the transcript has no hover row or step");
+    await select([textOf("#message-m1 p.said"), 0], [row, 0]);
+    await select([textOf(".work-commentary li"), 0], [step, 0]);
+    expect(selections().map(({ messageID, excerpt }) => ({ messageID, excerpt }))).toEqual([
+      { messageID: "m1", excerpt: "Done." },
+      { messageID: "m1", excerpt: "Only seven lines" },
+    ]);
+  });
+
+  it("reports the agent's commentary between its activity, but not a range that reaches into the activity", async () => {
+    await rendererWindow.peerSpecRender(
+      transcript(
+        article("m1", `${workOf(commentary("Only seven lines exist"), thought)}<p class="said">Done.</p>`),
+      ),
+      "g1",
+      {},
+    );
+    const text = textOf(".work-commentary li");
+    await select([text, 5], [text, 16]);
+    expect(selections()).toEqual([expect.objectContaining({ messageID: "m1", excerpt: "seven lines" })]);
+
+    post.mockClear();
+    await select([text, 5], [textOf("#message-m1 p.said"), 4]);
+    expect(selections()).toEqual([
+      { generation: "g1", messageID: null, excerpt: null, tooLong: false, geometry: null },
+    ]);
+  });
+
   it("reports a selection over the limit as too long, without its text", async () => {
     const long = "word ".repeat(1000);
     await rendererWindow.peerSpecRender(transcript(article("m1", `<p>${long}</p>`)), "g1", {});
@@ -262,6 +305,17 @@ describe("quote cards", () => {
     highlights().clear();
     card?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(highlights().has("revealed-excerpt")).toBe(true);
+  });
+
+  it("highlights an excerpt taken from the agent's commentary", async () => {
+    await rendererWindow.peerSpecRender(
+      transcript(article("m0", `${workOf(thought, commentary("Only seven lines exist"))}<p>Done.</p>`)),
+      "g1",
+      {},
+    );
+    expect(rendererWindow.peerSpecRevealMessage("m0", "seven lines")).toBe(true);
+    const highlight = highlights().get("revealed-excerpt") as { ranges: Range[] } | undefined;
+    expect(highlight?.ranges.map((range) => range.toString())).toEqual(["seven lines"]);
   });
 
   it("highlights the whole message when the excerpt is no longer found there, and nothing for an unknown message", async () => {

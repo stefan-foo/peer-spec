@@ -1141,11 +1141,12 @@
   // A selection inside the body of one posted message of a transcript can be replied to or started a side chat from
   // (SPEC-033): the renderer reports it as messageSelection and the host shows the bar. The range must lie in one
   // message's body (`article.discussion-message[id^='message-']`; a running turn has no such id) and touch neither the
-  // reported work nor the quote cards and side-chat links, which are not what the message says. The excerpt is the
+  // reported activity nor the quote cards and side-chat links, which are not what the message says. The agent's
+  // commentary between its activity is what it said, so it can be quoted like the answer. The excerpt is the
   // range's text with white space collapsed; one over the limit is reported as too long, without text. Nulls clear.
   // A render keeps a selection that its message still shows as it was (a streamed update elsewhere in the transcript).
   // A scroll or a layout change reports the selection again, so the bar follows it.
-  const unquotableInMessage = ".discussion-work, .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats, .peer-options-actions";
+  const unquotableInMessage = ".discussion-work-summary, .discussion-work > [role='status'], .discussion-work-steps > li:not(.work-commentary), .discussion-work-interim, .discussion-excerpt-replies, .discussion-side-chats, .peer-options-actions";
   const maximumExcerptCharacters = limits.maximumExcerptCharacters;
 
   function messageArticle(messageID) {
@@ -1154,6 +1155,26 @@
 
   function messageBodyOf(article) {
     return article.querySelector(":scope > .discussion-bubble > .discussion-message-body");
+  }
+
+  // The selection's range, ending with its last selected text: a triple click ends the range at the start of the
+  // next block, which may be outside the message although nothing there is selected.
+  function selectedTextRange() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0).cloneRange();
+    const { endContainer, endOffset } = range;
+    if (endContainer.nodeType === Node.TEXT_NODE && endContainer.data.slice(0, endOffset).trim() !== "") return range;
+    // Backwards from the end over the text, without a message's hover row (its time and Copy), which follows its body.
+    const walker = document.createTreeWalker(documentRoot, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.data.trim() === "" || node.parentElement.closest(".discussion-message-actions")
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    walker.currentNode = endContainer.childNodes[endOffset] ?? endContainer;
+    const atContainerEnd = endContainer.nodeType === Node.ELEMENT_NODE && endOffset === endContainer.childNodes.length;
+    const text = (atContainerEnd ? walker.lastChild() : null) ?? walker.previousNode();
+    if (text && range.comparePoint(text, text.length) === 0) range.setEnd(text, text.length);
+    return range;
   }
 
   // The posted message and its body that all of `range` lies in, outside what cannot be quoted; otherwise null.
@@ -1171,10 +1192,8 @@
   }
 
   function currentMessageSelection() {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-    const range = selection.getRangeAt(0);
-    const message = quotableMessage(range);
+    const range = selectedTextRange();
+    const message = range && quotableMessage(range);
     if (!message) return null;
     const excerpt = range.toString().replace(/\s+/g, " ").trim();
     if (excerpt === "") return null;
@@ -1213,10 +1232,8 @@
 
   // Where in `body`'s text (its text nodes in order, as Range.toString reads them) the selection starts.
   function captureMessageSelection() {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-    const range = selection.getRangeAt(0);
-    const message = quotableMessage(range);
+    const range = selectedTextRange();
+    const message = range && quotableMessage(range);
     if (!message) return null;
     const before = document.createRange();
     before.selectNodeContents(message.body);
@@ -3568,7 +3585,7 @@
   }
 
   // The text node and offset of the characters of `body`, read as a transcript message's text (its text nodes in
-  // order outside the reported work, quote cards and side-chat links) with every run of white space as one space.
+  // order outside the reported activity, quote cards and side-chat links) with every run of white space as one space.
   // The excerpt of a reply is such text, so its first match in a message is the passage it was taken from.
   function findExcerpt(body, excerpt) {
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
