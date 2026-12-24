@@ -73,8 +73,8 @@ fn the_probe_list_maps_by_peer_spec_rules() {
         .iter()
         .map(|listed| listed.model.default_reasoning_effort.as_str())
         .collect();
-    // Curated defaults for curated models (Opus, Sonnet high; Haiku medium), else `medium`.
-    assert_eq!(defaults, ["high", "medium", "high", "medium"]);
+    // Curated defaults for curated models (Opus, Fable, Sonnet high; Haiku medium).
+    assert_eq!(defaults, ["high", "high", "high", "medium"]);
     // A choice saved under the full identifier an alias resolves to names the same model.
     let sonnet = &listed[2].model;
     assert_eq!(sonnet.resolved_id.as_deref(), Some("claude-sonnet-5-5"));
@@ -122,6 +122,42 @@ fn a_lone_default_is_kept_and_rows_without_levels_are_not_offered() {
     // Not curated: `medium` when offered, else the first level.
     assert_eq!(listed[1].model.default_reasoning_effort, "medium");
     assert_eq!(listed[0].model.default_reasoning_effort, "low");
+}
+
+/// A Claude Code update that moves the aliases to the next models (the rows of 2.1.358) shows
+/// their versions and keeps the default level each family had.
+#[test]
+fn updated_aliases_keep_their_family_default_level() {
+    let row = |alias: &str, resolved: &str| {
+        json!({"value": alias, "resolvedModel": resolved, "displayName": alias, "description": "d",
+            "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]})
+    };
+    let listed = listed_models(answer(json!([
+        row("default", "claude-opus-5-6"),
+        row("opus", "claude-opus-5-6"),
+        row("fable", "claude-fable-5-2"),
+        row("sonnet", "claude-sonnet-5-6"),
+        row("haiku", "claude-haiku-5-5")
+    ])))
+    .unwrap();
+    let shown: Vec<(&str, &str)> = listed
+        .iter()
+        .map(|listed| {
+            (
+                listed.model.display_name.as_str(),
+                listed.model.default_reasoning_effort.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Opus 5.6", "high"),
+            ("Fable 5.2", "high"),
+            ("Sonnet 5.6", "high"),
+            ("Haiku 5.5", "medium")
+        ]
+    );
 }
 
 /// The curated default is used only when the program offers it.
@@ -337,7 +373,15 @@ fn a_failed_discovery_falls_back_to_the_curated_list_with_its_reason() {
         .unwrap();
         assert_eq!(
             ids(&models.listed),
-            ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+            [
+                "claude-opus-5-6",
+                "claude-fable-5-2",
+                "claude-sonnet-5-6",
+                "claude-haiku-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-1",
+                "claude-sonnet-5-5"
+            ]
         );
         assert!(
             matches!(&models.source, ModelSource::Curated { reason: found } if found.contains(reason)),
