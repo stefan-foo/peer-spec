@@ -39,7 +39,8 @@ pub(super) fn mapped_text<'a>(
 }
 
 impl Workbench {
-    /// Rejects stale revisions, invented locations and partial selections in transformed text.
+    /// Resolves a nonempty selection in the displayed revision, expanding an endpoint inside
+    /// transformed Markdown to the outer edge of its parser span.
     /// The returned source range grants no persistence or provider authority.
     pub fn resolve_rendered_selection(
         &self,
@@ -71,12 +72,17 @@ impl Workbench {
             }
             (start.start_utf8, start.end_utf8, SourceSpanKind::Diagram)
         } else {
-            if end.kind != SourceSpanKind::Text || selection.start_span > selection.end_span {
+            // Check the rendered order before widening can turn an empty or reversed drag
+            // inside one transformed span into a valid source passage.
+            if end.kind != SourceSpanKind::Text
+                || (selection.start_span, selection.start_offset)
+                    >= (selection.end_span, selection.end_offset)
+            {
                 return Err(invalid_location());
             }
             (
-                endpoint(&snapshot.source, start, selection.start_offset)?,
-                endpoint(&snapshot.source, end, selection.end_offset)?,
+                endpoint(&snapshot.source, start, selection.start_offset, Edge::Start)?,
+                endpoint(&snapshot.source, end, selection.end_offset, Edge::End)?,
                 SourceSpanKind::Text,
             )
         };
@@ -103,7 +109,18 @@ impl Workbench {
     }
 }
 
-fn endpoint(source: &str, span: &SourceSpan, offset: u64) -> Result<u64, WorkbenchError> {
+/// Which edge of the selected passage to extend when only the whole span maps exactly.
+enum Edge {
+    Start,
+    End,
+}
+
+fn endpoint(
+    source: &str,
+    span: &SourceSpan,
+    offset: u64,
+    edge: Edge,
+) -> Result<u64, WorkbenchError> {
     let raw = source
         .get(span.start_utf8 as usize..span.end_utf8 as usize)
         .ok_or_else(invalid_location)?;
@@ -115,15 +132,17 @@ fn endpoint(source: &str, span: &SourceSpan, offset: u64) -> Result<u64, Workben
     if raw == span.text {
         return Ok(span.start_utf8 + mapped.start());
     }
-    // Whole parser chunks map exactly even when Markdown escapes, entities or code delimiters
-    // differ from the rendered text. A partial transformed chunk needs explicit Source selection.
+    // A selection can touch a transformed span at its boundary without including it.
     if offset == 0 {
         return Ok(span.start_utf8);
     }
     if mapped.start() == span.text.len() as u64 {
         return Ok(span.end_utf8);
     }
-    Err(WorkbenchError::InvalidInput("This selection crosses transformed Markdown text. Select the complete word or use Source for an exact partial range.".into()))
+    Ok(match edge {
+        Edge::Start => span.start_utf8,
+        Edge::End => span.end_utf8,
+    })
 }
 
 fn invalid_location() -> WorkbenchError {

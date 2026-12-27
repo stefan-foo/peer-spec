@@ -319,19 +319,90 @@ fn source_content_cannot_forge_renderer_locations() {
         app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, request)
             .is_err()
     );
-    let code = snapshot
-        .source_spans
-        .iter()
-        .position(|s| s.text == "hello")
-        .unwrap() as u32;
+}
+
+#[test]
+fn rendered_selection_expands_only_the_transformed_spans_it_touches() {
+    let fixture = Fixture::new();
+    let source = "Before `a🚀b` middle `a🚀b` after.\n";
+    fixture.write("design.md", source.as_bytes());
+    let (app, spec) = fixture.app();
+    let snapshot = app.read_document(&spec, "design.md").unwrap();
+    let resolve = |start_span, start_offset, end_span, end_offset| {
+        app.resolve_rendered_selection(
+            &spec,
+            "design.md",
+            &snapshot.revision,
+            RenderedSelection {
+                start_span,
+                start_offset,
+                end_span,
+                end_offset,
+            },
+        )
+    };
+    // A partial selection in the second of two identical inline code spans stays there.
+    let range = resolve(3, 1, 3, 3).unwrap();
+    assert_eq!(
+        range.start_utf16,
+        "Before `a🚀b` middle ".encode_utf16().count() as u64
+    );
+    let draft = app
+        .start_inline_discussion_draft(
+            &spec,
+            &uuid::Uuid::new_v4().to_string(),
+            "design.md",
+            &snapshot.revision,
+            peer_spec_core::anchors::Utf16Range::new(range.start_utf16, range.end_utf16),
+            peer_spec_core::anchors::AnchorKind::Passage,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        app.read_discussion_anchor(&draft.id, None)
+            .unwrap()
+            .unwrap()
+            .original
+            .selected_source(),
+        "`a🚀b`"
+    );
+
+    let utf16: Vec<_> = source.encode_utf16().collect();
+    for (start, from, end, to, expected) in [
+        (0, 3, 1, 1, "ore `a🚀b`"),
+        (1, 3, 2, 4, "`a🚀b` mid"),
+        (1, 3, 3, 1, "`a🚀b` middle `a🚀b`"),
+        (1, 4, 3, 0, " middle "),
+    ] {
+        let range = resolve(start, from, end, to).unwrap();
+        let selected = &utf16[range.start_utf16 as usize..range.end_utf16 as usize];
+        assert_eq!(String::from_utf16(selected).unwrap(), expected);
+    }
+
+    // Widening must not legitimize collapsed, reversed, split-surrogate or out-of-bounds offsets.
+    for (from, to) in [(1, 1), (3, 1), (2, 3), (1, 5)] {
+        assert!(matches!(
+            resolve(1, from, 1, to),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+}
+
+#[test]
+fn rendered_selection_limit_applies_after_expanding_inline_code() {
+    let fixture = Fixture::new();
+    let code = "x".repeat(peer_spec_core::anchors::SOURCE_ANCHOR_SELECTION_BYTES);
+    fixture.write("README.md", format!("`{code}`").as_bytes());
+    let (app, spec) = fixture.app();
+    let snapshot = app.read_document(&spec, "README.md").unwrap();
     let partial = RenderedSelection {
-        start_span: code,
-        end_span: code,
+        start_span: 0,
+        end_span: 0,
         start_offset: 1,
         end_offset: 3,
     };
-    assert!(
-        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, partial)
-            .is_err()
-    );
+    assert!(matches!(
+        app.resolve_rendered_selection(&spec, "README.md", &snapshot.revision, partial),
+        Err(WorkbenchError::InvalidInput(message)) if message.contains("size limit")
+    ));
 }

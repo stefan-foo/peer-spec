@@ -384,13 +384,19 @@ Focused desktop navigation regressions: in `desktop/`, run `npm test -- src/feat
 
 ## Desktop passage navigation and code blocks
 
+In Read, if your selection starts or ends inside text that Markdown changed for display, PeerSpec
+includes the whole affected part when you start or reattach a discussion or reference the passage.
+For example, selecting part of an inline code span includes the entire span and its backticks.
+Surrounding plain text keeps your exact selection. Use Source to select part of the Markdown itself.
+
 Click the quoted passage above a discussion to reveal it in the document; the thread header no
 longer repeats a Show in document button. Clicking an anchored passage or its pin opens its
 thread. When multiple discussions share the passage, a menu lists their titles; Up/Down, Home/End,
 Enter, and Escape select or dismiss it. A whole code-block comment highlights the code block as
 one element, while a comment on part of its code keeps a text passage highlight. Selecting all the
 code before Chat or Your agent uses the same whole-block target without changing stored anchors.
-Focused check from `desktop/`: `npm test -- src/features/reader/sharedRenderer.test.ts src/features/discussions/ThreadBar.test.ts`.
+Run `./scripts/test-core.sh -p peer-spec-core --test reader_selection` on macOS. From `desktop/`, run
+`npm test -- src/features/reader/anchoredSpans.test.ts src/features/reader/DocumentReader.test.ts src/features/reader/sharedRenderer.test.ts`.
 
 
 ## Connect the open discussion to its passage (desktop)
