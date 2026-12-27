@@ -20,7 +20,7 @@ export type DiscussionGroup = "needsYou" | "open" | "resolved";
 export const groupHeadings: Readonly<Record<DiscussionGroup, string>> = {
   needsYou: "Needs you",
   open: "Open",
-  resolved: "Resolved",
+  resolved: "Archived",
 };
 
 /**
@@ -51,9 +51,9 @@ export function draftEntryId(draftId: string): string {
 
 /**
  * The rows of the list: "Needs you" (the core's `NeedsAttention` pages), then "Open" (unposted
- * discussions first, then the core's `Open` pages), then, when shown, "Resolved". A discussion is
+ * discussions first, then the core's `Open` pages), then, when shown, "Archived". A discussion is
  * listed once, in the first group that holds it; the groups keep the core's order. `resolved` is
- * `null` while Resolved is not shown.
+ * `null` while Archived is not shown.
  */
 export function discussionEntries(
   needsYou: ReadonlyArray<DiscussionSummary>,

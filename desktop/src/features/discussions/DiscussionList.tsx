@@ -1,7 +1,9 @@
-import { type KeyboardEvent, type Ref, useMemo } from "react";
+import { type KeyboardEvent, type Ref, useCallback, useMemo, useState } from "react";
 
 import { Button, InlineNotice, SelectableList, useMinuteClock } from "../../components";
-import type { Draft, SideChatParent } from "../../generated/bindings";
+import type { DiscussionSummary, Draft, SideChatParent } from "../../generated/bindings";
+import { setConversationResolved } from "../../ipc/discussions";
+import { describeFailure } from "../../ipc/host";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { PostedDiscussionRow } from "./DiscussionRow";
@@ -49,7 +51,7 @@ type ListShows = "open" | "withResolved";
 
 const listShowsOptions: ReadonlyArray<{ value: ListShows; label: string }> = [
   { value: "open", label: "Open" },
-  { value: "withResolved", label: "Open and resolved" },
+  { value: "withResolved", label: "Open and archived" },
 ];
 
 const placeOptions: ReadonlyArray<{ value: PlaceFilter; label: string }> = (
@@ -64,12 +66,12 @@ const orderOptions: ReadonlyArray<{ value: DiscussionOrder; label: string }> = (
  * The list of the Discussions panel (SPEC-015 REQ-089.1): the start field of a specification-wide
  * discussion with the one filter menu (status, place and order), then every discussion of the specification, inline and
  * specification-wide, in one list: "Needs you" (the core's `NeedsAttention` pages), "Open" (the
- * core's `Open` pages without those) and "Resolved" when the status filter includes it. The core
+ * core's `Open` pages without those) and "Archived" when the status filter includes it. The core
  * decides membership and order; the list only removes a discussion an earlier group already holds
  * and keeps the rows of the chosen place. While the specification runs One session, the session's
  * strip sits above the rows. The arrow keys select a row; Enter and a click open it
- * (`onOpen`). `needsYou` is the caller's reading of the `NeedsAttention` filter, which the title
- * bar counts too; `shownPath` is the document the window shows, for "This document".
+ * (`onOpen`); the hovered row's button archives it in place. `needsYou` is the caller's reading of
+ * the `NeedsAttention` filter, which the title bar counts too; `shownPath` is the document the window shows, for "This document".
  */
 export function DiscussionList({
   needsYou,
@@ -113,6 +115,17 @@ export function DiscussionList({
   const editing = useSpecificationEditing(specificationId);
   const jobs = editing.activity?.jobs ?? [];
   const now = useMinuteClock();
+  const [archiveFailure, setArchiveFailure] = useState<string | null>(null);
+  // The change feed moves the row; only a failure is left to say.
+  const setArchived = useCallback(async (summary: DiscussionSummary, archived: boolean) => {
+    setArchiveFailure(null);
+    try {
+      await setConversationResolved(summary, archived);
+    } catch (error: unknown) {
+      const action = archived ? "archived" : "unarchived";
+      setArchiveFailure(`The discussion could not be ${action}: ${describeFailure(error)}`);
+    }
+  }, []);
   // Document order sorts every discussion, so it loads every page and shows the rows once they are in.
   const allLoaded = useEveryPage(
     needsYou,
@@ -258,6 +271,17 @@ export function DiscussionList({
           <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>
         </div>
       )}
+      {archiveFailure !== null && (
+        <div className="discussion-list-notice">
+          <InlineNotice
+            onDismiss={() => {
+              setArchiveFailure(null);
+            }}
+          >
+            {archiveFailure}
+          </InlineNotice>
+        </div>
+      )}
       {draftsFailure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice severity="warning">{draftsFailure}</InlineNotice>
@@ -327,6 +351,7 @@ export function DiscussionList({
                 anchor={anchors.anchors.get(entry.summary.id)}
                 status={rowAgentStatus(entry.summary, jobs)}
                 now={now}
+                onSetArchived={canComment ? setArchived : undefined}
               />
             )
           }

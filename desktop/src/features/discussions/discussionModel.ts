@@ -129,7 +129,7 @@ export function rowIcon(scope: DiscussionScope, attachment: Attachment | undefin
 
 /** The second line of a row: `Open · Unread · Attached`, joined as the native list joins them. */
 export function rowStatus(summary: DiscussionSummary, attachment: Attachment | undefined): string {
-  const parts = [summary.resolved ? "Resolved" : "Open"];
+  const parts = [summary.resolved ? "Archived" : "Open"];
   if (summary.is_unread) parts.push("Unread");
   if (summary.scope === "Inline" && attachment !== undefined) {
     parts.push(

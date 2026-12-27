@@ -90,8 +90,8 @@ app; the sizes of the Swift reference below it are kept as background.
   edge replaces its scroll bar. Anchored discussions are avatar pins in the text; review changes are
   inline with a review bar.
 - **Discussions panel** (`features/discussions/DiscussionsPanel.tsx`): a list (New discussion… with the
-  one Filter menu for status, place and order, Needs you / Open / Resolved) with a drill-in thread,
-  back navigation with Escape, Expand and, while it floats, Close; its `…` menu holds the agent mode, Resolve all and Edit
+  one Filter menu for status, place and order, Needs you / Open / Archived) with a drill-in thread,
+  back navigation with Escape, Expand and, while it floats, Close; its `…` menu holds the agent mode, Archive all and Edit
   history. Settings is a full page that replaces the whole window (title bar included), not a region.
 - **Swift reference.** The native app's window, for comparison: a sidebar of min 250, ideal 310, max
   440 _(Swift: `navigationSplitViewColumnWidth`)_, the reader (min 360) with its per-file discussion
@@ -476,8 +476,8 @@ Each is a deliberate departure, with its reason:
     Ctrl+Shift+Delete closes the selected project, Ctrl+G and Ctrl+Shift+G step through find
     matches, Ctrl+1 and Ctrl+2 switch between Read and Source. While the project tree has focus,
     Ctrl+F searches the projects, as in the native app.
-18. **Resolve all counts first** (conversations-review.md §19.11). A dialog says how many open discussions
-    of the scope will be resolved, including unloaded pages, before it resolves them; the native
+18. **Archive all counts first** (conversations-review.md §19.11). A dialog says how many open discussions
+    of the scope will be archived, including unloaded pages, before it archives them; the native
     button resolves at once.
 19. **An unattached passage is a visible warning** (conversations-review.md §3). The warning, the core's
     reason and Reattach are above the transcript; the native app keeps them in a collapsed
@@ -512,7 +512,7 @@ Each is a deliberate departure, with its reason:
 29. **Accent as text uses `--color-link`** (4.5:1: `#0062cc` light, `#5aaaff` dark; `LinkText` in
     forced colors) where `--color-accent` (about 3.5:1 on the sidebar) would carry text, as on the
     sidebar's "Show more" link.
-30. **Transient "Copied"** beside Copy complete discussion, and Resolve and Reopen disabled while
+30. **Transient "Copied"** beside Copy complete discussion, and Archive and Unarchive disabled while
     the core saves; the native buttons show neither.
 31. **A run's last state stays as one quiet line** (agent.md §5, T3.3). The native composer shows
     the run line only while the turn is active. The desktop composer keeps one caption line for the
@@ -819,8 +819,8 @@ Each is a deliberate departure, with its reason:
       discussion whose passage is located opens its document, scrolls to the block and opens its
       card there; the thread column then says "Open at its passage in …" with **Show in document**
       and **Open here**, instead of repeating the thread. An inline discussion that cannot be
-      located opens in the pane, where it can be reattached. Resolve all resolves the open
-      discussions of both scopes ("Resolve all discussions?"). _Reason:_ a reviewer sweeps one list,
+      located opens in the pane, where it can be reattached. Archive all archives the open
+      discussions of both scopes ("Archive all discussions?"). _Reason:_ a reviewer sweeps one list,
       and selecting no longer flips a scope toggle. _Cost:_ arrowing over inline rows moves the
       reader with the selection. Native app: the Global/Inline toggle, a thread for every row.
 63. **Live reader refresh keeps the reading position** (2026-10-08, T2.9). Unlike Swift's changed
@@ -942,9 +942,9 @@ Each is a deliberate departure, with its reason:
       the only place a specification-wide discussion starts (D8); it opens the unposted composer in
       the thread column. Then **Needs you** (the core's `NeedsAttention` filter), **Open** (unposted
       composers, then the core's `Open` filter without the discussions already under Needs you,
-      de-duplicated by id only) and, when **Show** is "Open and resolved", **Resolved**. Block and
+      de-duplicated by id only) and, when **Show** is "Open and archived", **Archived**. Block and
       specification-wide discussions of every file share the rows of item 60 (kind icon, location,
-      badge, unread dot). **Resolve all…** stays beside Show. The view selects the first row when
+      badge, unread dot). **Archive all…** stays beside Show. The view selects the first row when
       nothing is selected, so the thread column is never an empty "Choose a discussion". Up and
       Down select and show a thread without moving the document; Enter moves to its composer.
     - _Thread._ The thread column is the standard thread. A block discussion's thread starts with
@@ -1169,7 +1169,7 @@ Each is a deliberate departure, with its reason:
 78. **Project discussions open on their project page** (2026-10-08, SPEC-014 T5, REQ-079.2,
     REQ-078.3). A project discussion's thread takes the project page's whole width, as the
     Discussions view's thread column does for a specification: **Back to <project>** in a bar on
-    top, then the standard thread (title with Rename, Copy, Open in window, Resolve or Reopen,
+    top, then the standard thread (title with Rename, Copy, Open in window, Archive or Unarchive,
     Delete, the 720 px text measure, find, the transcript and its composer with Comment and Ask).
     Posting from the start composer, a row of the project page, a row of Home's Waiting for you
     and an Agent Status row all open it there (previously such a row opened nothing). The thread's
@@ -1310,10 +1310,13 @@ run src/features/collaboration`.
     - _Bars._ Title bar: navigator toggle, app menu, breadcrumb and switcher (Ctrl+P), search to the
       palette (Ctrl+K), agent status, sharing, panel toggle (Ctrl+Shift+D). Document bar: tabs, the
       Documents pop-up, pointer-mode control, Read | Source, zoom, View.
-    - _Discussions panel._ One list (Needs you, Open, Resolved; status and place filters), rows of at
+    - _Discussions panel._ One list (Needs you, Open, Archived; status and place filters), rows of at
       most two lines with the agent state in words, a thread that slides in with Back (Escape) and
-      Expand, and a `…` menu with the three agent modes, Resolve all and Edit history. No separate
+      Expand, and a `…` menu with the three agent modes, Archive all and Edit history. No separate
       agent tab (D3). Status is coloured text and at most one dot per row; unread is a bolder title.
+      Archive and Unarchive (2026-12-27, user: the common words, and no need to open a discussion
+      first; before, Resolve and Reopen) is also an icon button on the hovered row, in the place of
+      its time or status, so rows at rest stay as they were.
     - _Comment anywhere._ Pointer mode with C, A, E (D9), a selection bar, a floating composer with
       Alt+1/2/3 to switch mode, and avatar pins with a quiet tint and underline on the passage. No
       gutter plus, no inline card.

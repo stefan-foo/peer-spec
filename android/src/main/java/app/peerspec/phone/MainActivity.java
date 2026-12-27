@@ -3249,12 +3249,12 @@ public final class MainActivity extends Activity {
                             discussionTitle, v -> showThread(spec, id, discussionTitle, discussionListPosition()));
                     boolean resolved = discussion.optBoolean("resolved");
                     if (resolved) {
-                        TextView state = text("Resolved", 13);
+                        TextView state = text("Archived", 13);
                         state.setTextColor(secondaryTextColor());
                         state.setPaddingRelative(0, 0, dp(8), 0);
                         row.addView(state, new LinearLayout.LayoutParams(-2, -2));
                     }
-                    row.setContentDescription("Conversation: " + discussionTitle + (resolved ? ", resolved" : ""));
+                    row.setContentDescription("Conversation: " + discussionTitle + (resolved ? ", archived" : ""));
                     row.setTooltipText(discussionTitle);
                 }
                 pendingDiscussionCursor = null;
@@ -4523,7 +4523,7 @@ public final class MainActivity extends Activity {
         else if (message.isEmpty()) message = switch (runStatus) {
             case "waiting_on_pc" -> "Waiting for you on your PC";
             case "working" -> "Working…";
-            case "resolved" -> "Resolved";
+            case "resolved" -> "Archived";
             default -> "";
         };
         if (!message.isEmpty() && !provider.isEmpty()) message += " · " + provider;

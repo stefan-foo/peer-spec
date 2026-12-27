@@ -175,14 +175,14 @@ describe("sources", () => {
     expect(specificationEntries(null)).toEqual([]);
   });
 
-  it("titles an untitled discussion and marks a resolved one", () => {
+  it("titles an untitled discussion and marks an archived one", () => {
     const summaries = [
       { id: "d1", title: "  ", resolved: false },
       { id: "d2", title: "Scope", resolved: true },
     ] as unknown as DiscussionSummary[];
     expect(discussionEntries(summaries).map((entry) => [entry.label, entry.detail])).toEqual([
       ["Untitled discussion", undefined],
-      ["Scope", "Resolved"],
+      ["Scope", "Archived"],
     ]);
   });
 });

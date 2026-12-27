@@ -137,7 +137,7 @@ export function discussionEntries(discussions: ReadonlyArray<DiscussionSummary>)
     id: `discussion:${discussion.id}`,
     group: "discussions",
     label: displayTitle(discussion.title),
-    ...(discussion.resolved ? { detail: "Resolved" } : {}),
+    ...(discussion.resolved ? { detail: "Archived" } : {}),
     action: { kind: "discussion", discussion },
   }));
 }

@@ -735,7 +735,7 @@ export function DiscussionThread({
     run(() => renameConversation(conversation.id, conversation.title, title));
   };
 
-  // A side chat in its card or column keeps its bar small: Resolve and Reopen are in the menu.
+  // A side chat in its card or column keeps its bar small: Archive and Unarchive are in the menu.
   const floatingSideChat = sideChat !== undefined && sideChat.form !== "stacked";
   const reattachable =
     presentation === "pane" &&
@@ -767,7 +767,7 @@ export function DiscussionThread({
     ...(floatingSideChat && conversation !== null
       ? [
           {
-            label: conversation.resolved ? "Reopen" : "Resolve",
+            label: conversation.resolved ? "Unarchive" : "Archive",
             disabled: resolving,
             onSelect: () => {
               toggleResolved(conversation);
@@ -914,14 +914,14 @@ export function DiscussionThread({
               disabled={resolving}
               title={
                 conversation.resolved
-                  ? "Reopen this discussion"
-                  : "Resolve this discussion without changing source files"
+                  ? "Unarchive this discussion"
+                  : "Archive this discussion without changing source files"
               }
               onClick={() => {
                 toggleResolved(conversation);
               }}
             >
-              {conversation.resolved ? "Reopen" : "Resolve"}
+              {conversation.resolved ? "Unarchive" : "Archive"}
             </Button>
           )
         }

@@ -6,10 +6,10 @@ import { discussionSummaries, resolveDiscussions } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
 
 /**
- * Resolve all (native: a button; here with the count first, an improvement over the native app that
- * resolves without asking). It reads every open discussion of both scopes, whatever page the list
- * shows, and resolves exactly those at the versions it read: the core refuses all of them if any
- * changed. Drafts, source and history are not touched.
+ * Archive all (native: a button that resolves without asking; here with the count first). The core
+ * calls an archived discussion resolved. It reads every open discussion of both scopes, whatever
+ * page the list shows, and resolves exactly those at the versions it read: the core refuses all of
+ * them if any changed. Drafts, source and history are not touched.
  */
 export function ResolveAllDialog({
   specificationId,
@@ -73,7 +73,7 @@ export function ResolveAllDialog({
 
   const count = targets?.length ?? 0;
   return (
-    <ModalDialog title="Resolve all discussions?" onCancel={onClose} busy={resolving} dismissOnOutsidePress>
+    <ModalDialog title="Archive all discussions?" onCancel={onClose} busy={resolving} dismissOnOutsidePress>
       <div className="dialog-form">
         {/* One status line from counting to the result; a failed count shows only the notice. */}
         {(targets !== null || failure === null) && (
@@ -82,7 +82,7 @@ export function ResolveAllDialog({
               ? "Counting open discussions…"
               : count === 0
                 ? "There are no open discussions."
-                : `${String(count)} open ${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
+                : `${String(count)} open ${count === 1 ? "discussion" : "discussions"} will be archived, including those the list has not loaded. Source files and history stay unchanged.`}
           </p>
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
@@ -92,7 +92,7 @@ export function ResolveAllDialog({
           </Button>
           {count > 0 && (
             <Button variant="prominent" disabled={resolving} onClick={resolve}>
-              Resolve all
+              Archive all
             </Button>
           )}
         </div>

@@ -1573,7 +1573,7 @@ impl Workbench {
                 || conversation.resolved
             {
                 return Err(conflict(
-                    "A discussion changed. No discussions were resolved. Review the latest state before retrying.",
+                    "A discussion changed. No discussions were archived. Review the latest state before retrying.",
                 ));
             }
             conversations.push(conversation);

@@ -44,7 +44,7 @@ const draft = (id: string, conversationId: string | null = null): Draft =>
   ({ id, conversation_id: conversationId, scope: "Global" }) as unknown as Draft;
 
 describe("the one list", () => {
-  it("lists Needs you, then unposted and open discussions, then Resolved, each discussion once", () => {
+  it("lists Needs you, then unposted and open discussions, then Archived, each discussion once", () => {
     const entries = discussionEntries(
       [summary("q", { attention: "Question", scope: "Inline" }), summary("q")],
       [summary("a"), summary("q"), summary("b", { scope: "Inline" })],
@@ -63,11 +63,11 @@ describe("the one list", () => {
       "Open",
       null,
       null,
-      "Resolved",
+      "Archived",
     ]);
   });
 
-  it("leaves Resolved out while it is not shown", () => {
+  it("leaves Archived out while it is not shown", () => {
     const entries = discussionEntries([], [summary("a"), summary("b")], null, []);
     expect(entries.map(entryId)).toEqual(["a", "b"]);
     expect(groupHeadingAt(entries, 0)).toBe("Open");

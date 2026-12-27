@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 
-import { Icon, pluralize } from "../../components";
+import { Icon, IconButton, pluralize } from "../../components";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
 import {
   activityTime,
@@ -24,7 +24,8 @@ import type { RowAgentStatus } from "./rowAgentStatus";
  * attachment, absent for a specification-wide one or while it is read. A discussion only you can
  * see (SPEC-018 REQ-116.2) shows a lock before its title. A parent with side chats nested under it
  * has a disclosure chevron under its mark that hides or shows them; a nested side chat hangs from
- * its parent by a tree line.
+ * its parent by a tree line. While the row is hovered, a button that archives or unarchives the
+ * discussion without opening it takes the place of the status or time.
  */
 export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   summary,
@@ -37,6 +38,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   anchor,
   status,
   now,
+  onSetArchived,
 }: {
   summary: DiscussionSummary;
   /** 1 for a side chat nested under its parent's row, which is indented. */
@@ -53,7 +55,10 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
   status: RowAgentStatus | null;
   /** The window's minute clock, which relative times follow. */
   now: Date;
+  /** Archives or unarchives the discussion and settles either way; absent for a viewer. */
+  onSetArchived: ((summary: DiscussionSummary, archived: boolean) => Promise<void>) | undefined;
 }) {
+  const [archiving, setArchiving] = useState(false);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const time = activityTime(summary.last_activity_at, now);
   // A design request is listed with its places, or as the whole design (SPEC-024 REQ-181.6), and
@@ -137,6 +142,24 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
               <span className="ps-visually-hidden">, last activity {time.full}</span>
             </span>
           )
+        )}
+        {onSetArchived !== undefined && (
+          <span className="discussion-row-archive">
+            <IconButton
+              size="small"
+              label={summary.resolved ? "Unarchive" : "Archive"}
+              icon={<Icon name={summary.resolved ? "reopen" : "archive"} size={14} />}
+              tabIndex={-1}
+              disabled={archiving}
+              onClick={(event) => {
+                event.stopPropagation();
+                setArchiving(true);
+                void onSetArchived(summary, !summary.resolved).finally(() => {
+                  setArchiving(false);
+                });
+              }}
+            />
+          </span>
         )}
       </span>
       <span className="discussion-row-detail">

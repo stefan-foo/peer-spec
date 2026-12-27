@@ -142,7 +142,7 @@ describe("discussion rows", () => {
     expect(rowStatus(summary({ scope: "Global" }), undefined)).toBe("Open");
     expect(
       rowStatus(summary({ resolved: true, is_unread: true }), attachmentOf(anchorWith(attachedAt(0, 1)))),
-    ).toBe("Resolved · Unread · Attached");
+    ).toBe("Archived · Unread · Attached");
     expect(
       rowStatus(
         summary({}),

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type Mounted, mount } from "../../components/mountForTest";
 import type { ComposerState, Draft, DiscussionSummary } from "../../generated/bindings";
+import { setConversationResolved } from "../../ipc/discussions";
 import { type ComposerApi, ComposerSession } from "../composer/composerSession";
 import { useComposerSnapshot } from "../composer/ComposerSessions";
 import { projectBody } from "../composer/mentionProjection";
@@ -102,6 +103,10 @@ const stubs = vi.hoisted(() => {
   };
 });
 
+vi.mock("../../ipc/discussions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../ipc/discussions")>()),
+  setConversationResolved: vi.fn(),
+}));
 vi.mock("./useSpecificationAnchors", () => ({ useSpecificationAnchors: () => stubs.anchors }));
 vi.mock("./useDiscussionList", () => ({ useDiscussionList: () => stubs.list }));
 vi.mock("../editing/useEditing", () => ({ useSpecificationEditing: () => stubs.editing }));
@@ -325,6 +330,20 @@ describe("what a change in the discussions state re-renders", () => {
       discussions.openDiscussionIn("s2", "x1");
     });
     expect(renders).toEqual({ rows: 0, reader: 0, composer: 0 });
+  });
+
+  it("archives a row in place, without selecting or opening it, and says why when it fails", async () => {
+    const archive = document.querySelectorAll<HTMLElement>('[aria-label="Archive"]')[1];
+    if (archive === undefined) throw new Error("Missing Archive");
+    vi.mocked(setConversationResolved).mockRejectedValueOnce(new Error("It changed."));
+    await act(async () => {
+      archive.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(setConversationResolved).toHaveBeenCalledWith(expect.objectContaining({ id: "c2" }), true);
+    expect(opened).not.toHaveBeenCalled();
+    expect(document.querySelector('[aria-selected="true"]')).toBeNull();
+    expect(document.body.textContent).toContain("The discussion could not be archived");
   });
 
   it("opens the clicked row, not the one selected before the click", () => {

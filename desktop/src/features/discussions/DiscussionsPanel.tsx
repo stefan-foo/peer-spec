@@ -61,10 +61,10 @@ export interface PanelPlacement {
  * under an open thread, so its scroll and selection stay; Back or Escape returns to it with the row
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
  * is shown and scrolled there. The list's header holds the title with the count of open
- * discussions, the specification's menu (agent mode, Resolve all, Edit history)
+ * discussions, the specification's menu (agent mode, Archive all, Edit history)
  * and, after a divider, the panel's own controls (`PanelControls`: Expand and, while the panel
  * floats, Close). An open thread covers it with its own one-line bar (`ThreadBar`): Back, the
- * title, Resolve, its menu and the same panel controls. Expanding gives the browser the document
+ * title, Archive, its menu and the same panel controls. Expanding gives the browser the document
  * area: its list is wide and centred, and with a thread open the thread is the centred reading column
  * and the list a column at the end of the panel, where the panel normally is. The column's header then
  * holds only the title and the menu (the thread's bar holds the panel controls and the toggle that hides
@@ -239,7 +239,7 @@ export function DiscussionsPanel({
     { kind: "header", label: "Agent for this specification" },
     ...agentModeActions(editing),
     {
-      label: "Resolve all…",
+      label: "Archive all…",
       separated: true,
       disabled: specificationId === null,
       onSelect: () => {
