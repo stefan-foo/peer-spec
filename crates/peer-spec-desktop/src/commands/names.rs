@@ -145,6 +145,8 @@ macro_rules! application_commands {
             diagnostics::reveal_diagnostics_export,
             repositories::repository_snapshot,
             repositories::repository_recent_branches,
+            repositories::repository_changes,
+            repositories::repository_change_diff,
             repositories::repository_branch_preview,
             repositories::repository_commit_source,
             repositories::repository_switch_carry,

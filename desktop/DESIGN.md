@@ -612,6 +612,18 @@ Each is a deliberate departure, with its reason:
     key and the right button open its menu. Long names lose their middle. Only the worktree sheet (560 px)
     and the confirmations are sheets. Fetch has no arrow glyph: `arrow.down` has no vendored Phosphor
     equivalent.
+    - _Three lists_ (2026-12-27, user: a checkout refused for changes nobody could see, worktrees hard to
+      find, a search field apart from its results). The docked panel shows **Branches**, **Worktrees** and
+      **Changes**: side by side from 640 px of panel width (the bottom dock), below each other in a side
+      dock. Each section keeps its command at its own heading: the search field and New branch (+) sit on
+      the branch list, New worktree (+) on the worktree list; the footer row is gone and only a running
+      command shows there. A held branch stays in the branch list with its worktree's folder, and the
+      worktree list starts with this checkout.
+    - _Checkout._ A click selects; a double click, Return or the hovered row's **Check out** / **Open**
+      runs it, and the panel stays open. Uncommitted changes come along as with `git switch`; only files
+      the target has differently stop it, listed by name. This replaces the rule that any change outside
+      the specification folders stops a checkout, which still holds for matching a person's version
+      (item 87). Changes opens each file's lines read-only; there is no commit, stash or discard.
 90. **Access is a chip in the composer and one row in Settings; Instructions replace the Prompts page**
     (2026-11-03, SPEC-035 T5, T10). The composer of a discussion that goes to your agent has an **Access**
     chip left of the model chip, in the same chip family: the icon of the mode the next turn runs in (Ask,

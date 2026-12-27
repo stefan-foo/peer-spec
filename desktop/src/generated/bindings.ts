@@ -5604,6 +5604,42 @@ export type RepositoryBranchPreview = {
 };
 
 /**
+ *  One uncommitted file, by its repository-relative, `/`-separated path. An untracked folder that
+ *  is a repository of its own is one entry whose path ends with `/`.
+ */
+export type RepositoryChange = {
+	path: string,
+	/**  Where a renamed file was in HEAD. */
+	previous_path: string | null,
+	kind: RepositoryChangeKind,
+};
+
+/**  One uncommitted file compared with HEAD. */
+export type RepositoryChangeDiff = {
+	hunks: RepositoryChangeHunk[],
+	/**  Why there are no lines to show, or that only the first ones are shown. */
+	note: string | null,
+};
+
+/**  One changed passage with the unchanged lines around it. */
+export type RepositoryChangeHunk = {
+	rows: ProposalDiffRow[],
+};
+
+/**  How an uncommitted file differs from HEAD. */
+export type RepositoryChangeKind = "Modified" | "Added" | "Deleted" | "Renamed" | 
+/**  Not in Git yet; ignored files are never listed. */
+"Untracked" | 
+/**  A merge or rebase left the file unresolved. */
+"Conflicted";
+
+/**  The checkout's uncommitted files in path order, at most [`LISTED_CHANGES`] of `total`. */
+export type RepositoryChanges = {
+	changes: RepositoryChange[],
+	total: number,
+};
+
+/**
  *  A fresh Git view of one registered project's enclosing worktree. Revision binds mutations to
  *  its exact root identity, shared repository identity, HEAD and attached branch; absence means non-Git.
  */
@@ -6734,6 +6770,11 @@ export type SwitchCarry = {
 	 *  that differ between the two commits: Git would refuse the switch to keep them.
 	 */
 	conflicting: string[],
+	/**
+	 *  The same for uncommitted files outside the specification roots. Empty with
+	 *  `outside_changes` set means that Git can switch and carry the outside changes along.
+	 */
+	outside_conflicting: string[],
 };
 
 /**

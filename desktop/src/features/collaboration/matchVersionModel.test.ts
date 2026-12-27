@@ -344,12 +344,19 @@ describe("the flow's steps after the reads", () => {
   });
 
   it("stops before Git for code changes or specification changes their version differs on", () => {
-    expect(carryStop({ outside_changes: false, carried: 2, conflicting: [] })).toBeNull();
-    expect(carryStop({ outside_changes: true, carried: 0, conflicting: [] })).toBe(
+    expect(
+      carryStop({ outside_changes: false, carried: 2, conflicting: [], outside_conflicting: [] }),
+    ).toBeNull();
+    expect(carryStop({ outside_changes: true, carried: 0, conflicting: [], outside_conflicting: [] })).toBe(
       "You have uncommitted workspace changes. Commit or stash them first, or open their version in a new worktree.",
     );
     expect(
-      carryStop({ outside_changes: false, carried: 0, conflicting: [".specs/a.md", ".specs/b.md"] }),
+      carryStop({
+        outside_changes: false,
+        carried: 0,
+        conflicting: [".specs/a.md", ".specs/b.md"],
+        outside_conflicting: [],
+      }),
     ).toBe(
       "Your uncommitted changes to .specs/a.md and 1 more differ in their version. Commit them first, or open their version in a new worktree.",
     );

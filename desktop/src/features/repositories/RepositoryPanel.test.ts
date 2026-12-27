@@ -3,7 +3,7 @@ import { act, createElement as h, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
-import type { ProjectRow, RepositorySnapshot } from "../../generated/bindings";
+import type { ProjectRow, RepositorySnapshot, SwitchCarry } from "../../generated/bindings";
 import * as repositories from "../../ipc/repositories";
 import { RepositoryPanel, type RepositoryPanelHandle } from "./RepositoryPanel";
 import type { RepositoryEntry } from "./repositoryModel";
@@ -11,6 +11,8 @@ import type { RepositoryEntry } from "./repositoryModel";
 vi.mock("../../ipc/repositories", () => ({
   repositoryBranchPreview: vi.fn(),
   repositorySwitchCarry: vi.fn(),
+  repositoryChanges: vi.fn(),
+  repositoryChangeDiff: vi.fn(),
   repositoryRecentBranches: vi.fn(),
   switchRepositoryBranch: vi.fn(),
   fetchRepositoryBranches: vi.fn(),
@@ -98,6 +100,24 @@ function open(entry: RepositoryEntry = { snapshot, loading: false, failure: null
   );
   return { ...handlers, handle, anchor };
 }
+const noCarry: SwitchCarry = {
+  outside_changes: false,
+  conflicting: [],
+  carried: 0,
+  outside_conflicting: [],
+};
+const doubleClick = (element: Element) => {
+  act(() => {
+    element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+};
+const button = (name: string) => {
+  const found = [...document.body.querySelectorAll("button")].find(
+    (item) => item.textContent === name || item.getAttribute("aria-label") === name,
+  );
+  if (found === undefined) throw new Error(`Missing button ${name}`);
+  return found;
+};
 const row = (id: string) => query(document.body, `[data-row-id="${id}"]`);
 beforeEach(() => {
   vi.resetAllMocks();
@@ -106,11 +126,8 @@ beforeEach(() => {
     head: "topic-head",
     relative_paths: [".specs/one"],
   });
-  vi.mocked(repositories.repositorySwitchCarry).mockResolvedValue({
-    outside_changes: false,
-    conflicting: [],
-    carried: 0,
-  });
+  vi.mocked(repositories.repositorySwitchCarry).mockResolvedValue(noCarry);
+  vi.mocked(repositories.repositoryChanges).mockResolvedValue({ changes: [], total: 0 });
   vi.mocked(repositories.repositoryRecentBranches).mockResolvedValue([]);
 });
 afterEach(() => {
@@ -132,25 +149,33 @@ describe("Git panel", () => {
     expect(query(document.body, ".repository-failure").textContent).toContain("Cannot read Git metadata");
     expect(document.body.textContent).not.toContain("This project is outside a Git repository.");
   });
-  it("opens on its search field with a passive read and lists a held branch once, as its worktree", async () => {
+  it("opens on its search field with a passive read and lists every branch and worktree", async () => {
     const handlers = open();
     await settle();
     expect(handlers.onRefresh).toHaveBeenCalledOnce();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Find branch");
     expect(document.body.textContent).toContain("origin/main");
     expect(document.body.querySelector('[data-row-id="refs/heads/topic"]')).not.toBeNull();
-    expect(document.body.querySelector('[data-row-id="refs/heads/review"]')).toBeNull();
-    expect(document.body.querySelector('[data-row-id="worktree:/work/review"]')).not.toBeNull();
+    // A branch another worktree holds names that worktree's folder.
+    expect(row("refs/heads/review").textContent).toContain("review");
+    const worktrees = query(document.body, ".repository-worktrees");
+    expect(
+      [...worktrees.querySelectorAll<HTMLElement>("[data-row-id]")].map((item) => item.dataset["rowId"]),
+    ).toEqual(["worktree:/repo", "worktree:/work/review"]);
+    expect(row("worktree:/repo").textContent).toContain("Current");
     expect(document.body.querySelector('[data-row-id="refs/heads/main"]')).toBeNull();
     expect(repositories.fetchRepositoryBranches).not.toHaveBeenCalled();
     expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
     expect(handlers.onClose).not.toHaveBeenCalled();
   });
-  it("checks a branch out when its row is clicked, then closes", async () => {
+  it("only selects a clicked branch, and checks it out on a double click without closing", async () => {
     vi.mocked(repositories.switchRepositoryBranch).mockResolvedValue({ projects: [], standalone_specs: [] });
     const handlers = open();
     await settle();
     click(row("refs/heads/topic"));
+    await settleChain();
+    expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
+    doubleClick(row("refs/heads/topic"));
     await settleChain();
     expect(repositories.switchRepositoryBranch).toHaveBeenCalledWith(
       "operation",
@@ -160,44 +185,77 @@ describe("Git panel", () => {
       "refs/heads/topic",
       null,
     );
-    expect(handlers.onClose).toHaveBeenCalledOnce();
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("came along");
   });
-  it("opens the worktree of a worktree row when it is clicked", async () => {
+  it("carries uncommitted files that are not in the way and says so", async () => {
+    vi.mocked(repositories.repositorySwitchCarry).mockResolvedValue({ ...noCarry, outside_changes: true });
+    vi.mocked(repositories.switchRepositoryBranch).mockResolvedValue({ projects: [], standalone_specs: [] });
+    open();
+    await settle();
+    const checkOut = row("refs/heads/topic").querySelector("button");
+    if (checkOut === null) throw new Error("Missing Check out");
+    expect(checkOut.textContent).toBe("Check out");
+    click(checkOut);
+    await settleChain();
+    expect(repositories.switchRepositoryBranch).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Your uncommitted changes came along.");
+  });
+  it("lists the uncommitted files and shows what changed in one", async () => {
+    vi.mocked(repositories.repositoryChanges).mockResolvedValue({
+      changes: [
+        { path: "src/app/main.ts", previous_path: null, kind: "Modified" },
+        { path: "notes.txt", previous_path: null, kind: "Untracked" },
+      ],
+      total: 2,
+    });
+    vi.mocked(repositories.repositoryChangeDiff).mockResolvedValue({
+      hunks: [],
+      note: "This file is binary.",
+    });
+    open();
+    await settle();
+    const files = query(document.body, ".repository-changes");
+    expect(files.textContent).toContain("main.ts");
+    expect(files.textContent).toContain("Not in Git yet");
+    click(query(files, '[title="Modified: src/app/main.ts"]'));
+    await settleChain();
+    expect(repositories.repositoryChangeDiff).toHaveBeenCalledWith("p", "src/app/main.ts");
+    expect(query(document.body, ".repository-changes-dialog").textContent).toContain("This file is binary.");
+  });
+  it("opens the worktree of a worktree row on a double click", async () => {
     vi.mocked(repositories.openRepositoryWorktree).mockResolvedValue({
       project_id: "q",
     } as Awaited<ReturnType<typeof repositories.openRepositoryWorktree>>);
     const handlers = open();
     await settle();
-    click(row("worktree:/work/review"));
+    doubleClick(row("worktree:/work/review"));
     await settleChain();
     expect(repositories.openRepositoryWorktree).toHaveBeenCalledWith("operation", "p", "/work/review");
     expect(handlers.onWorktreeOpened).toHaveBeenCalledOnce();
   });
-  it("blocks a checkout before mutation and offers a separate worktree", async () => {
+  it("names every file in the way before anything changes and offers a separate worktree", async () => {
     vi.mocked(repositories.repositorySwitchCarry).mockResolvedValue({
-      outside_changes: false,
+      ...noCarry,
+      outside_changes: true,
       conflicting: [".specs/one/design.md"],
-      carried: 0,
+      outside_conflicting: ["src/main.ts"],
     });
+    vi.mocked(repositories.repositoryChangeDiff).mockResolvedValue({ hunks: [], note: null });
     open();
     await settle();
-    click(row("refs/heads/topic"));
+    doubleClick(row("refs/heads/topic"));
     await settle();
     expect(document.body.textContent).toContain("Changes in the way");
     expect(document.body.textContent).toContain(".specs/one/design.md");
     expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
-    expect(
-      [...document.body.querySelectorAll("button")].some(
-        (button) => button.textContent === "Check out in new worktree…",
-      ),
-    ).toBe(true);
+    expect(button("Check out in new worktree…")).toBeDefined();
+    click(button("src/main.ts"));
+    await settle();
+    expect(repositories.repositoryChangeDiff).toHaveBeenCalledWith("p", "src/main.ts");
   });
   it("routes a footer close request through checkout cancellation and keeps the popover", async () => {
-    let release: (value: {
-      outside_changes: boolean;
-      conflicting: string[];
-      carried: number;
-    }) => void = () => {};
+    let release: (value: SwitchCarry) => void = () => {};
     vi.mocked(repositories.repositorySwitchCarry).mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -206,7 +264,7 @@ describe("Git panel", () => {
     );
     const handlers = open();
     await settle();
-    click(row("refs/heads/topic"));
+    doubleClick(row("refs/heads/topic"));
     await settle();
     act(() => {
       handlers.handle.current?.requestClose();
@@ -214,7 +272,7 @@ describe("Git panel", () => {
     expect(handlers.onClose).not.toHaveBeenCalled();
     expect(document.body.querySelector(".repository-panel")).not.toBeNull();
     await act(async () => {
-      release({ outside_changes: false, conflicting: [], carried: 0 });
+      release(noCarry);
       await Promise.resolve();
     });
     expect(repositories.switchRepositoryBranch).not.toHaveBeenCalled();
@@ -229,7 +287,7 @@ describe("Git panel", () => {
     );
     open();
     await settle();
-    click(row("refs/heads/topic"));
+    doubleClick(row("refs/heads/topic"));
     view.rerender(h("div"));
     await act(async () => {
       release({ reference: "refs/heads/topic", head: "topic-head", relative_paths: [] });
@@ -241,6 +299,7 @@ describe("Git panel", () => {
   it("keeps the popover when the worktree sheet takes focus", async () => {
     const handlers = open();
     await settle();
+    click(row("refs/heads/topic"));
     pressKey(query(document.body, '[role="listbox"]'), " ");
     await settle();
     const action = [...document.body.querySelectorAll(".ps-menu-item")].find(

@@ -49,15 +49,30 @@
   flex: none;
 }
 
+/* The title and the panel's controls share the first row; the checkout is below them, or between them where there is room. */
+.repository-panel-top {
+  display: grid;
+  grid-template: "title controls" "checkout checkout" / minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
 .repository-panel-title {
   display: flex;
+  grid-area: title;
   align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.repository-panel-controls {
+  display: flex;
+  grid-area: controls;
   gap: var(--space-1);
 }
 
 .repository-panel-title span {
   min-width: 0;
-  margin-inline-end: auto;
   overflow: hidden;
   color: var(--text-2);
   text-overflow: ellipsis;
@@ -66,10 +81,10 @@
 
 .repository-header {
   display: flex;
+  grid-area: checkout;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  padding-inline-start: var(--space-2);
 }
 
 .repository-header-text {
@@ -140,55 +155,94 @@
   font-weight: var(--font-weight-semibold);
 }
 
-/* The list under the search field. */
-.repository-panel > .repository-list {
+/* Branches, worktrees and changes: below each other in a side dock, side by side in the bottom one. */
+.repository-panel > .repository-sections {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: minmax(140px, 1fr) fit-content(32%) fit-content(28%);
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.repository-sections > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.repository-section-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-control-height);
+}
+
+.repository-section-head > h3 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--font-weight-semibold);
+}
+
+.repository-section-head > .ps-search-field {
+  flex: 1 1 auto;
+}
+
+.repository-section-head > .ps-button:not(:first-child) {
+  margin-inline-start: auto;
+}
+
+.repository-list {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 96px;
+  min-height: 0;
   overflow: hidden;
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-medium);
 }
 
 @container git-panel (min-width: 640px) {
-  .repository-panel:has(> .repository-list) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
-    grid-template-rows: auto auto minmax(96px, 1fr);
-    align-items: center;
+  .repository-panel-top {
+    grid-template: "title checkout controls" / auto minmax(0, 1fr) auto;
+    column-gap: var(--space-5);
   }
 
-  .repository-panel > * {
-    grid-column: 1 / -1;
+  .repository-header-text {
+    flex: 0 1 auto;
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-3);
   }
 
-  .repository-panel > .repository-header {
-    grid-area: 2 / 1;
+  .repository-panel-title {
+    max-width: 240px;
   }
 
-  .repository-panel > .repository-search {
-    grid-area: 2 / 2;
-  }
-
-  .repository-panel > .repository-list {
-    align-self: stretch;
+  .repository-panel > .repository-sections {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-.repository-row-list {
+.repository-row-list,
+.repository-files {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
 
-.repository-row-list > .ps-list {
+.repository-row-list > .ps-list,
+.repository-files > .ps-list {
   flex: 1 1 auto;
 }
 
 /* Worktree rows are two lines; a tighter inset keeps a list of many worktrees readable. */
-.repository-row-list .ps-list-row {
+.repository-row-list .ps-list-row,
+.repository-files .ps-list-row {
   padding-block: var(--space-2);
 }
 
@@ -201,6 +255,8 @@
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+  /* As tall as the hovered row's buttons, so the name does not move. */
+  min-height: 20px;
 }
 
 .repository-row-stack {
@@ -210,7 +266,7 @@
   min-width: 0;
 }
 
-/* The row's trailing state ("3 specifications", "Locked"); the "..." of the hovered row replaces it. */
+/* The row's trailing state ("3 specifications", "Locked"); the hovered row's buttons replace it. */
 .repository-row-trailing {
   display: grid;
   flex: none;
@@ -233,16 +289,56 @@
   white-space: nowrap;
 }
 
-.repository-row-trailing > .ps-button {
-  visibility: hidden;
+/* Out of the layout until hovered, so the buttons take no room from the name. */
+.repository-row-actions {
+  display: none;
+  gap: var(--space-1);
 }
 
-.ps-list-row:hover .repository-row-trailing > .ps-button {
-  visibility: visible;
+.ps-list-row:hover .repository-row-actions {
+  display: flex;
 }
 
 .ps-list-row:hover .repository-row-status {
-  visibility: hidden;
+  display: none;
+}
+
+/* One uncommitted file: the kind's letter, the name, then the folder in what is left. */
+.repository-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.repository-file-kind {
+  flex: none;
+  width: 1.2em;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  text-align: center;
+}
+
+.repository-file-kind[data-kind="Conflicted"],
+.repository-file-kind[data-kind="Deleted"] {
+  color: var(--color-error);
+}
+
+.repository-file-kind[data-kind="Modified"],
+.repository-file-kind[data-kind="Renamed"] {
+  color: var(--color-accent);
+}
+
+.repository-file-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-file > .repository-path-start {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* A typed name that no branch has yet: the last line of the list. */
@@ -307,24 +403,15 @@
   color: var(--color-text-secondary);
 }
 
-/* The footer row: New branch and New worktree, or the running command with its progress and Cancel. */
+/* The running command with its progress and Cancel. Its live region stays mounted while idle. */
 .repository-actions {
   display: flex;
   align-items: center;
   min-width: 0;
 }
 
-.repository-actions-buttons {
-  display: flex;
-  gap: var(--space-3);
-}
-
-.repository-actions-buttons[hidden] {
-  display: none;
-}
-
-.repository-actions-buttons[data-end] {
-  margin-inline-start: auto;
+.repository-panel > .repository-actions[data-idle] {
+  position: absolute;
 }
 
 .repository-actions > .repository-operation {
@@ -487,6 +574,68 @@
 
 .repository-blocked-files {
   max-height: 180px;
+  padding: 0;
+  margin: 0;
   overflow: auto;
+  list-style: none;
+}
+
+.repository-blocked-files button {
+  padding: var(--space-1) 0;
+  font: inherit;
+  color: var(--color-accent);
+  text-align: start;
   overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+.repository-blocked-files button:hover {
+  text-decoration: underline;
+}
+
+.repository-blocked-files button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+}
+
+/* The changed files beside the selected one's changes. */
+.repository-changes-dialog {
+  --modal-width: 1080px;
+}
+
+.repository-changes-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr);
+  gap: var(--space-4);
+  height: min(640px, calc(100vh - 160px));
+}
+
+.repository-changes-body > .repository-files {
+  overflow: hidden;
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.repository-file-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow: auto;
+}
+
+.repository-file-changes > * {
+  flex: none;
+}
+
+.repository-file-changes > .proposal-diff {
+  max-height: none;
+  min-height: 0;
+}
+
+.repository-file-path {
+  overflow-wrap: anywhere;
+  font-weight: var(--font-weight-semibold);
+  user-select: text;
 }

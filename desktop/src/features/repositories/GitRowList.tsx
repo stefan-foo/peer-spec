@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 
 import {
+  Button,
   Icon,
   IconButton,
   type MenuAction,
@@ -10,46 +11,57 @@ import {
 } from "../../components";
 import type { RepositorySnapshot } from "../../generated/bindings";
 import { BranchSpecifications } from "./BranchSpecifications";
-import { type GitRow } from "./branchListModel";
+import { type GitRow, worktreeFolder } from "./branchListModel";
 import { MiddleTruncatedName } from "./MiddleTruncatedName";
 import { worktreeLocation, worktreeName } from "./repositoryModel";
 
-/** The action a click and Return run: the first entry of the row's menu, unless it is unavailable. */
+/** What a double click, Return and the row's button run: Check out or Open, while it is available. */
 export function primaryAction(actions: readonly MenuAction[]): MenuItemAction | undefined {
-  const first = actions[0];
-  return first !== undefined && "onSelect" in first && first.disabled !== true ? first : undefined;
+  return actions.find(
+    (action): action is MenuItemAction =>
+      (action.id === "checkout" || action.id === "open") && "onSelect" in action && action.disabled !== true,
+  );
+}
+
+function rowName(row: GitRow): string {
+  return row.kind === "branch" ? row.branch.name : worktreeName(row.tree);
 }
 
 interface GitRowListProps {
+  /** The accessible name of the list. */
+  label: string;
   snapshot: RepositorySnapshot;
   projectId: string;
   rows: readonly GitRow[];
-  query: string;
+  /** The search text the names mark. */
+  query?: string;
+  emptyText: string;
   /** The highlighted row. */
   selected: string | undefined;
   /** The row whose committed specifications are read: one the person selected, not the default. */
-  previewed: string | undefined;
+  previewed?: string | undefined;
   onSelect: (id: string) => void;
-  /** A row's menu; its first entry is what a click and Return do. */
   actions: (row: GitRow) => MenuAction[];
   disabled: boolean;
   /** ArrowUp on the first row: back to the search field. */
-  onLeaveTop: () => void;
+  onLeaveTop?: () => void;
   /** A letter typed in the list: the search field takes it. */
-  onTypeAhead: () => void;
+  onTypeAhead?: () => void;
 }
 
 /**
- * The Git popover's single list: branches and worktrees in sections. A click or Return runs the
- * row's first action, Ctrl+Return (Command+Return) opens a new worktree for a free branch, and the
- * right button, the "…" of the hovered row, Space or Shift+F10 open its menu. Reading never writes
- * Git; every command comes from an action.
+ * The Git panel's branch list or worktree list. A click selects; a double click, Return or the
+ * button on the hovered row runs the row's main action, so a stray click never changes files.
+ * Ctrl+Return (Command+Return) opens a new worktree for a free branch, and the right button, the
+ * "…" of the hovered row, Space or Shift+F10 open its menu.
  */
 export function GitRowList({
+  label,
   snapshot,
   projectId,
   rows,
-  query,
+  query = "",
+  emptyText,
   selected,
   previewed,
   onSelect,
@@ -73,21 +85,23 @@ export function GitRowList({
     setMenu(null);
     list.current?.querySelector<HTMLElement>("[role=listbox]")?.focus();
   };
-  const run = (row: GitRow, withWorktree: boolean) => {
-    const options = actions(row);
-    const action = withWorktree ? options.find((option) => option.id === "worktree") : primaryAction(options);
-    if (action !== undefined && "onSelect" in action && action.disabled !== true) action.onSelect();
-  };
   const currentIndex = rows.findIndex((row) => row.id === selected);
   const row = rows[currentIndex] ?? rows[0];
   return (
     <div
       ref={list}
       className="repository-row-list"
+      onDoubleClick={(event) => {
+        if (disabled || !(event.target instanceof Element) || event.target.closest("button") !== null) return;
+        const id = event.target.closest("[role=option]")?.querySelector<HTMLElement>("[data-row-id]")
+          ?.dataset["rowId"];
+        const clicked = rows.find((item) => item.id === id);
+        if (clicked !== undefined) primaryAction(actions(clicked))?.onSelect();
+      }}
       onKeyDown={(event) => {
-        if (event.target instanceof Element && event.target.closest("[role=menu]") !== null) return;
+        if (event.target instanceof Element && event.target.closest("[role=menu], button") !== null) return;
         if (disabled) return;
-        if (event.key === "ArrowUp" && currentIndex <= 0) {
+        if (event.key === "ArrowUp" && currentIndex <= 0 && onLeaveTop !== undefined) {
           event.preventDefault();
           onLeaveTop();
         } else if (
@@ -98,12 +112,12 @@ export function GitRowList({
           !event.altKey
         ) {
           // The character is typed into the search field once it has the focus.
-          onTypeAhead();
+          onTypeAhead?.();
         } else if (row === undefined) {
           return;
         } else if (event.key === "Enter") {
           event.preventDefault();
-          run(row, event.ctrlKey || event.metaKey);
+          runRow(actions(row), event.ctrlKey || event.metaKey);
         } else if (
           event.key === " " ||
           event.key === "ContextMenu" ||
@@ -115,42 +129,16 @@ export function GitRowList({
       }}
     >
       <SelectableList
-        label="Branches and worktrees"
+        label={label}
         items={rows}
         getId={(item) => item.id}
         selectedId={selected}
         onSelect={onSelect}
-        onActivate={(id) => {
-          const clicked = rows.find((item) => item.id === id);
-          if (clicked !== undefined && !disabled) run(clicked, false);
-        }}
-        emptyContent={
-          <span className="repository-empty">
-            {query.trim() === "" ? "No other branches" : "No matching branches"}
-          </span>
-        }
+        emptyContent={<span className="repository-empty">{emptyText}</span>}
         groupHeading={(item, index) => (item.section !== rows[index - 1]?.section ? item.section : null)}
         renderItem={(item) => {
-          const name = item.kind === "branch" ? item.branch.name : worktreeName(item.tree);
-          const flags =
-            item.kind === "worktree"
-              ? [item.tree.prunable ? "Missing" : "", item.tree.locked ? "Locked" : ""]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "";
-          let status: ReactNode = null;
-          if (item.kind === "branch" && item.id === previewed) {
-            status = (
-              <BranchSpecifications
-                key={`${item.id}@${snapshot.revision}`}
-                projectId={projectId}
-                reference={item.id}
-                revision={snapshot.revision}
-              />
-            );
-          } else if (flags !== "") {
-            status = <span className="repository-row-status">{flags}</span>;
-          }
+          const name = rowName(item);
+          const main = primaryAction(actions(item));
           return (
             <div
               className="repository-row"
@@ -161,9 +149,9 @@ export function GitRowList({
                 openMenu(item);
               }}
             >
-              {item.kind === "worktree" ? (
+              {item.kind === "worktree" && item.section === null ? (
                 <span className="repository-row-stack">
-                  <MiddleTruncatedName text={name} match={query} />
+                  <MiddleTruncatedName text={name} />
                   <span className="repository-caption repository-path-start" title={item.tree.path}>
                     <bdi>{worktreeLocation(snapshot, item.tree)}</bdi>
                   </span>
@@ -172,19 +160,38 @@ export function GitRowList({
                 <MiddleTruncatedName text={name} match={query} />
               )}
               <span className="repository-row-trailing">
-                {status}
-                <IconButton
-                  size="small"
-                  label={`Actions for ${name}`}
-                  tabIndex={-1}
-                  icon={<Icon name="more" size={14} />}
-                  disabled={disabled}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSelect(item.id);
-                    openMenu(item);
-                  }}
+                <RowStatus
+                  row={item}
+                  specifications={
+                    item.kind === "branch" && item.id === previewed ? (
+                      <BranchSpecifications
+                        key={`${item.id}@${snapshot.revision}`}
+                        projectId={projectId}
+                        reference={item.id}
+                        revision={snapshot.revision}
+                      />
+                    ) : null
+                  }
                 />
+                <span className="repository-row-actions">
+                  {main !== undefined && (
+                    <Button size="small" tabIndex={-1} disabled={disabled} onClick={main.onSelect}>
+                      {main.id === "open" ? "Open" : "Check out"}
+                    </Button>
+                  )}
+                  <IconButton
+                    size="small"
+                    label={`Actions for ${name}`}
+                    tabIndex={-1}
+                    icon={<Icon name="more" size={14} />}
+                    disabled={disabled}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect(item.id);
+                      openMenu(item);
+                    }}
+                  />
+                </span>
               </span>
             </div>
           );
@@ -192,7 +199,7 @@ export function GitRowList({
       />
       {menu !== null && (
         <MenuPopup
-          label={`Actions for ${menu.kind === "branch" ? menu.branch.name : worktreeName(menu.tree)}`}
+          label={`Actions for ${rowName(menu)}`}
           anchor={anchor}
           align="start"
           actions={actions(menu)}
@@ -204,4 +211,25 @@ export function GitRowList({
       )}
     </div>
   );
+}
+
+/** Runs a row's main action, or its new-worktree action. */
+export function runRow(actions: readonly MenuAction[], newWorktree: boolean): void {
+  const action = newWorktree ? actions.find((option) => option.id === "worktree") : primaryAction(actions);
+  if (action !== undefined && "onSelect" in action && action.disabled !== true) action.onSelect();
+}
+
+/** What a row says at its end while it is not hovered. */
+function RowStatus({ row, specifications }: { row: GitRow; specifications: ReactNode }) {
+  if (row.kind === "branch") return specifications;
+  if (row.current) return <span className="repository-row-status">Current</span>;
+  const flags = [row.tree.prunable ? "Missing" : "", row.tree.locked ? "Locked" : ""].filter(Boolean);
+  if (row.section !== null) {
+    return (
+      <span className="repository-row-status" title={`In the worktree ${row.tree.path}`}>
+        <Icon name="project" size={12} /> {worktreeFolder(row.tree)}
+      </span>
+    );
+  }
+  return flags.length === 0 ? null : <span className="repository-row-status">{flags.join(" · ")}</span>;
 }

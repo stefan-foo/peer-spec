@@ -4,6 +4,8 @@ import type {
   CommitSource,
   RecentBranch,
   RepositoryBranchPreview,
+  RepositoryChangeDiff,
+  RepositoryChanges,
   RepositorySnapshot,
   SwitchCarry,
 } from "../generated/bindings";
@@ -26,6 +28,19 @@ export function repositoryRecentBranches(projectId: string, limit: number): Prom
   return call("repository_recent_branches", { project_id: projectId, limit });
 }
 
+/** `repository_changes`: the uncommitted files of the checkout that holds the project, untracked ones included. */
+export function repositoryChanges(projectId: string): Promise<RepositoryChanges> {
+  return call("repository_changes", { project_id: projectId });
+}
+
+/**
+ * `repository_change_diff`: what changed in one uncommitted file since HEAD. Fails with `conflict`
+ * when `path` has no uncommitted changes anymore.
+ */
+export function repositoryChangeDiff(projectId: string, path: string): Promise<RepositoryChangeDiff> {
+  return call("repository_change_diff", { project_id: projectId, path });
+}
+
 /** `repository_branch_preview`: the specifications committed at `reference`, read without a checkout. */
 export function repositoryBranchPreview(
   projectId: string,
@@ -36,8 +51,8 @@ export function repositoryBranchPreview(
 
 /**
  * `repository_switch_carry`: what switching or moving the project's checkout forward to the full
- * commit `commit` (which the repository must hold) would do with its uncommitted work: code changes
- * outside the specification roots, specification files carried along, and those in the way.
+ * commit `commit` (which the repository must hold) would do with its uncommitted work: the files
+ * carried along and those in the way, inside and outside the specification roots.
  * Passive inspection, never the network.
  */
 export function repositorySwitchCarry(projectId: string, commit: string): Promise<SwitchCarry> {

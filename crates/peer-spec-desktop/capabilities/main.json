@@ -132,6 +132,8 @@
     "allow-reveal-diagnostics-export",
     "allow-repository-snapshot",
     "allow-repository-recent-branches",
+    "allow-repository-changes",
+    "allow-repository-change-diff",
     "allow-repository-branch-preview",
     "allow-repository-commit-source",
     "allow-repository-switch-carry",

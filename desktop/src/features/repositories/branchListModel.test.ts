@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RepositoryBranch, RepositorySnapshot } from "../../generated/bindings";
-import { branchRows, gitRows, rowActionKinds } from "./branchListModel";
+import { branchRows, gitRows, rowActionKinds, worktreeRows } from "./branchListModel";
 
 const branch = (name: string, change: Partial<RepositoryBranch> = {}): RepositoryBranch => ({
   name,
@@ -35,13 +35,13 @@ const snapshot: RepositorySnapshot = {
 
 describe("Git branch navigation", () => {
   it("keeps current first, locals before remotes, and lists a tracked remote only through its local copy", () => {
-    expect(branchRows(snapshot, "").map((row) => row.name)).toEqual([
+    expect(branchRows(snapshot).map((row) => row.name)).toEqual([
       "main",
       "feature/review",
       "zeta",
       "upstream/review",
     ]);
-    expect(branchRows(snapshot, " REVIEW ").map((row) => row.name)).toEqual([
+    expect(gitRows(snapshot, " REVIEW ", []).map((row) => row.branch?.name)).toEqual([
       "feature/review",
       "upstream/review",
     ]);
@@ -55,10 +55,12 @@ describe("Git branch navigation", () => {
         branch("upstream/topic", { remote: true }),
       ],
     };
-    expect(branchRows(multipleRemotes, "").map((row) => row.name)).toEqual(["topic", "upstream/topic"]);
-    expect(branchRows(multipleRemotes, "upstream/topic").map((row) => row.name)).toEqual(["upstream/topic"]);
+    expect(branchRows(multipleRemotes).map((row) => row.name)).toEqual(["topic", "upstream/topic"]);
+    expect(gitRows(multipleRemotes, "upstream/topic", []).map((row) => row.branch?.name)).toEqual([
+      "upstream/topic",
+    ]);
   });
-  it("lists every branch once: the current one is the header and a branch another worktree holds is that worktree", () => {
+  it("lists the current branch only as the header and every worktree in its own list", () => {
     const withWorktrees: RepositorySnapshot = {
       ...snapshot,
       worktrees: [
@@ -84,18 +86,24 @@ describe("Git branch navigation", () => {
     const recent = [{ reference: "refs/heads/zeta", name: "zeta", remote: false }];
     expect(gitRows(withWorktrees, "", recent).map((row) => [row.section, row.id])).toEqual([
       ["Recent", "refs/heads/zeta"],
-      ["Worktrees", "worktree:/work/review-copy"],
-      ["Worktrees", "worktree:/work/detached"],
+      ["Local branches", "refs/heads/feature/review"],
       ["Remote branches", "refs/heads/upstream/review"],
     ]);
-    // A query searches branch names and worktree folders, drops Recent, and finds a held branch as its worktree.
+    // A query searches branch names and the folders of their worktrees, and drops Recent.
     expect(gitRows(withWorktrees, "review", recent).map((row) => row.id)).toEqual([
-      "worktree:/work/review-copy",
+      "refs/heads/feature/review",
       "refs/heads/upstream/review",
     ]);
-    expect(gitRows(withWorktrees, "detached", [])).toHaveLength(1);
+    expect(gitRows(withWorktrees, "review-copy", [])).toHaveLength(1);
+    expect(
+      worktreeRows(withWorktrees).map((row) => [row.id, row.kind === "worktree" && row.current]),
+    ).toEqual([
+      ["worktree:/repo", true],
+      ["worktree:/work/review-copy", false],
+      ["worktree:/work/detached", false],
+    ]);
   });
-  it("offers the actions a row supports and the first one is what a click runs", () => {
+  it("offers the actions a row supports", () => {
     const [free] = gitRows(snapshot, "zeta", []);
     expect(free && rowActionKinds(free)).toEqual(["checkout", "worktree", "new", "copy"]);
     const held: RepositorySnapshot = {
@@ -113,5 +121,12 @@ describe("Git branch navigation", () => {
     };
     const [tree] = gitRows(held, "review-copy", []);
     expect(tree && rowActionKinds(tree)).toEqual(["open", "new", "copy", "delete"]);
+    const [current] = worktreeRows({
+      ...snapshot,
+      worktrees: [
+        { path: "/repo", branch: "main", head: "abc", bare: false, locked: false, prunable: false },
+      ],
+    });
+    expect(current && rowActionKinds(current)).toEqual(["new", "copy"]);
   });
 });

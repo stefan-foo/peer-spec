@@ -7,7 +7,8 @@
 //! interface-chosen operation identifier that `cancel_operation` can reach.
 
 use peer_spec_core::repository::{
-    CommitSource, RecentBranch, RepositoryBranchPreview, RepositorySnapshot, SwitchCarry,
+    CommitSource, RecentBranch, RepositoryBranchPreview, RepositoryChangeDiff, RepositoryChanges,
+    RepositorySnapshot, SwitchCarry,
 };
 use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, OperationId, WorkbenchFailure};
 use tauri::State;
@@ -44,6 +45,33 @@ pub async fn repository_recent_branches(
     .await
 }
 
+/// The uncommitted files of the checkout that holds the project. Reading changes nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_changes(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+) -> Result<RepositoryChanges, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_changes(&project_id, &cancellation)
+    })
+    .await
+}
+
+/// What changed in one uncommitted file (`path` as `repository_changes` lists it) since HEAD.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn repository_change_diff(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    path: String,
+) -> Result<RepositoryChangeDiff, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |cancellation| {
+        workbench.repository_change_diff(&project_id, &path, &cancellation)
+    })
+    .await
+}
+
 /// The specifications committed at `reference` (an exact ref of the snapshot), read from Git
 /// objects without a checkout.
 #[tauri::command(rename_all = "snake_case")]
@@ -60,9 +88,9 @@ pub async fn repository_branch_preview(
 }
 
 /// What switching or fast-forwarding the project's checkout to the full commit `commit` would do
-/// with its uncommitted work (outside changes, specification files carried along or in the way).
-/// Passive inspection, never the network; the interface reads it after a person chose to match
-/// another person's version.
+/// with its uncommitted work (outside changes, files carried along or in the way). Passive
+/// inspection, never the network; the interface reads it after a person chose to check out a
+/// branch or to match another person's version.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn repository_switch_carry(
     launched: State<'_, LaunchedWorkbench>,

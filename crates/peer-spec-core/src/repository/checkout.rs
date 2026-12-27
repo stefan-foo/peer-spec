@@ -6,6 +6,7 @@
 //! Passive inspection only ([`GitAccess::Inspection`]): no optional locks, no network, no hooks,
 //! each command bounded by Git's inspection time limit and by the caller's cancellation. Callers
 //! run it off the execution lanes.
+use super::changes::literal;
 use super::policy::GitAccess;
 use super::process::{Git, RepositoryGit};
 use super::{Cancellation, WorkbenchError, enclosing_root, files};
@@ -27,9 +28,9 @@ pub(crate) struct CheckoutState {
 /// Git bound for passive inspection to the repository enclosing a folder, for several reads in a
 /// row: binding Git to a repository reads its configuration first, so the reads share one binding.
 pub(crate) struct RepositoryReader<'a> {
-    repository: RepositoryGit<'a>,
+    pub(super) repository: RepositoryGit<'a>,
     /// The canonical repository root.
-    root: &'a Path,
+    pub(super) root: &'a Path,
 }
 
 /// Runs `read` with Git bound for passive inspection to the repository enclosing `path`; `None`
@@ -132,6 +133,9 @@ pub struct SwitchCarry {
     /// Uncommitted files inside the specification roots (repository-relative, `/`-separated)
     /// that differ between the two commits: Git would refuse the switch to keep them.
     pub conflicting: Vec<String>,
+    /// The same for uncommitted files outside the specification roots. Empty with
+    /// `outside_changes` set means that Git can switch and carry the outside changes along.
+    pub outside_conflicting: Vec<String>,
 }
 
 /// [`SwitchCarry`] for the checkout enclosing `path` and the commit `target` (a full commit
@@ -149,34 +153,13 @@ pub(crate) fn switch_carry(
         let (mut inside, outside) = reader.partition_changes(specification_roots, cancellation)?;
         inside.sort();
         inside.dedup();
-        // The comparison is limited to the uncommitted specification files, so each file it
-        // names is one of them.
-        let conflicting = if inside.is_empty() {
-            Vec::new()
-        } else {
-            // Literal pathspecs: a file name is never read as a pattern or a magic signature.
-            let mut args = vec![
-                "diff".to_owned(),
-                "--no-renames".into(),
-                "--name-only".into(),
-                "-z".into(),
-                "HEAD".into(),
-                target.into(),
-                "--".into(),
-            ];
-            args.extend(inside.iter().map(|path| format!(":(literal){path}")));
-            let listed = reader.repository.run(&args, cancellation)?;
-            listed
-                .split(|byte| *byte == 0)
-                .filter(|field| !field.is_empty())
-                .map(|field| String::from_utf8_lossy(field).into_owned())
-                .collect::<Vec<_>>()
-        };
+        let conflicting = reader.differing(&inside, target, cancellation)?;
         Ok(SwitchCarry {
             outside_changes: !outside.is_empty(),
             carried: u32::try_from(inside.len().saturating_sub(conflicting.len()))
                 .unwrap_or(u32::MAX),
             conflicting,
+            outside_conflicting: reader.differing(&outside, target, cancellation)?,
         })
     })
 }
@@ -306,6 +289,51 @@ impl RepositoryReader<'_> {
         Ok(found)
     }
 
+    /// Those of the uncommitted `paths` that HEAD and the commit `target` have differently. The
+    /// comparison is limited to `paths`, so its output stays as small as they are; they are passed
+    /// in portions because Windows limits a command line to 32,767 characters.
+    fn differing(
+        &self,
+        paths: &[String],
+        target: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Vec<String>, WorkbenchError> {
+        const PORTION_BYTES: usize = 16 * 1024;
+        let mut found = std::collections::BTreeSet::new();
+        let mut rest = paths;
+        while !rest.is_empty() {
+            let mut bytes = 0;
+            let fitting = rest
+                .iter()
+                .take_while(|path| {
+                    bytes += path.len() + literal("").len() + 1;
+                    bytes <= PORTION_BYTES
+                })
+                .count()
+                .max(1);
+            let (portion, later) = rest.split_at(fitting);
+            rest = later;
+            let mut args = vec![
+                "diff".to_owned(),
+                "--no-renames".into(),
+                "--name-only".into(),
+                "-z".into(),
+                "HEAD".into(),
+                target.into(),
+                "--".into(),
+            ];
+            args.extend(portion.iter().map(|path| literal(path)));
+            found.extend(
+                self.repository
+                    .run(&args, cancellation)?
+                    .split(|byte| *byte == 0)
+                    .filter(|field| !field.is_empty())
+                    .map(|field| String::from_utf8_lossy(field).into_owned()),
+            );
+        }
+        Ok(found.into_iter().collect())
+    }
+
     /// The uncommitted changes (`git status`, untracked files included) as repository-relative
     /// paths, split into those inside `specification_roots` (absolute folders; those outside the
     /// repository are ignored) and those outside them.
@@ -314,18 +342,12 @@ impl RepositoryReader<'_> {
         specification_roots: &[PathBuf],
         cancellation: &Cancellation,
     ) -> Result<(Vec<String>, Vec<String>), WorkbenchError> {
-        let status = self.repository.run(
-            &[
-                "status".into(),
-                "--porcelain=v1".into(),
-                "-z".into(),
-                "--untracked-files=all".into(),
-            ],
-            cancellation,
-        )?;
         let excluded = relative_roots(self.root, specification_roots);
-        Ok(changed_paths(&status)?
+        // A rename's source counts as changed too.
+        Ok(self
+            .changes(cancellation)?
             .into_iter()
+            .flat_map(|change| std::iter::once(change.path).chain(change.previous_path))
             .partition(|path| excluded.iter().any(|root| within(path, root))))
     }
 }
@@ -354,30 +376,6 @@ fn within(path: &str, root: &str) -> bool {
         || path
             .strip_prefix(root)
             .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// Every path named by `git status --porcelain=v1 -z`: each entry is `XY path`, and a rename or
-/// copy is followed by its source path, which counts as changed too. A path that is not UTF-8 is
-/// kept lossily: it can only count as an outside change.
-fn changed_paths(status: &[u8]) -> Result<Vec<String>, WorkbenchError> {
-    let invalid =
-        || WorkbenchError::InvalidEncoding("Git returned an invalid status entry.".into());
-    let mut fields = status
-        .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = fields.next() {
-        if entry.len() < 4 || entry[2] != b' ' {
-            return Err(invalid());
-        }
-        let (code, path) = (&entry[..2], &entry[3..]);
-        paths.push(String::from_utf8_lossy(path).into_owned());
-        if code.iter().any(|byte| matches!(byte, b'R' | b'C')) {
-            let source = fields.next().ok_or_else(invalid)?;
-            paths.push(String::from_utf8_lossy(source).into_owned());
-        }
-    }
-    Ok(paths)
 }
 
 #[cfg(test)]

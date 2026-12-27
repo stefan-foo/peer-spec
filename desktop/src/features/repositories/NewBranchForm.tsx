@@ -1,13 +1,10 @@
 import type { RepositoryBranch } from "../../generated/bindings";
+import { Button } from "../../components";
 import { SourceBranchPicker } from "./SourceBranchPicker";
 
-/** The form's id, for the popover's submit button, which sits in its footer row. */
-export const newBranchFormId = "new-branch-form";
-
 /**
- * The popover's one multi-step flow besides a worktree: a name and the branch it starts from,
- * shown in place of the list. Its Cancel and Create and check out buttons are the popover's footer
- * row, where Git's progress shows too; creating checks the new branch out.
+ * The name of a new branch and the branch it starts from, shown in place of the branch list;
+ * creating checks the new branch out.
  */
 export function NewBranchForm({
   branches,
@@ -16,6 +13,7 @@ export function NewBranchForm({
   name,
   onNameChange,
   working,
+  onCancel,
   onSubmit,
 }: {
   branches: readonly RepositoryBranch[];
@@ -25,11 +23,11 @@ export function NewBranchForm({
   name: string;
   onNameChange: (name: string) => void;
   working: boolean;
+  onCancel: () => void;
   onSubmit: () => void;
 }) {
   return (
     <form
-      id={newBranchFormId}
       className="repository-new-branch"
       onSubmit={(event) => {
         event.preventDefault();
@@ -58,6 +56,14 @@ export function NewBranchForm({
           reference={source}
           onChange={onSourceChange}
         />
+      </div>
+      <div className="dialog-actions">
+        <Button disabled={working} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button submit variant="prominent" disabled={working || name.trim() === ""}>
+          Create and check out
+        </Button>
       </div>
     </form>
   );

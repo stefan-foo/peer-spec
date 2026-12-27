@@ -1,6 +1,7 @@
 // The docked Git panel for branches and worktrees (desktop/DESIGN.md improvement 75):
-// with many linked worktrees every row keeps its own height and the one list scrolls, instead of rows
-// shrinking into each other; the search filters branches and worktrees as you type; the keyboard
+// branches, worktrees and changes each have a list; with many linked worktrees every row keeps its own
+// height and its list scrolls, instead of rows shrinking into each other; the search filters branches
+// by name and by their worktree's folder as you type; the keyboard
 // reaches the list, a row's menu and back; a typed name offers branch creation in place; and the New
 // worktree sheet's filterable Source branch and specification search (all specifications chosen by
 // default).
@@ -47,9 +48,9 @@ function commitExtraSpecifications(directory) {
   }
 }
 
-/** The rows' boxes in the list: top, bottom, the name's and the location's clipped text. */
-const rowGeometry = `(() => {
-  const list = document.querySelector('.repository-panel [role="listbox"]');
+/** The rows' boxes in the list of `section`: top, bottom, the name's and the location's clipped text. */
+const rowGeometry = (section) => `(() => {
+  const list = document.querySelector('.repository-${section} [role="listbox"]');
   const rows = [...list.querySelectorAll('[role="option"]')];
   return {
     scrollable: list.scrollHeight > list.clientHeight + 1,
@@ -70,21 +71,21 @@ const rowGeometry = `(() => {
   };
 })()`;
 
-/** Where the panel and its footer row are, against the window. */
+/** Where the panel and its last section are, against the window. */
 const panelBounds = `(() => {
   const box = document.querySelector(".repository-panel").getBoundingClientRect();
-  const footer = document.querySelector(".repository-actions").getBoundingClientRect();
-  return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, footerBottom: footer.bottom, width: innerWidth, height: innerHeight };
+  const last = document.querySelector(".repository-changes").getBoundingClientRect();
+  return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, lastBottom: last.bottom, width: innerWidth, height: innerHeight };
 })()`;
 
-/** The visible rows of the panel's list. */
-const listedRows = (window) => window.evaluate(`document.querySelectorAll('.repository-panel [role="option"]').length`);
+/** The visible rows of the branch list. */
+const listedRows = (window) => window.evaluate(`document.querySelectorAll('.repository-branches [role="option"]').length`);
 
-/** Fails unless the panel and its footer row lie inside the window. */
+/** Fails unless the panel and its last section lie inside the window. */
 async function expectInsideWindow(window, label) {
   await dockSettled(window);
   const bounds = await window.evaluate(panelBounds);
-  if (bounds.left < 0 || bounds.top < 0 || bounds.right > bounds.width + 0.5 || bounds.bottom > bounds.height + 0.5 || bounds.footerBottom > bounds.height + 0.5) {
+  if (bounds.left < 0 || bounds.top < 0 || bounds.right > bounds.width + 0.5 || bounds.bottom > bounds.height + 0.5 || bounds.lastBottom > bounds.height + 0.5) {
     throw new StepFailure(`The Git panel ${label} leaves the window: ${JSON.stringify(bounds)}.`);
   }
 }
@@ -148,9 +149,13 @@ async function checkBottomDock(window) {
       const query = document.querySelector('.repository-panel .ps-search-input').value;
       return Math.abs(git.top - content.bottom) < 1
         && Math.abs(git.right - projects.left) < 1 && Math.abs(git.bottom - innerHeight) < 1
-        && query === 'f07' && document.querySelectorAll('.repository-panel [role="option"]').length === 1;
+        && query === 'f07' && document.querySelectorAll('.repository-branches [role="option"]').length === 1;
     })()`));
   await expectInsideWindow(window, "when docked below the workspace");
+  const tops = await window.evaluate(`[...document.querySelectorAll(".repository-sections > section")].map((section) => section.getBoundingClientRect().top)`);
+  if (tops.length !== 3 || tops.some((top) => Math.abs(top - tops[0]) > 1)) {
+    throw new StepFailure(`Branches, worktrees and changes are not side by side in the bottom dock: ${JSON.stringify(tops)}.`);
+  }
   await window.screenshot("08b-git-bottom-dark");
 
   const height = await gitHeight(window);
@@ -207,28 +212,34 @@ export async function run(app) {
   const checkoutTitle = await window.evaluate('document.querySelector(".repository-header").title');
   const passive = spawnSync("git", ["status", "--porcelain"], {cwd: app.projectDirectory, encoding: "utf8"});
   if (passive.status !== 0 || passive.stdout !== beforeBrowse.stdout) throw new StepFailure("Opening Git changed the fixture checkout.");
-  // One surface: no separate dialog, and the search icon, header and footer row are there.
+  // One surface: no separate dialog, and the search icon, the header and the three lists are there.
   const surface = await window.evaluate(`({
     dialog: document.querySelector(".repository-dialog") !== null,
     expand: [...document.querySelectorAll("button")].some((button) => button.textContent.startsWith("All branches")),
     icon: document.querySelector(".repository-panel .ps-search-icon svg") !== null,
-    footer: [...document.querySelectorAll(".repository-actions button")].map((button) => button.textContent),
+    sections: [...document.querySelectorAll(".repository-sections > section")].map((section) => section.getAttribute("aria-label")),
+    commands: [...document.querySelectorAll(".repository-section-head button[aria-label]")].map((button) => button.getAttribute("aria-label")),
   })`);
   if (surface.dialog || surface.expand) throw new StepFailure("A second Git dialog or an All branches button is still there.");
   if (!surface.icon) throw new StepFailure("The Git popover's search field has no magnifier.");
-  if (surface.footer.join("|") !== "New branch…|New worktree…") {
-    throw new StepFailure(`The popover's footer row holds ${JSON.stringify(surface.footer)}; expected New branch… and New worktree….`);
+  if (surface.sections.join("|") !== "Branches|Worktrees|Changes") {
+    throw new StepFailure(`The panel's sections are ${JSON.stringify(surface.sections)}.`);
+  }
+  if (!surface.commands.includes("New branch…") || !surface.commands.includes("New worktree…")) {
+    throw new StepFailure(`The section headings offer ${JSON.stringify(surface.commands)}; expected New branch… and New worktree….`);
   }
   await expectInsideWindow(window, "at the window's size");
   await window.screenshot("00-git-popover");
 
-  // The current branch is the header, so the list holds the sixteen worktrees and nothing twice.
-  const geometry = await window.evaluate(rowGeometry);
-  if (geometry.rows.length !== LINKED) {
-    throw new StepFailure(`The list shows ${String(geometry.rows.length)} rows; expected the ${String(LINKED)} linked worktrees.`);
+  // The current branch is the header, so the branch list holds the sixteen branches of the linked worktrees.
+  const branches = await window.evaluate(rowGeometry("branches"));
+  if (branches.rows.length !== LINKED || branches.headings.join("|") !== "Local branches") {
+    throw new StepFailure(`The branch list shows ${String(branches.rows.length)} rows under ${JSON.stringify(branches.headings)}; expected ${String(LINKED)} local branches.`);
   }
-  if (geometry.headings.join("|") !== "Worktrees") {
-    throw new StepFailure(`The list's sections are ${JSON.stringify(geometry.headings)}; expected only Worktrees.`);
+  // The worktree list holds this checkout first, then the linked ones.
+  const geometry = await window.evaluate(rowGeometry("worktrees"));
+  if (geometry.rows.length !== LINKED + 1) {
+    throw new StepFailure(`The worktree list shows ${String(geometry.rows.length)} rows; expected this checkout and the ${String(LINKED)} linked worktrees.`);
   }
   if (!geometry.scrollable) throw new StepFailure("The list does not scroll with many worktrees.");
   geometry.rows.forEach((row, index) => {
@@ -240,15 +251,15 @@ export async function run(app) {
       throw new StepFailure(`Row ${String(index + 1)} is ${String(row.bottom - row.top)} px tall, shorter than its content (${String(row.contentHeight)} px).`);
     }
   });
-  const linked = geometry.rows[0];
+  const linked = geometry.rows[1];
   if (!linked.path.startsWith("project") || !linked.path.includes("worktrees")) {
     throw new StepFailure(`A linked worktree's location reads ${JSON.stringify(linked.path)}; expected it from the main folder's name.`);
   }
 
   // Scrolled to the last worktree the list still shows whole rows.
-  await window.evaluate(`document.querySelector('.repository-panel [role="listbox"]').scrollTop = 1e6`);
+  await window.evaluate(`document.querySelector('.repository-worktrees [role="listbox"]').scrollTop = 1e6`);
   await window.screenshot("01-worktrees-scrolled");
-  await window.evaluate(`document.querySelector('.repository-panel [role="listbox"]').scrollTop = 0`);
+  await window.evaluate(`document.querySelector('.repository-worktrees [role="listbox"]').scrollTop = 0`);
 
   await checkSearch(window);
   await checkKeyboard(window);
@@ -290,7 +301,7 @@ export async function run(app) {
   await window.waitForSelector('#shell-navigator[data-side="left"][data-state="column"]');
   await window.emulateViewport(null);
 
-  // A short window: the list shrinks and the footer row stays inside it.
+  // A short window: the lists shrink and stay inside it.
   await window.emulateViewport(1280, 600);
   try {
     await openPopover(window);
@@ -356,7 +367,7 @@ async function checkSearch(window) {
   await window.click(".ps-search-input");
   await window.type("f07");
   await window.waitUntil("the list to filter to one row", async () => (await listedRows(window)) === 1);
-  const marked = await window.evaluate(`document.querySelectorAll('.repository-panel [role="option"] mark').length > 0`);
+  const marked = await window.evaluate(`document.querySelectorAll('.repository-branches [role="option"] mark').length > 0`);
   if (!marked) throw new StepFailure("The matching text of the found row is not marked.");
   await window.screenshot("02-search-filtered");
   await retype(window, "");
@@ -416,15 +427,15 @@ async function checkBranchCreation(window) {
   const form = await window.evaluate(`({
     name: document.querySelector('.repository-new-branch input[aria-label="New branch name"]').value,
     focused: document.activeElement?.getAttribute("aria-label") === "New branch name",
-    list: document.querySelector('.repository-panel [role="listbox"]') !== null,
-    footer: [...document.querySelectorAll(".repository-actions button")].map((button) => button.textContent),
-    create: [...document.querySelectorAll(".repository-actions button")].find((button) => button.textContent === "Create and check out")?.disabled,
+    list: document.querySelector('.repository-branches [role="listbox"]') !== null,
+    buttons: [...document.querySelectorAll(".repository-new-branch .dialog-actions button")].map((button) => button.textContent),
+    create: [...document.querySelectorAll(".repository-new-branch .dialog-actions button")].find((button) => button.textContent === "Create and check out")?.disabled,
   })`);
   if (form.name !== typed || !form.focused || form.list) {
     throw new StepFailure(`The new-branch form does not replace the list with the typed name focused: ${JSON.stringify(form)}.`);
   }
-  if (form.footer.join("|") !== "Cancel|Create and check out" || form.create !== false) {
-    throw new StepFailure(`The new-branch form's footer row is ${JSON.stringify(form.footer)} (Create disabled: ${String(form.create)}).`);
+  if (form.buttons.join("|") !== "Cancel|Create and check out" || form.create !== false) {
+    throw new StepFailure(`The new-branch form's buttons are ${JSON.stringify(form.buttons)} (Create disabled: ${String(form.create)}).`);
   }
   await window.screenshot("05-new-branch");
   // Escape leaves the form and keeps the popover.

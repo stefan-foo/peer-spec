@@ -164,6 +164,8 @@ fn types() -> Types {
         .register::<RepositorySnapshot>()
         .register::<peer_spec_core::repository::RecentBranch>()
         .register::<RepositoryBranchPreview>()
+        .register::<peer_spec_core::repository::RepositoryChanges>()
+        .register::<peer_spec_core::repository::RepositoryChangeDiff>()
         .register::<peer_spec_core::repository::CommitSource>()
         .register::<peer_spec_core::repository::SwitchCarry>()
         .register::<ReferenceTarget>()

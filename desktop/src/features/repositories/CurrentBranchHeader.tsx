@@ -16,7 +16,7 @@ export function exactGitTime(seconds: number, now = new Date()): string {
 }
 
 /**
- * The popover's first row: the checkout (its branch, `Detached at <sha>` or `No commits`), an orange
+ * The panel's checkout: the branch (or `Detached at <sha>`, `No commits`), an orange
  * dot for local changes, its configured remote branch with the commits ahead and behind as of the
  * last fetch, the exact fetch time, and Fetch. It reads only the latest snapshot. The checkout's
  * folder is the tooltip.

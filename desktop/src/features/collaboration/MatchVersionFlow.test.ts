@@ -144,7 +144,12 @@ beforeEach(() => {
     reference_at_commit: true,
     commit_present: true,
   });
-  vi.mocked(repositorySwitchCarry).mockResolvedValue({ outside_changes: false, carried: 0, conflicting: [] });
+  vi.mocked(repositorySwitchCarry).mockResolvedValue({
+    outside_changes: false,
+    carried: 0,
+    conflicting: [],
+    outside_conflicting: [],
+  });
   vi.mocked(switchRepositoryBranch).mockResolvedValue({ projects: [], standalone_specs: [] });
   vi.mocked(fastForwardRepositoryBranch).mockResolvedValue({ projects: [], standalone_specs: [] });
 });
@@ -155,6 +160,7 @@ describe("switching to another person's version", () => {
       outside_changes: false,
       carried: 1,
       conflicting: [],
+      outside_conflicting: [],
     });
     const { view, onDone, onCatalogChanged } = flow({ kind: "switch" });
     await settle();
@@ -177,6 +183,7 @@ describe("switching to another person's version", () => {
       outside_changes: true,
       carried: 0,
       conflicting: [],
+      outside_conflicting: [],
     });
     const { view, onDone, onAlternative } = flow({ kind: "switch" });
     await settle();

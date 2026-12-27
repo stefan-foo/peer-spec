@@ -182,6 +182,7 @@ fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
             outside_changes: false,
             carried: 0,
             conflicting: Vec::new(),
+            outside_conflicting: Vec::new(),
         }
     );
 
@@ -205,6 +206,7 @@ fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
             outside_changes: false,
             carried: 2,
             conflicting: vec![".specs/plan/README.md".into()],
+            outside_conflicting: Vec::new(),
         }
     );
     assert_eq!(
@@ -220,6 +222,61 @@ fn specification_changes_come_along_only_when_both_commits_agree_on_them() {
         matches!(missing, Err(WorkbenchError::Conflict(_))),
         "{missing:?}"
     );
+}
+
+#[test]
+fn outside_changes_are_in_the_way_only_where_the_commits_differ() {
+    let fixture = Fixture::new();
+    repository(
+        &fixture.repo,
+        &[("same.txt", "same\n"), ("moved.txt", "one\n")],
+    );
+    run(&fixture.repo, &["switch", "-c", "feature/x"]);
+    std::fs::write(fixture.repo.join("moved.txt"), "two\n").unwrap();
+    std::fs::write(fixture.repo.join("added.txt"), "theirs\n").unwrap();
+    run(&fixture.repo, &["add", "."]);
+    run(&fixture.repo, &["commit", "-m", "Second"]);
+    let feature = run(&fixture.repo, &["rev-parse", "HEAD"]);
+    run(&fixture.repo, &["switch", "main"]);
+    let carry = || {
+        switch_carry(
+            &fixture.data,
+            &fixture.repo,
+            &[fixture.repo.join(".specs")],
+            &feature,
+            &Cancellation::new(),
+        )
+        .unwrap()
+        .unwrap()
+    };
+
+    // An edit both commits agree on, a new file and a linked worktree inside the folder: Git
+    // switches, so nothing is in the way.
+    std::fs::write(fixture.repo.join("same.txt"), "edited\n").unwrap();
+    std::fs::write(fixture.repo.join("[a]*.txt"), "mine\n").unwrap();
+    run(
+        &fixture.repo,
+        &["worktree", "add", "-b", "other", "trees/other"],
+    );
+    let free = carry();
+    assert!(free.outside_changes);
+    assert_eq!(free.outside_conflicting, Vec::<String>::new());
+    run(&fixture.repo, &["switch", "feature/x"]);
+    run(&fixture.repo, &["switch", "main"]);
+
+    // More paths than one command line holds are still all compared.
+    for index in 0..400 {
+        std::fs::write(
+            fixture.repo.join(format!("{index:03}-{}", "x".repeat(60))),
+            "",
+        )
+        .unwrap();
+    }
+    // An edited file and an untracked one that the other commit has differently are named.
+    std::fs::write(fixture.repo.join("moved.txt"), "mine\n").unwrap();
+    std::fs::write(fixture.repo.join("added.txt"), "mine\n").unwrap();
+    assert_eq!(carry().outside_conflicting, ["added.txt", "moved.txt"]);
+    assert_eq!(carry().conflicting, Vec::<String>::new());
 }
 
 #[test]
