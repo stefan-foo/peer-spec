@@ -139,19 +139,31 @@ where
 mod tests {
     use super::COMMANDS;
 
-    /// The main capability grants exactly the declared commands, so a new command is neither
-    /// silently denied nor granted without review.
-    #[test]
-    fn the_capability_grants_exactly_the_declared_commands() {
+    /// The windows a capability file names and the permissions it grants.
+    fn capability(json: &str) -> (Vec<String>, Vec<String>) {
         let capability: serde_json::Value =
-            serde_json::from_str(include_str!("../../capabilities/main.json"))
-                .expect("capabilities/main.json is JSON");
-        let mut granted: Vec<String> = capability["permissions"]
-            .as_array()
-            .expect("the capability lists permissions")
-            .iter()
-            .map(|permission| permission.as_str().expect("a permission name").to_owned())
-            .collect();
+            serde_json::from_str(json).expect("the capability is JSON");
+        let names = |key: &str| {
+            capability[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("the capability lists {key}"))
+                .iter()
+                .map(|name| name.as_str().expect("a name").to_owned())
+                .collect()
+        };
+        (names("windows"), names("permissions"))
+    }
+
+    /// Together the application capabilities grant each declared command exactly once, so a new
+    /// command is neither silently denied nor granted without review. Phone access is granted to
+    /// the main window alone, never to a discussion window.
+    #[test]
+    fn the_capabilities_grant_exactly_the_declared_commands() {
+        let (_, mut granted) = capability(include_str!("../../capabilities/main.json"));
+        let (phone_windows, phone) =
+            capability(include_str!("../../capabilities/phone-settings.json"));
+        assert_eq!(phone_windows, ["main"]);
+        granted.extend(phone);
         let mut declared: Vec<String> = COMMANDS
             .iter()
             .map(|command| format!("allow-{}", command.replace('_', "-")))
