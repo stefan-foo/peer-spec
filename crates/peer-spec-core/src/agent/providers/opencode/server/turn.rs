@@ -41,7 +41,11 @@ use crate::agent::{
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, SessionPlace},
     choice, continuity, images_unreadable,
-    output::{FinalOutput, preview::text as preview_text, segments::TextSegments},
+    output::{
+        FinalOutput,
+        preview::text as preview_text,
+        segments::{TextSegments, commentary_step},
+    },
     persistence,
     policy::ContainmentPolicy,
     questions,
@@ -50,7 +54,7 @@ use crate::agent::{
     stop::StopCheckpoint,
     unavailable,
     usage::{SessionCost, TokenCounts, TurnContextUsage, UsageReport},
-    work_steps::{self, RunWorkStepKind, StepUpdate},
+    work_steps::{self, RunSubagentStatus, RunWorkStepKind, StepUpdate},
 };
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -187,11 +191,13 @@ pub(in crate::agent) fn turn(
             "OpenCode has saved approvals (Always allow) for this project, which would let its tools run without PeerSpec's checks. Remove them in OpenCode, then try again. No prompt was sent.",
         ));
     }
+    let environment = json!({"variables":
+        launch::session_environment(server.launch_environment(), &capture.scratch)});
     http.request(
         Method::Put,
         &format!("/api/session/{}/environment", segment(&session_id)?),
         &[],
-        Some(&json!({"variables":launch::session_environment(server.launch_environment(), &capture.scratch)})),
+        Some(&environment),
     )?
     .into_success("the session's command environment")?;
     capture.write_turn_context(
@@ -234,6 +240,8 @@ pub(in crate::agent) fn turn(
         directory: capture.working_directory().to_owned(),
         session_id: session_id.clone(),
         sessions: BTreeSet::from([session_id]),
+        running_children: BTreeSet::new(),
+        environment,
         prompt_id,
         prompt_delivered: false,
         worked: false,
@@ -457,6 +465,12 @@ impl Ask {
         }
     }
 
+    fn session(&self) -> &str {
+        match self {
+            Self::Permission { session, .. } | Self::Form { session, .. } => session,
+        }
+    }
+
     /// The run's request ID of this ask.
     fn request_id(&self) -> String {
         format!("{}-{}", PROVIDER.id(), self.provider_id())
@@ -481,8 +495,12 @@ struct Live {
     /// The session's directory, which relative paths of its requests are resolved against.
     directory: std::path::PathBuf,
     session_id: String,
-    /// The session and every child session created under it during the turn.
+    /// The session and every child session it works with during the turn.
     sessions: BTreeSet<String>,
+    /// The child sessions whose work has not ended.
+    running_children: BTreeSet<String>,
+    /// The variables of the session's commands, which its child sessions get too.
+    environment: Value,
     prompt_id: String,
     prompt_delivered: bool,
     /// The agent reported work on the turn (text, reasoning, a tool, a step, usage, a request).
@@ -599,6 +617,7 @@ impl Live {
                 }
             }
             if self.idle_after_input() {
+                self.end_background_children(state, run)?;
                 if self.open.is_some() || !self.waiting.is_empty() {
                     return Err(unavailable(
                         "OpenCode completed with an unanswered request.",
@@ -657,9 +676,9 @@ impl Live {
         if kind == "session.created" {
             if let (Some(child), Some(parent)) = (session, data["parentID"].as_str())
                 && self.sessions.contains(parent)
-                && self.sessions.len() < 64
             {
-                self.sessions.insert(child.to_owned());
+                let child = child.to_owned();
+                self.child_started(state, run, &child, data["title"].as_str())?;
             }
             return Ok(());
         }
@@ -667,6 +686,7 @@ impl Live {
             return Ok(());
         };
         let root = session == self.session_id;
+        let session = session.to_owned();
         if kind.starts_with("session.text.")
             || kind.starts_with("session.reasoning.")
             || kind.starts_with("session.tool.")
@@ -740,8 +760,26 @@ impl Live {
                     .replace(&part_key(data)?, text, self.steps.len())?;
                 self.steps.insert(state, &run.run_id, commentary)?;
             }
+            "session.text.ended" => {
+                let message = data["text"].as_str().ok_or_else(malformed)?;
+                let step = commentary_step(part_key(data)?, message);
+                self.record(state, run, &session, step)?;
+            }
+            "session.execution.started" => {
+                self.running_children.insert(session.clone());
+                self.child_reported(state, run, &session, RunSubagentStatus::Running)?;
+            }
+            "session.execution.succeeded" => {
+                self.child_reported(state, run, &session, RunSubagentStatus::Completed)?;
+            }
+            "session.execution.failed" => {
+                self.child_reported(state, run, &session, RunSubagentStatus::Errored)?;
+            }
+            "session.execution.interrupted" => {
+                self.child_reported(state, run, &session, RunSubagentStatus::Interrupted)?;
+            }
             "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => {
-                self.reasoning(state, run, kind, data)?;
+                self.reasoning(state, run, &session, kind, data)?;
             }
             "session.tool.input.started" => {
                 let id = text(data, "id")?;
@@ -757,11 +795,19 @@ impl Live {
                     .unwrap_or_default();
                 let input = data["input"].clone();
                 let label = tool_label(&name, &input);
+                if name == "subagent" {
+                    // Its child session is the step, also one it continues from an earlier turn.
+                    if let Some(child) = input["sessionID"].as_str() {
+                        self.child_continued(state, run, child, input["description"].as_str())?;
+                    }
+                    return self.remember_tool(id, &name, Value::Null);
+                }
                 self.remember_tool(id, &name, input)?;
-                self.steps.record(
+                self.record(
                     state,
-                    &run.run_id,
-                    vec![StepUpdate {
+                    run,
+                    &session,
+                    Some(StepUpdate {
                         id: id.into(),
                         kind: tool_kind(&name),
                         label,
@@ -770,7 +816,8 @@ impl Live {
                         ended: false,
                         append_detail: false,
                         subagents: None,
-                    }],
+                        parent: None,
+                    }),
                 )?;
             }
             "session.tool.success" | "session.tool.failed" => {
@@ -780,10 +827,11 @@ impl Live {
                     .remove(id)
                     .map(|(name, _)| name)
                     .unwrap_or_default();
-                self.steps.record(
+                self.record(
                     state,
-                    &run.run_id,
-                    vec![StepUpdate {
+                    run,
+                    &session,
+                    Some(StepUpdate {
                         id: id.into(),
                         kind: tool_kind(&name),
                         label: String::new(),
@@ -792,7 +840,8 @@ impl Live {
                         ended: true,
                         append_detail: false,
                         subagents: None,
-                    }],
+                        parent: None,
+                    }),
                 )?;
             }
             "session.step.ended" if root => {
@@ -836,6 +885,110 @@ impl Live {
         Ok(())
     }
 
+    /// Records `step` as the work of `session`: the turn's own or a subagent's.
+    fn record(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        session: &str,
+        step: Option<StepUpdate>,
+    ) -> Result<(), WorkbenchError> {
+        let steps = step.map(|step| {
+            if session == self.session_id {
+                step
+            } else {
+                step.of(session)
+            }
+        });
+        self.steps
+            .record(state, &run.run_id, steps.into_iter().collect())
+    }
+
+    /// Follows the child session a subagent works in, whose commands get the session's variables.
+    fn child_started(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        child: &str,
+        name: Option<&str>,
+    ) -> Result<(), WorkbenchError> {
+        if self.sessions.len() >= 64 {
+            return Ok(());
+        }
+        self.sessions.insert(child.to_owned());
+        self.running_children.insert(child.to_owned());
+        self.request(
+            Method::Put,
+            &format!("/api/session/{}/environment", segment(child)?),
+            &[],
+            Some(&self.environment),
+        )?
+        .into_success("the subagent's command environment")?;
+        let status = Some(RunSubagentStatus::Running);
+        let step = StepUpdate::subagent(child, name.unwrap_or_default(), status, true);
+        self.steps.record(state, &run.run_id, vec![step])
+    }
+
+    /// Follows a child session of an earlier turn again. The agent chose the identity, so the
+    /// server must confirm that the session is this one's child.
+    fn child_continued(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        child: &str,
+        name: Option<&str>,
+    ) -> Result<(), WorkbenchError> {
+        if self.sessions.contains(child) || segment(child).is_err() {
+            return Ok(());
+        }
+        let http = self.lease.server.http();
+        match resume_session(http, child) {
+            Ok(session) if session["data"]["parentID"] == self.session_id.as_str() => {
+                self.child_started(state, run, child, name)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn child_reported(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        child: &str,
+        status: RunSubagentStatus,
+    ) -> Result<(), WorkbenchError> {
+        let started = status == RunSubagentStatus::Running;
+        if !started {
+            self.running_children.remove(child);
+        }
+        let step = StepUpdate::subagent(child, "", Some(status), started);
+        self.record(state, run, child, Some(step))
+    }
+
+    /// Interrupts the subagents that still work when the turn's agent ended: nobody would see or
+    /// answer them after the turn. Their open requests go with them.
+    fn end_background_children(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+    ) -> Result<(), WorkbenchError> {
+        for child in std::mem::take(&mut self.running_children) {
+            interrupt_session(self.lease.server.http(), &child);
+            self.child_reported(state, run, &child, RunSubagentStatus::Interrupted)?;
+            let asks: Vec<String> = self
+                .waiting
+                .iter()
+                .chain(&self.open)
+                .filter(|ask| ask.session() == child)
+                .map(|ask| ask.provider_id().to_owned())
+                .collect();
+            for ask in asks {
+                self.withdrawn(state, run, &ask)?;
+            }
+        }
+        Ok(())
+    }
+
     fn remember_tool(&mut self, id: &str, name: &str, input: Value) -> Result<(), WorkbenchError> {
         if self.tools.len() >= TOOL_LIMIT && !self.tools.contains_key(id) {
             return Err(unavailable(
@@ -867,6 +1020,7 @@ impl Live {
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
+        session: &str,
         kind: &str,
         data: &Value,
     ) -> Result<(), WorkbenchError> {
@@ -875,10 +1029,11 @@ impl Live {
             "session.reasoning.delta" => Some(data["delta"].as_str().ok_or_else(malformed)?),
             _ => None,
         };
-        self.steps.record(
+        self.record(
             state,
-            &run.run_id,
-            vec![StepUpdate {
+            run,
+            session,
+            Some(StepUpdate {
                 id: format!("{}-thought-{}", PROVIDER.id(), part_key(data)?),
                 kind: RunWorkStepKind::ReasoningSummary,
                 label: "Reasoning summary".into(),
@@ -887,7 +1042,8 @@ impl Live {
                 ended,
                 append_detail: true,
                 subagents: None,
-            }],
+                parent: None,
+            }),
         )
     }
 

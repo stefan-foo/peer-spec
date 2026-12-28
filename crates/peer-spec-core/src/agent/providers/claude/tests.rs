@@ -224,7 +224,7 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     // tool and, with web access on (the default), the web tools are always named.
     assert_eq!(
         after(&first_argv, "--tools"),
-        Some("Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,WebSearch,WebFetch")
+        Some("Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,Task,WebSearch,WebFetch")
     );
     assert_eq!(
         after(&first_argv, "--permission-prompt-tool"),
@@ -271,6 +271,7 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         json!({"type": "control_request", "request_id": "peer-spec-hooks", "request": {
             "subtype": "initialize", "hooks": {"PreToolUse": [{"matcher": "AskUserQuestion",
                 "hookCallbackIds": ["ask_hook"], "timeout": 3600},
+                {"matcher":"Task|Agent","hookCallbackIds":["subagent_hook"]},
                 {"matcher":"Edit|Write","hookCallbackIds":["project_write_hook"], "timeout":3600}]}}})
     );
     assert_eq!(requests[1]["type"], "user");
@@ -2507,7 +2508,9 @@ fn direct_project_file_hook_enforces_the_boundary_in_ask() {
         "input":{"tool_name":"Write","tool_input":{"file_path":path}}})
     };
     claude.rescript(json!({
-        "requests_before_ask":[callback(&project.join("created.md")),callback(&outside)],
+        "requests_before_ask":[callback(&project.join("created.md")),callback(&outside),
+            {"subtype":"hook_callback","callback_id":"subagent_hook","input":{"tool_name":"Agent",
+                "tool_input":{"description":"Read","run_in_background":true}}}],
         "edits":{"write":[{"path":"created.md","text":"Direct project bytes\n"}]},
         "output":"Updated the project directly.",
     }));
@@ -2565,17 +2568,23 @@ fn direct_project_file_hook_enforces_the_boundary_in_ask() {
         requests
             .iter()
             .find(|line| line["response"]["request_id"] == id)
-            .unwrap()["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+            .unwrap()["response"]["response"]["hookSpecificOutput"]
             .clone()
     };
-    assert_eq!(response("other-0"), "allow");
-    assert_eq!(response("other-1"), "deny");
+    assert_eq!(response("other-0")["permissionDecision"], "allow");
+    assert_eq!(response("other-1")["permissionDecision"], "deny");
+    // A subagent runs in the foreground and is not allowed past the permission checks by it.
+    assert_eq!(
+        response("other-2"),
+        json!({"hookEventName":"PreToolUse",
+            "updatedInput":{"description":"Read","run_in_background":false}})
+    );
     let initialization = requests
         .iter()
         .find(|line| line["request"]["subtype"] == "initialize")
         .unwrap();
     assert_eq!(
-        initialization["request"]["hooks"]["PreToolUse"][1]["matcher"],
+        initialization["request"]["hooks"]["PreToolUse"][2]["matcher"],
         "Edit|Write"
     );
 }

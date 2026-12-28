@@ -370,6 +370,57 @@ describe("an agent's inline work", () => {
     expect(status?.textContent).toBe("Last reported: completed");
   });
 
+  it("keeps subagents together below the newest work with a running clock and an open row in place", async () => {
+    const at = "2026-10-05T10:00:00Z";
+    const own = (id: string, kind: "Command" | "Commentary", ended_at: string | null = at) => ({
+      id,
+      kind,
+      label: id,
+      detail: kind === "Commentary" ? id : null,
+      started_at: at,
+      ended_at,
+    });
+    const steps = (childSteps: ReturnType<typeof own>[], ended_at: string | null) => [
+      {
+        ...own("child", "Command", ended_at),
+        kind: "Subagent" as const,
+        label: "schema review",
+        subagents: [
+          {
+            thread_id: "child",
+            status: ended_at === null ? ("Running" as const) : ("Completed" as const),
+            steps: childSteps,
+          },
+        ],
+      },
+      own("later", "Commentary"),
+    ];
+    const show = (childSteps: ReturnType<typeof own>[], ended_at: string | null) => {
+      const model = workLineModel("Running", steps(childSteps, ended_at), Date.now());
+      const update = transcriptWorkUpdates(new Map(), { runId: "r1", work: model })[0];
+      expect(rendererWindow.peerSpecSetDiscussionWork("r1", update?.markup ?? "", "agents")).toBe(true);
+    };
+    await rendererWindow.peerSpecRender(transcript(running("")), "agents", {});
+    show([own("ls", "Command", null)], null);
+    const row = work()?.querySelector(":scope > .discussion-work-steps > li:last-child");
+    expect(row?.className).toContain("work-agent is-running");
+    expect(row?.querySelector(".work-agent-now")?.textContent).toBe("Running ls");
+    expect(row?.querySelector("time")?.textContent).toMatch(/^\d+:\d\d$/);
+    const details = row?.querySelector("details");
+    if (!details) throw new Error("Missing subagent details");
+    details.open = true;
+    const command = row?.querySelector(".work-step-child\\%2Fls");
+    expect(command).not.toBeNull();
+
+    show([own("ls", "Command"), own("found it", "Commentary")], "2026-10-05T10:00:41Z");
+    expect(work()?.querySelector(":scope > .discussion-work-steps > li:last-child")).toBe(row);
+    expect(details.open).toBe(true);
+    expect(row?.querySelector(".work-step-child\\%2Fls")).toBe(command);
+    expect(row?.querySelector("summary")?.textContent).toBe("schema reviewDone41s");
+    expect(row?.textContent).toContain("found it");
+    expect(row?.querySelector("time")).toBeNull();
+  });
+
   it("retains an open command and focus when late commentary precedes it and child activity follows it", async () => {
     const command = {
       id: "cmd",

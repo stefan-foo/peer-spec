@@ -43,7 +43,7 @@
 //!   type `FakeCompactionError`), `"silent"` with nothing more.
 //!
 //! Steps: `{"text": s}` (text started, two deltas, ended), `{"reasoning": s}`, `{"child": s}`
-//! (a child session whose text `s` the root must not show), `{"tool": {"name", "input"},
+//! (a child session whose text `s` is its own work; `"running": true` leaves it running), `{"tool": {"name", "input"},
 //! "permission": {"action", "resources", "metadata"}, "write": {"path", "text"}}` (a tool call
 //! asking permission; on `once` its `write`, relative to the session directory, is applied),
 //! `{"write": {"path", "text"}}`, `{"form": [fields]}` (a question form; the answer, or
@@ -530,9 +530,13 @@ impl Server {
                 .unwrap()
                 .sessions
                 .insert(child.clone(), json!({"id":child,"parentID":session}));
-            self.emit("session.created", json!({"sessionID":child,"parentID":session,"info":{"id":child,"parentID":session}}));
+            self.emit("session.created", json!({"sessionID":child,"parentID":session,"title":"Fake subagent","agent":"peer-spec-helper"}));
+            self.emit("session.execution.started", json!({"sessionID":child}));
             let child_message = self.id("msg");
             self.text(&child, &child_message, &mut 0, text);
+            if step["running"] != true {
+                self.emit("session.execution.succeeded", json!({"sessionID":child}));
+            }
         } else if let Some(tool) = step.get("tool") {
             let id = self.id("call");
             let name = tool["name"].as_str().unwrap_or("read");

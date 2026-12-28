@@ -1276,7 +1276,8 @@
   const workStepTags = new Set([
     "LI", "SPAN", "P", "CODE", "SMALL", "DETAILS", "SUMMARY", "PRE",
     "DIV", "STRONG", "EM", "DEL", "UL", "OL", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "BR",
-    "TABLE", "THEAD", "TBODY", "TR", "TH", "TD"
+    "TABLE", "THEAD", "TBODY", "TR", "TH", "TD",
+    "TIME"
   ]);
   let workClockTimer = null;
 
@@ -1545,7 +1546,8 @@
     if (elements.some(element => !workStepTags.has(element.tagName))) return false;
     elements.forEach(element => {
       for (const attribute of Array.from(element.attributes)) {
-        if (attribute.name !== "class") element.removeAttribute(attribute.name);
+        const clockStart = attribute.name === "datetime" && element.matches("time.discussion-work-clock");
+        if (attribute.name !== "class" && !clockStart) element.removeAttribute(attribute.name);
       }
     });
     pendingWorkSteps.set(work, steps);

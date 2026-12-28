@@ -5845,13 +5845,20 @@ export type RunFailureKind =
 "Other";
 
 /**
- *  A receiving child agent named by a provider's collaboration tool call. Its opaque identity
- *  is kept without the prompt, child answer or transcript; an absent status was not recognized
- *  or reported and must not be inferred from the tool call's completion.
+ *  A child agent, by its opaque provider identity. An absent status was not recognized or
+ *  reported and must not be inferred from a tool call's completion.
  */
 export type RunSubagent = {
 	thread_id: string,
 	status: RunSubagentStatus | null,
+	/**
+	 *  Its own work under the rules of the run's: messages, reasoning summaries and tool
+	 *  metadata, never its prompt, raw reasoning, tool output or file contents. Only a
+	 *  [`RunWorkStepKind::Subagent`] step's child has any.
+	 */
+	steps?: RunWorkStep[],
+	/**  Older steps dropped to keep the newest. */
+	omitted_steps?: number,
 };
 
 /**
@@ -5913,7 +5920,12 @@ export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Comm
  *  An image requested through PeerSpec's own tools. The returned image, if explicitly
  *  reported, is joined when the steps are read.
  */
-"ViewedImage" | "Truncated" | 
+"ViewedImage" | 
+/**
+ *  A child agent the turn's agent started, from its start to its reported end; the label is
+ *  its name and [`RunWorkStep::subagents`] holds it with its own work.
+ */
+"Subagent" | "Truncated" | 
 /**
  *  What PeerSpec observed about the turn itself, such as a provider refusing a feature it
  *  asked for; the label is the notice.

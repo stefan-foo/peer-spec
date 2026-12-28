@@ -20,7 +20,13 @@ import { requestStatusText } from "./agentRequestModel";
 import { agentLabel, authorLabel, hasOtherParticipants, personAgentLabel } from "./discussionModel";
 import type { RunFailureAction } from "../agent/runPresentation";
 import { isImageAttachment } from "./attachmentModel";
-import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
+import { pluralize } from "../../components/pluralize";
+import {
+  type SubagentModel,
+  type WorkLineModel,
+  type WorkStepModel,
+  workLineModel,
+} from "../agent/workLineModel";
 import type { PeerAgentTurn } from "./peerActivityModel";
 
 /**
@@ -115,7 +121,32 @@ function lookStepMarkup(verb: string, picture: LookedPicture): string {
   );
 }
 
-function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): string {
+/**
+ * A subagent's row: its name, what it does now or how it ended, and its time, with its own steps folded.
+ * Rows below each other line up as a table.
+ */
+function subagentMarkup(step: WorkStepModel, subagent: SubagentModel): string {
+  const time =
+    subagent.startedAt !== null
+      ? `<time class="discussion-work-clock" datetime="${new Date(subagent.startedAt).toISOString()}"></time>`
+      : `<span class="work-agent-time">${escapeText(subagent.duration ?? "")}</span>`;
+  const omitted =
+    subagent.omitted === 0
+      ? ""
+      : `<li class="work-step-omitted"><small>${pluralize(subagent.omitted, "earlier step", "earlier steps")} not kept</small></li>`;
+  const steps = subagent.steps.map((own) => workStepMarkup(own, subagent.state === "running", true)).join("");
+  const identity = step.id === null ? "" : ` work-step-${encodeURIComponent(step.id)}`;
+  return (
+    `<li class="${escapeText(`work-agent is-${subagent.state}${identity}`)}"><details class="work-response work-tool"><summary>` +
+    `<span class="work-agent-name">${escapeText(step.label)}</span>` +
+    `<span class="work-agent-now">${escapeText(subagent.now)}</span>${time}</summary>` +
+    `<ol class="work-group-steps">${omitted}${steps}</ol></details></li>`
+  );
+}
+
+/** `named` shows a command on its folded row, for a list opened to see what a subagent did. */
+function workStepMarkup(step: WorkStepModel, active: boolean, named = false): string {
+  if (step.subagent !== null) return subagentMarkup(step, step.subagent);
   // Keep the generic verb for file names; honor a human observation caption from the core.
   const label = step.label.trim().replaceAll("\\", "/").replace(/^\.\//, "");
   const observation =
@@ -147,7 +178,7 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
   const command = step.kind === "Command";
   const commandCompletion = step.completion === "In progress" ? "" : completion;
   const response = command
-    ? `<details class="work-response work-tool"><summary><span>${escapeText(step.verb)}</span>${commandCompletion}</summary><pre>${escapeText(step.label)}${step.detail === null ? "" : `\n\n${escapeText(step.detail)}`}</pre></details>`
+    ? `<details class="work-response work-tool"><summary><span>${escapeText(step.verb)}</span>${named ? `<code>${escapeText(step.label)}</code>` : ""}${commandCompletion}</summary><pre>${escapeText(step.label)}${step.detail === null ? "" : `\n\n${escapeText(step.detail)}`}</pre></details>`
     : thought || commentary || step.detail === null
       ? ""
       : `<details class="work-response work-tool"><summary>${text}${completion}</summary><pre>${escapeText(step.detail)}</pre></details>`;
@@ -159,29 +190,31 @@ function workStepMarkup(step: WorkLineModel["steps"][number], active: boolean): 
   return `<li${kind}>${response === "" ? text + completion : response}${children}</li>`;
 }
 
-/** Adjacent internal activity shares one disclosure; commentary and record notices remain visible. */
+/** Steps with a row of their own; adjacent others share one disclosure. */
+const ownRowKinds: ReadonlySet<WorkStepModel["kind"]> = new Set([
+  "Commentary",
+  "Notice",
+  "Truncated",
+  "Subagent",
+]);
+
+/** Adjacent internal activity shares one disclosure; commentary, subagents and record notices remain visible. */
 function workStepsMarkup(steps: WorkLineModel["steps"], active: boolean): string {
   const rows: string[] = [];
   let index = 0;
   while (index < steps.length) {
     const first = steps[index];
     if (first === undefined) break;
-    if (first.kind === "Commentary" || first.kind === "Notice" || first.kind === "Truncated") {
+    if (ownRowKinds.has(first.kind)) {
       rows.push(workStepMarkup(first, active));
       index += 1;
       continue;
     }
     const start = index;
-    const group: WorkLineModel["steps"][number][] = [];
+    const group: WorkStepModel[] = [];
     while (index < steps.length) {
       const step = steps[index];
-      if (
-        step === undefined ||
-        step.kind === "Commentary" ||
-        step.kind === "Notice" ||
-        step.kind === "Truncated"
-      )
-        break;
+      if (step === undefined || ownRowKinds.has(step.kind)) break;
       group.push(step);
       index += 1;
     }
@@ -342,12 +375,13 @@ function staticWorkMarkup(
   );
 }
 
-/** Steers are placed in message order, using the posted time and the retained order of work. */
-function workSections(
-  steps: WorkLineModel["steps"],
-  messages: readonly Message[],
-  steeredIds: readonly string[],
-) {
+/**
+ * Steers are placed in message order, using the posted time and the retained order of work. While the
+ * turn runs, its subagents stay together below the newest work; settled, each is where it was started.
+ */
+function workSections(model: WorkLineModel, messages: readonly Message[], steeredIds: readonly string[]) {
+  const subagents = model.active ? model.steps.filter((step) => step.subagent !== null) : [];
+  const steps = subagents.length === 0 ? model.steps : model.steps.filter((step) => step.subagent === null);
   let from = 0;
   const before = messages
     .filter((message) => steeredIds.includes(message.id))
@@ -365,7 +399,7 @@ function workSections(
       from = end;
       return section;
     });
-  return { before, tail: steps.slice(from) };
+  return { before, tail: [...steps.slice(from), ...subagents] };
 }
 
 /** The latest active work bodies, updated without replacing messages or their inline change cards. */
@@ -375,15 +409,13 @@ export function transcriptWorkUpdates(
   messages: readonly Message[] = [],
   steeredMessages?: TranscriptMarkers["steeredMessages"],
 ): readonly { runId: string; markup: string }[] {
-  const updates = [...(work ?? [])].flatMap(([runId, model]) =>
-    model.active ? [{ runId, markup: workMarkup(runId, model) }] : [],
-  );
-  if (working?.work.active === true) {
-    const { runId, work: model } = working;
-    const steers = steeredMessages?.get(runId);
-    const steps = steers?.length ? workSections(model.steps, messages, steers).tail : model.steps;
-    updates.push({ runId, markup: workMarkup(runId, { ...model, steps }) });
-  }
+  const update = (runId: string, model: WorkLineModel, steers: readonly string[] = []) => ({
+    runId,
+    markup: workMarkup(runId, { ...model, steps: workSections(model, messages, steers).tail }),
+  });
+  const updates = [...(work ?? [])].flatMap(([runId, model]) => (model.active ? [update(runId, model)] : []));
+  if (working?.work.active === true)
+    updates.push(update(working.runId, working.work, steeredMessages?.get(working.runId)));
   return updates;
 }
 
@@ -875,7 +907,7 @@ export function transcriptMarkup(
     const live = markers.working?.runId === runId ? markers.working : null;
     const model = live?.work ?? work.get(runId);
     if (model?.visible !== true) continue;
-    const { before, tail } = workSections(model.steps, messages, steeredMessages);
+    const { before, tail } = workSections(model, messages, steeredMessages);
     if (before.length === 0) continue;
     for (const { steer, steps } of before) {
       const articles = workBefore.get(steer) ?? [];

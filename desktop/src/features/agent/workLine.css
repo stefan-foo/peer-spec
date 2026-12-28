@@ -164,6 +164,23 @@
 .agent-work-tool > summary small {
   flex: none;
 }
+.agent-work-agent > summary {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 11em) minmax(0, 1fr) auto;
+}
+.agent-work-agent-name,
+.agent-work-agent-now {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-work-agent-name,
+.agent-work-agent[data-state="running"] .agent-work-agent-now {
+  color: var(--color-text);
+}
+.agent-work-agent[data-state="failed"] .agent-work-agent-now {
+  color: var(--color-error);
+}
 .agent-work-subagents {
   display: grid;
   flex: 1 1 100%;

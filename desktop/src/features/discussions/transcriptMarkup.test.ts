@@ -456,6 +456,36 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain("visible-truncation");
   });
 
+  it("shows a settled subagent where it was started, outside the groups, and a running one below the newest work", () => {
+    const step = (kind: "Command" | "Subagent", id: string) => ({
+      id,
+      kind,
+      label: id,
+      detail: null,
+      started_at: "2026-10-05T10:00:00Z",
+      ended_at: "2026-10-05T10:00:41Z",
+      subagents:
+        kind === "Subagent" ? [{ thread_id: id, status: "Completed" as const, omitted_steps: 2 }] : null,
+    });
+    const steps = [step("Command", "before"), step("Subagent", "review <1>"), step("Command", "after")];
+    const settled = transcriptMarkup(
+      [message({ id: "run", author: { Provider: { provider: "codex", model: "gpt" } } })],
+      new Map([["run", workLineModel("Completed", steps, 0)]]),
+    );
+    const order = (markup: string) =>
+      [...markup.matchAll(/work-(?:group-(before|after)|step-(review))/g)].map((m) => m[1] ?? m[2]);
+    expect(order(settled)).toEqual(["before", "review", "after"]);
+    expect(settled).toContain(
+      '<span class="work-agent-name">review &lt;1&gt;</span><span class="work-agent-now">Done</span>',
+    );
+    expect(settled).toContain("2 earlier steps not kept");
+    const live = transcriptWorkUpdates(new Map(), {
+      runId: "run",
+      work: workLineModel("Running", steps, 0),
+    })[0];
+    expect(order(live?.markup ?? "").at(-1)).toBe("review");
+  });
+
   it("adds the reasoning level after the model of your own agent's answers only (REQ-113.3)", () => {
     const provider = { Provider: { provider: "claude", model: "Opus 5.5" } };
     const markup = transcriptMarkup(

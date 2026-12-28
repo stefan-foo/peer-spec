@@ -328,7 +328,7 @@ patterns inside the searched folder, which must be readable without reaching a d
 entering a folder outside the project (`external_directory`) needs only the folder to be readable,
 since every file used there asks again; web tools follow Web access; commands follow the approval
 mode with the approval card (the command line and folder come from the tool call). Everything else
-(subagents, OpenCode's own skill tool, todo lists, MCP tools) is refused. A refusal carries a reason,
+(OpenCode's own subagents and skill tool, todo lists, MCP tools) is refused. A refusal carries a reason,
 so the model goes on without the tool; OpenCode then also refuses that session's other open
 requests, and their cards close. Requests that need you are shown one at a time, in order.
 
@@ -356,8 +356,17 @@ included. Models are the server's enabled models, offered as `<backend>/<model>`
 the reasoning levels (no variants: no reasoning control); image input follows the model's reported
 input types. Answers stream from the session's text events; a subagent's text is not the answer.
 
-**Not supported with OpenCode 2:** prompt refinement (as for 1.x), project
-skills loaded by OpenCode itself, and subagents (refused by the rules).
+**Subagents.** The agent can start one kind of subagent, PeerSpec's own `peer-spec-helper`. OpenCode's
+built-in `general` and `explore` stay refused: a child session follows the rules of its own agent, not
+its parent's, and theirs would run tools without asking. The helper has exactly the main agent's rules,
+so each of its requests goes through the same file authority, approvals and Web access. Its commands get
+the session's environment and scratch folder. A subagent left running in the background is
+interrupted when the turn ends, because nobody could see or answer it afterwards. OpenCode 1.x
+does not get subagents: over ACP a subagent's permission request never reaches PeerSpec, so the turn
+would hang, and allowing its tools in advance would bypass PeerSpec's checks (checked with 1.19.3).
+
+**Not supported with OpenCode 2:** prompt refinement (as for 1.x) and project
+skills loaded by OpenCode itself.
 
 Research, from OpenCode's own source at tag `v2.1.4` (github.com/anomalyco/opencode, commit
 68bc26b7) and the running server's `/openapi.json`, with t3code only as a cross-check:
@@ -1052,12 +1061,20 @@ regrouping around late commentary, transcript refreshes and settlement. A new di
 collapsed; restoring a group never shares it with another person. Internal traces remain local and visible only to the agent owner; shared
 participants see presence and posted answers, never another person’s commands or reasoning.
 
-Codex collaboration calls show the child agents they name and each child's last reported status.
-A completed spawn or wait call does not imply a child completed. Missing or unknown states say
-**Status not reported**; stopping or completing the parent never invents a child result. These are
-provider observations, not a background heartbeat. Child prompts, results and transcripts are not
-retained. Older work records have no child information. Claude Code and OpenCode currently do not
-enable child-agent tools in PeerSpec; this display does not change those permissions.
+Each subagent the agent starts has a row with its name, what it does now and how long it has worked.
+While the turn runs the rows stay together below the newest work, as a small table; once it settles
+each is where the agent started it, with **Done** (or how else it ended) and its duration. A row opens
+into the subagent's own steps: its messages and final report, reasoning summaries, commands and files.
+This works with Codex, Claude Code and OpenCode 2.x. Subagents have the access of the turn that started
+them. With Claude Code they run in the foreground, so the turn ends after them.
+
+A subagent's work is kept under the rules of the agent's own and is visible only to the agent owner: its
+prompt, raw reasoning, command output and file contents are not retained. All subagents of a run
+share 256 KiB; beyond that their oldest steps are dropped and the row says how many. Up to 32
+subagents get a row. A subagent started by a subagent is one of its steps, without steps of its own.
+States are provider observations: without a reported end a settled row says **Completion not reported**,
+and stopping or completing the turn never invents a result. Codex tool calls that name subagents without
+a row, as in older records, show each identity and its last reported status.
 
 
 Completed turns leave their answer and any suggested changes in the transcript, with no extra composer caption.
@@ -1084,7 +1101,7 @@ src/features/discussions/useTranscriptFailure.test.ts
 src/features/discussions/transcriptMarkup.test.ts
 src/features/reader/workToggle.test.ts`.
 Subagent evidence and preview ownership: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
-subagent_evidence output::segments providers::codex::output_items`.
+subagent output::segments providers::codex::output_items`.
 Real Windows window: `node scripts/e2e/run.mjs agent-timeline people-trace-privacy default-steering streaming-answer stop-turn`.
 Core: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core
 codex_error_guidance --lib`. Real-window scrolling, wrapping and hover controls must also be

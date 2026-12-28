@@ -25,6 +25,7 @@ const SECOND = "The command is running; a separate reviewer will check the resul
 const COMMAND = 'rg --line-number --fixed-strings "A requirement with a deliberately long search phrase that must wrap inside the discussion panel" requirements.md design.md tasks.md';
 const ANSWER = "## Review complete\n\nThe focused review is complete.";
 const CHILD = "timeline-reviewer-0123456789";
+const CHILD_MESSAGE = "The requirement is covered by two tasks.";
 
 const check = (condition, message) => {
   if (!condition) throw new StepFailure(message);
@@ -34,13 +35,14 @@ const itemEvent = (method, item) => ({ emit: { method, params: {
   threadId: "${/params/threadId}", turnId: "fixture-turn", item,
 } } });
 
-const collaboration = (id, tool, status) => ({
-  id, type: "collabAgentToolCall", tool, status: "completed",
-  senderThreadId: "${/params/threadId}", receiverThreadIds: [CHILD],
-  agentsStates: { [CHILD]: { status, message: "PRIVATE CHILD RESULT" } },
-  prompt: "PRIVATE CHILD PROMPT",
+const activity = (kind) => itemEvent("item/completed", {
+  id: `reviewer-${kind}`, type: "subAgentActivity", kind, agentThreadId: CHILD, agentPath: "/root/timeline_reviewer",
 });
 
+/** What the child reports on its own thread, as the parent's connection receives it. */
+const childEvent = (method, params) => ({ emit: { method, params: { threadId: CHILD, turnId: "child-turn", ...params } } });
+
+const childRow = `document.querySelector(".discussion-work > .discussion-work-steps > li.work-agent")`;
 const commandSummary = `document.querySelector(".work-tool > summary")`;
 const groupSummary = `document.querySelector(".work-group-details > summary")`;
 
@@ -56,7 +58,7 @@ async function screenshotLayouts(window, phase) {
       })()`).catch(() => false), { timeout: 30_000 });
       const overflow = await window.evaluateInFrame(FRAME, `(() => {
         const root = document.documentElement;
-        const elements = [...document.querySelectorAll(".work-tool, .work-subagents, .work-subagent, .work-commentary")];
+        const elements = [...document.querySelectorAll(".work-tool, .work-agent, .work-commentary")];
         return { page: root.scrollWidth - root.clientWidth, outside: elements.filter((element) => {
           const box = element.getBoundingClientRect();
           return box.left < -1 || box.right > innerWidth + 1;
@@ -87,11 +89,17 @@ export async function run(app) {
     itemEvent("item/started", { id: "timeline-command", type: "commandExecution", command: COMMAND, status: "inProgress" }),
     itemEvent("item/completed", { id: "timeline-command-2", type: "commandExecution", command: "pwd", status: "completed", exitCode: 0 }),
     itemEvent("item/completed", { id: "second-commentary", type: "agentMessage", phase: "commentary", text: SECOND }),
-    itemEvent("item/completed", collaboration("spawn-reviewer", "spawnAgent", "running")),
+    activity("started"),
+    childEvent("turn/started", { turn: { id: "child-turn", status: "inProgress" } }),
+    childEvent("item/started", { item: { id: "child-command", type: "commandExecution", command: "cat tasks.md", status: "inProgress" } }),
     { wait_file: updateFile },
     itemEvent("item/completed", { id: "timeline-command", type: "commandExecution", command: COMMAND,
       status: "completed", exitCode: 0, aggregatedOutput: "PRIVATE COMMAND OUTPUT" }),
-    itemEvent("item/completed", collaboration("wait-reviewer", "wait", "completed")),
+    childEvent("item/completed", { item: { id: "child-command", type: "commandExecution", command: "cat tasks.md",
+      status: "completed", exitCode: 0, aggregatedOutput: "PRIVATE CHILD OUTPUT" } }),
+    childEvent("item/completed", { item: { id: "child-answer", type: "agentMessage", phase: "final_answer", text: CHILD_MESSAGE } }),
+    childEvent("turn/completed", { turn: { id: "child-turn", status: "completed" } }),
+    activity("completed"),
     { wait_file: finishFile },
   ] });
 
@@ -104,7 +112,7 @@ export async function run(app) {
   ), { timeout: 60_000 });
   await window.evaluate(`[...document.querySelectorAll('${PANEL} [role=option]')].find((row) => row.textContent.includes(${JSON.stringify(QUESTION)})).click()`);
   await window.waitUntil("the inline timeline and running child", async () => window.evaluateInFrame(FRAME,
-    `document.querySelector(".discussion-work .work-subagent small")?.textContent.includes("running") ?? false`,
+    `${childRow}?.querySelector(".work-agent-now").textContent === "Running cat tasks.md"`,
   ).catch(() => false), { timeout: 60_000 });
 
   const initial = await window.evaluateInFrame(FRAME, `(() => {
@@ -116,17 +124,17 @@ export async function run(app) {
       secondCount: text.split(${JSON.stringify(SECOND)}).length - 1, command: summary.parentElement.querySelector("pre").textContent,
       caption: summary.textContent, globalToggle: work.querySelector('[role="button"], [aria-expanded]') !== null,
       groups: [...work.querySelectorAll('details.work-group-details')].map((group) => ({ open: group.open, label: group.querySelector(':scope > summary').textContent })),
-      tag: summary.tagName, folded: !summary.parentElement.open, child: work.querySelector(".work-subagent").textContent,
+      tag: summary.tagName, folded: !summary.parentElement.open, child: ${childRow}.querySelector("summary").textContent, childClass: ${childRow}.className,
       privateText: text.includes("PRIVATE") };
   })()`);
   check(initial.rows.length === 4 && initial.rows[0].includes(FIRST) && initial.rows[1].includes(COMMAND)
-    && initial.rows[2].includes(SECOND) && initial.rows[3].includes(CHILD),
+    && initial.rows[2].includes(SECOND) && initial.rows[3].includes("timeline reviewer"),
   `The timeline is not chronological: ${JSON.stringify(initial)}.`);
   check(initial.firstCount === 1 && initial.secondCount === 1 && initial.command.startsWith(COMMAND)
     && initial.caption.includes("Running a command") && !initial.caption.includes(COMMAND) && !initial.globalToggle
-    && initial.groups.length === 2 && initial.groups.every((group) => !group.open) && initial.groups[0].label === "2 commands"
-    && initial.tag === "SUMMARY" && initial.folded && initial.child.includes("running")
-    && !initial.child.includes("completed") && !initial.privateText,
+    && initial.groups.length === 1 && initial.groups.every((group) => !group.open) && initial.groups[0].label === "2 commands"
+    && initial.tag === "SUMMARY" && initial.folded && initial.childClass.includes("is-running")
+    && /\d:\d\d$/.test(initial.child) && !initial.child.includes("Done") && !initial.privateText,
   `The live timeline duplicated prose, lost its invocation or inferred child completion: ${JSON.stringify(initial)}.`);
 
   await screenshotLayouts(window, "00-groups-closed");
@@ -147,19 +155,22 @@ export async function run(app) {
   await window.press("Enter");
   check(await window.evaluateInFrame(FRAME, `${groupSummary}.parentElement.open && ${commandSummary}.parentElement.open`), "Reopening the group lost its command details.");
   await window.evaluateInFrame(FRAME, `window.timelineSummary = ${commandSummary}; window.timelineSummary.focus()`);
+  await window.evaluateInFrame(FRAME, `${childRow}.querySelector("details").open = true`);
   writeFileSync(updateFile, "update");
   await window.waitUntil("the explicit child completion report", async () => window.evaluateInFrame(FRAME,
-    `[...document.querySelectorAll(".work-subagent small")].some((state) => state.textContent.includes("completed"))`,
+    `${childRow}?.querySelector(".work-agent-now").textContent === "Done"`,
   ).catch(() => false), { timeout: 30_000 });
   const updated = await window.evaluateInFrame(FRAME, `(() => {
     const summary = ${commandSummary};
     const pre = summary.parentElement.querySelector("pre");
     const range = document.createRange(); range.selectNodeContents(pre);
     const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
-    return { same: summary === window.timelineSummary, focused: document.activeElement === summary,
+    return { child: { open: ${childRow}.querySelector("details").open, text: ${childRow}.textContent }, same: summary === window.timelineSummary, focused: document.activeElement === summary,
       open: summary.parentElement.open, caption: summary.textContent, metadata: pre.textContent, selection: selection.toString(),
       privateText: document.querySelector(".discussion-work").parentElement.textContent.includes("PRIVATE") };
   })()`);
+  check(updated.child.open && updated.child.text.includes(CHILD_MESSAGE) && updated.child.text.includes("cat tasks.md"),
+    `The subagent's row lost its disclosure or its own work: ${JSON.stringify(updated.child)}.`);
   check(updated.same && updated.focused && updated.open && updated.caption === "Ran a command" && updated.metadata.includes(COMMAND) && updated.metadata.includes("Exit status: 0")
     && updated.selection === updated.metadata && !updated.privateText,
   `The live update lost disclosure/focus, selectable metadata or privacy: ${JSON.stringify(updated)}.`);
@@ -175,10 +186,10 @@ export async function run(app) {
     const work = document.querySelector(".discussion-work");
     return { visible: getComputedStyle(work.querySelector('.discussion-work-steps')).display !== 'none', commandOpen: work.querySelector('details.work-tool').open,
       groups: [...work.querySelectorAll('details.work-group-details')].map((group) => group.open),
-      states: [...work.querySelectorAll(".work-subagent small")].map((state) => state.textContent),
+      child: ${childRow}.querySelector(".work-agent-now").textContent, childOpen: ${childRow}.querySelector("details").open,
       privateText: work.parentElement.textContent.includes("PRIVATE") };
   })()`);
-  check(posted.visible && posted.commandOpen && posted.groups[0] === true && posted.groups[1] === false && posted.states.some((state) => state.includes("completed")) && !posted.privateText,
+  check(posted.visible && posted.commandOpen && posted.groups[0] === true && posted.child === "Done" && posted.childOpen && !posted.privateText,
     `The posted answer lost visible work, command disclosure or child privacy: ${JSON.stringify(posted)}.`);
   await window.screenshot("03-posted-inline");
 }

@@ -7,7 +7,7 @@ use crate::Workbench;
 use crate::agent::{
     Access, AgentActionIntent, AgentAnswer, AgentRun, AgentRunStatus, AgentSteeringStatus,
     ContainmentProperty, ContextState, Enforcement, InstallState, ProviderKind, ProviderProgram,
-    ToolClass, steering,
+    RunSubagentStatus, RunWorkStepKind, ToolClass, steering,
 };
 use crate::preferences::InlineChatDefaults;
 use crate::review::test_support::ProposalFixture;
@@ -494,6 +494,20 @@ fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
         (cost.amount.as_str(), cost.currency.as_str()),
         ("0.0123", "USD")
     );
+    let steps = server.app.run_work_steps(&first.run_id).unwrap().unwrap();
+    let subagent = steps
+        .iter()
+        .find(|step| step.kind == RunWorkStepKind::Subagent)
+        .unwrap();
+    assert_eq!(subagent.label, "Fake subagent");
+    assert!(subagent.ended_at.is_some());
+    let child = &subagent.subagents.as_ref().unwrap()[0];
+    assert_eq!(child.status, Some(RunSubagentStatus::Completed));
+    assert_eq!(
+        child.steps[0].detail.as_deref(),
+        Some("A subagent's text is not the answer.")
+    );
+    assert!(server.requests("POST", "/interrupt").is_empty());
     let created = server.requests("POST", "/api/session");
     assert_eq!(created.len(), 1);
     assert_eq!(created[0]["body"]["agent"], "peer-spec");
@@ -502,7 +516,10 @@ fn a_turn_streams_its_answer_records_cost_and_resumes_its_session() {
         json!({"providerID":"opencode","id":"free","variant":"high"})
     );
     assert_eq!(created[0]["body"]["permissions"][0]["effect"], "deny");
-    let environment = &server.requests("PUT", "/environment")[0]["body"]["variables"];
+    let environments = server.requests("PUT", "/environment");
+    assert_eq!(environments.len(), 2, "the session's and its subagent's");
+    assert_eq!(environments[0]["body"], environments[1]["body"]);
+    let environment = &environments[0]["body"]["variables"];
     assert_eq!(environment["TMPDIR"], "<set>");
     assert!(environment.get("OPENCODE_PASSWORD").is_none());
     assert!(
@@ -1016,7 +1033,7 @@ fn a_steer_with_a_skill_selection_is_refused_before_sending() {
 #[test]
 fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
     let server = FakeServer::with_turns(json!([[
-        {"child":"Working in a subagent."},
+        {"child":"Working in a subagent.", "running":true},
         {"wait_interrupt":true}
     ]]));
     let run = server.ask(AgentActionIntent::Answer);
@@ -1035,6 +1052,26 @@ fn stop_interrupts_the_session_and_its_children_and_keeps_the_server() {
         .replace("/prompt", "/interrupt");
     assert_eq!(interrupts[1]["path"], session.as_str());
     assert!(server.app.core.opencode_servers().is_running());
+}
+
+#[test]
+fn a_subagent_still_running_when_the_turn_ends_is_interrupted() {
+    let server = FakeServer::with_turns(json!([[
+        {"child":"Working in the background.", "running":true},
+        {"text":"The answer."}
+    ]]));
+    let run = server.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(server.requests("POST", "/interrupt").len(), 1);
+    let steps = server.app.run_work_steps(&run.run_id).unwrap().unwrap();
+    let child = steps
+        .iter()
+        .find(|step| step.kind == RunWorkStepKind::Subagent)
+        .unwrap();
+    assert_eq!(
+        child.subagents.as_ref().unwrap()[0].status,
+        Some(RunSubagentStatus::Interrupted)
+    );
 }
 
 /// A turn that fails after its prompt was sent (here on a malformed event: a tool without a

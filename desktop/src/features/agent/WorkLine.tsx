@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { runAppCommand } from "../../app/appCommands";
 import { Button, Icon, InlineNotice } from "../../components";
+import { pluralize } from "../../components/pluralize";
 import type { AgentRun, AgentRunStatus, RunWorkStep } from "../../generated/bindings";
 import { isActiveStatus } from "./runPresentation";
 import { useRunWork } from "./useRunWork";
-import { workLineModel } from "./workLineModel";
+import { type SubagentModel, type WorkStepModel, workLineModel } from "./workLineModel";
 import "./workLine.css";
 
 /**
@@ -52,61 +53,7 @@ export function WorkLine({ run }: { run: AgentRun }) {
             <p>Loading work steps…</p>
           ) : (
             <ol>
-              {model.steps.map((step, index) => {
-                const thought = step.kind === "ReasoningSummary";
-                const commentary = step.kind === "Commentary";
-                return (
-                  <li
-                    key={step.id === null ? `position-${String(index)}` : `step-${step.id}`}
-                    data-thought={thought || undefined}
-                    data-commentary={commentary || undefined}
-                    data-live={step.live || undefined}
-                  >
-                    {thought || commentary ? (
-                      <p className="agent-work-text">{step.detail ?? step.label}</p>
-                    ) : step.kind === "Command" || step.detail !== null ? (
-                      <details className="agent-work-response agent-work-tool">
-                        <summary>
-                          {step.kind === "Command" ? (
-                            <span>{step.verb}</span>
-                          ) : (
-                            <>
-                              <span className="agent-work-verb">{step.verb}</span>
-                              <code>{step.label}</code>
-                            </>
-                          )}
-                          {step.completion !== null && !(step.kind === "Command" && model.active) && (
-                            <small>{step.completion}</small>
-                          )}
-                        </summary>
-                        <pre>
-                          {step.kind === "Command"
-                            ? `${step.label}${step.detail === null ? "" : `\n\n${step.detail}`}`
-                            : step.detail}
-                        </pre>
-                      </details>
-                    ) : (
-                      <>
-                        <span className="agent-work-verb">{step.verb}</span>
-                        <code title={step.label}>{step.label}</code>
-                        {step.completion !== null && <small>{step.completion}</small>}
-                      </>
-                    )}
-                    {(thought || commentary) && step.completion !== null && <small>{step.completion}</small>}
-                    {step.subagents !== null && (
-                      <div className="agent-work-subagents" aria-label="Subagents">
-                        {step.subagents.map((agent) => (
-                          <div className="agent-work-subagent" key={agent.threadId}>
-                            <span>Subagent</span>
-                            <code>{agent.threadId}</code>
-                            <small>{agent.status}</small>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
+              <WorkSteps steps={model.steps} active={model.active} />
               {model.failure !== null && (
                 <li className="agent-work-failure">
                   <p className="agent-work-text" role="alert">
@@ -138,6 +85,87 @@ export function WorkLine({ run }: { run: AgentRun }) {
         </InlineNotice>
       )}
     </div>
+  );
+}
+
+function WorkSteps({ steps, active }: { steps: readonly WorkStepModel[]; active: boolean }) {
+  return steps.map((step, index) => {
+    const thought = step.kind === "ReasoningSummary";
+    const commentary = step.kind === "Commentary";
+    return (
+      <li
+        key={step.id === null ? `position-${String(index)}` : `step-${step.id}`}
+        data-thought={thought || undefined}
+        data-commentary={commentary || undefined}
+        data-live={step.live || undefined}
+      >
+        {step.subagent !== null ? (
+          <SubagentRow name={step.label} subagent={step.subagent} />
+        ) : thought || commentary ? (
+          <p className="agent-work-text">{step.detail ?? step.label}</p>
+        ) : step.kind === "Command" || step.detail !== null ? (
+          <details className="agent-work-response agent-work-tool">
+            <summary>
+              {step.kind === "Command" ? (
+                <span>{step.verb}</span>
+              ) : (
+                <>
+                  <span className="agent-work-verb">{step.verb}</span>
+                  <code>{step.label}</code>
+                </>
+              )}
+              {step.completion !== null && !(step.kind === "Command" && active) && (
+                <small>{step.completion}</small>
+              )}
+            </summary>
+            <pre>
+              {step.kind === "Command"
+                ? `${step.label}${step.detail === null ? "" : `\n\n${step.detail}`}`
+                : step.detail}
+            </pre>
+          </details>
+        ) : (
+          <>
+            <span className="agent-work-verb">{step.verb}</span>
+            <code title={step.label}>{step.label}</code>
+            {step.completion !== null && <small>{step.completion}</small>}
+          </>
+        )}
+        {(thought || commentary) && step.completion !== null && <small>{step.completion}</small>}
+        {step.subagents !== null && (
+          <div className="agent-work-subagents" aria-label="Subagents">
+            {step.subagents.map((agent) => (
+              <div className="agent-work-subagent" key={agent.threadId}>
+                <span>Subagent</span>
+                <code>{agent.threadId}</code>
+                <small>{agent.status}</small>
+              </div>
+            ))}
+          </div>
+        )}
+      </li>
+    );
+  });
+}
+
+/** A subagent's name, what it does now or how it ended, and its time, with its own steps folded. */
+function SubagentRow({ name, subagent }: { name: string; subagent: SubagentModel }) {
+  return (
+    <details className="agent-work-response agent-work-tool agent-work-agent" data-state={subagent.state}>
+      <summary>
+        <span className="agent-work-agent-name">{name}</span>
+        <span className="agent-work-agent-now">{subagent.now}</span>
+        <small>{subagent.duration}</small>
+      </summary>
+      <ol>
+        {subagent.omitted > 0 && (
+          <li>
+            <small>{pluralize(subagent.omitted, "earlier step", "earlier steps")} not kept</small>
+          </li>
+        )}
+        <WorkSteps steps={subagent.steps} active={subagent.state === "running"} />
+      </ol>
+    </details>
   );
 }
 

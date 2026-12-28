@@ -834,6 +834,7 @@ impl Live {
                         ended: false,
                         append_detail: true,
                         subagents: None,
+                        parent: None,
                     }],
                 )?;
                 self.thought = Some(id);
@@ -964,6 +965,7 @@ impl Live {
                         ended: matches!(update["status"].as_str(), Some("completed" | "failed")),
                         append_detail: false,
                         subagents: None,
+                        parent: None,
                     }],
                 )?;
             }
@@ -1000,6 +1002,7 @@ impl Live {
                 ended: true,
                 append_detail: true,
                 subagents: None,
+                parent: None,
             }],
         )
     }

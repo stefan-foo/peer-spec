@@ -51,13 +51,17 @@
 //!    A callback answered automatically or through the approval card returns `allow` with the
 //!    tool input unchanged, or `deny`. Stop denies an open approval. Other unsupported control
 //!    requests are denied.
+//! 9. Subagents: a second PreToolUse hook makes every subagent call run in the foreground, so the
+//!    turn ends after its subagents. Their messages (`parent_tool_use_id`) become their own work
+//!    steps, and their permission requests are decided like the turn's.
 //!
 //! The terminal output, the `result` line's Markdown (SPEC-026 D1), goes through the neutral
 //! [`FinalOutput`] path.
 use super::super::acp::file_authority::{FileAuthority, FileDecision};
 use super::executable;
 use super::invocation::{
-    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, Session, turn_tools,
+    ASK_USER_QUESTION, CONTRACT_VERSION, Grant, PermissionMode, SUBAGENT_CALL, SUBAGENT_TOOL,
+    Session, turn_tools,
 };
 use super::live::{LiveProcess, SessionLaunch, SessionPurpose};
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
@@ -101,6 +105,8 @@ pub(super) const HOOK_REQUEST_ID: &str = "peer-spec-hooks";
 const ASK_HOOK: &str = "ask_hook";
 /// Checks direct project file writes before provider approvals or its classifier can allow them.
 const PROJECT_WRITE_HOOK: &str = "project_write_hook";
+/// The callback of the hook that keeps subagents in the foreground.
+const SUBAGENT_HOOK: &str = "subagent_hook";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
 const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept PeerSpec's question hook, so the agent could not ask questions in this turn.";
 /// The response to a malformed or protected file edit request.
@@ -512,8 +518,12 @@ fn integrations(web: bool) -> Vec<IntegrationRecord> {
 /// The control request that registers the PreToolUse hook for the question tool, sent before
 /// the user message (probe 3).
 pub(super) fn hook_registration(project: bool) -> Value {
-    let mut hooks = vec![json!({"matcher": ASK_USER_QUESTION,
-        "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS})];
+    let mut hooks = vec![
+        json!({"matcher": ASK_USER_QUESTION,
+            "hookCallbackIds": [ASK_HOOK], "timeout": ASK_HOOK_TIMEOUT_SECONDS}),
+        json!({"matcher": format!("{SUBAGENT_TOOL}|{SUBAGENT_CALL}"),
+            "hookCallbackIds": [SUBAGENT_HOOK]}),
+    ];
     if project {
         hooks.push(
             json!({"matcher":"Edit|Write", "hookCallbackIds":[PROJECT_WRITE_HOOK], "timeout":ASK_HOOK_TIMEOUT_SECONDS})
@@ -531,6 +541,14 @@ fn project_write_decision(authority: &FileAuthority, input: &Value) -> FileDecis
     } else {
         FileDecision::Deny
     }
+}
+
+/// The subagent hook's answer: the call runs in the foreground. Claude Code otherwise ends the
+/// turn while a background subagent still works, and its work and result would be lost.
+fn foreground_response(request_id: &str, mut input: Value) -> Value {
+    input["run_in_background"] = json!(false);
+    json!({"type":"control_response", "response":{"subtype":"success", "request_id":request_id,
+        "response":{"hookSpecificOutput":{"hookEventName":"PreToolUse", "updatedInput":input}}}})
 }
 
 /// Whether `tool` names one of the edit tools a grant can name.
@@ -1096,6 +1114,18 @@ impl Live<'_> {
             };
             let response = project_write_response(request_id, decision);
             return self.live.process.send(&response, &Cancellation::new());
+        }
+        if request["subtype"] == HOOK_CALLBACK
+            && request["callback_id"] == SUBAGENT_HOOK
+            && request["input"]["tool_input"].is_object()
+            && self.initialized
+            && self.interrupt.is_none()
+        {
+            let input = request["input"]["tool_input"].take();
+            return self.live.process.send(
+                &foreground_response(request_id, input),
+                &Cancellation::new(),
+            );
         }
         let asks = request["subtype"] == HOOK_CALLBACK
             && request["callback_id"] == ASK_HOOK
@@ -1807,7 +1837,7 @@ mod project_write_tests {
         assert_eq!(asked["response"]["response"], json!({}));
         let registration = hook_registration(true);
         assert_eq!(
-            registration["request"]["hooks"]["PreToolUse"][1]["matcher"],
+            registration["request"]["hooks"]["PreToolUse"][2]["matcher"],
             "Edit|Write"
         );
         assert_eq!(
@@ -1815,7 +1845,7 @@ mod project_write_tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            2
         );
         std::fs::remove_dir_all(base).unwrap();
     }

@@ -176,6 +176,7 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
         ended: true,
         append_detail: false,
         subagents: None,
+        parent: None,
     })
 }
 

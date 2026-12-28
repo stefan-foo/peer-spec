@@ -923,6 +923,14 @@ impl TurnSession {
         if params["threadId"].as_str() != Some(&self.thread_id) {
             if let Some(id) = &frame.id {
                 self.transport.send(&json!({"id":id,"error":{"code":-32602,"message":"This request does not belong to the active discussion."}}))?;
+            } else if let Some(thread) = params["threadId"].as_str() {
+                // Only the work of a subagent this turn announced is kept, and only as its work:
+                // nothing a child thread reports is this turn's answer, usage or end.
+                self.work_steps.record(
+                    state,
+                    &run.run_id,
+                    super::work_steps::subagent_notification(thread, method, params),
+                )?;
             }
             return Ok(());
         }
@@ -1411,12 +1419,118 @@ mod tests {
             .handle_provider_frame(&app.core, &mut run, event("thread", "turn"))
             .unwrap();
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
-        assert_eq!(steps.len(), 1);
+        assert_eq!(steps.len(), 2, "the tool call and the subagent it names");
+        assert_eq!(steps[1].kind, RunWorkStepKind::Subagent);
         assert_eq!(steps[0].subagents.as_ref().unwrap()[0].thread_id, "child");
         assert_eq!(
             steps[0].subagents.as_ref().unwrap()[0].status,
             Some(RunSubagentStatus::Running)
         );
+    }
+
+    /// The order Codex 0.180 reports a subagent in, on the parent's connection.
+    #[test]
+    fn a_subagents_thread_is_its_own_work_and_never_the_turns_answer_or_end() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "subagent-provider",
+            &json!({"rules":[{"method":"initialize","steps":[{"respond":{}}]}],"default":[]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        let activity = |kind: &str| {
+            json!({"id":format!("activity-{kind}"),"type":"subAgentActivity","kind":kind,
+                "agentThreadId":"child","agentPath":"/root/word_listing"})
+        };
+        let message = |phase: &str, text: &str| json!({"id":phase,"type":"agentMessage","phase":phase,"text":text});
+        let command = json!({"id":"ls","type":"commandExecution","command":"ls","status":"completed",
+            "aggregatedOutput":"PRIVATE OUTPUT","exitCode":0});
+        for (method, thread, params) in [
+            (
+                "item/completed",
+                "foreign",
+                json!({"item":message("commentary", "PRIVATE")}),
+            ),
+            (
+                "item/started",
+                "thread",
+                json!({"item":activity("started")}),
+            ),
+            (
+                "item/completed",
+                "thread",
+                json!({"item":activity("started")}),
+            ),
+            (
+                "turn/started",
+                "child",
+                json!({"turn":{"id":"child-turn","status":"inProgress"}}),
+            ),
+            ("item/started", "child", json!({"item":command.clone()})),
+            ("item/completed", "child", json!({"item":command})),
+            (
+                "item/completed",
+                "child",
+                json!({"item":message("commentary", "One word.")}),
+            ),
+            (
+                "item/completed",
+                "child",
+                json!({"item":message("final_answer", "banana")}),
+            ),
+            (
+                "turn/completed",
+                "child",
+                json!({"turn":{"id":"child-turn","status":"completed"}}),
+            ),
+            (
+                "item/completed",
+                "thread",
+                json!({"item":activity("completed")}),
+            ),
+        ] {
+            let mut params = params;
+            params["threadId"] = json!(thread);
+            params["turnId"] = json!(if thread == "thread" {
+                "turn"
+            } else {
+                "child-turn"
+            });
+            let frame = serde_json::from_value(json!({"method":method,"params":params})).unwrap();
+            session
+                .handle_provider_frame(&app.core, &mut run, frame)
+                .unwrap();
+        }
+        assert!(
+            !session.terminal_received,
+            "a subagent's end is not the turn's"
+        );
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(
+            (steps[0].kind, steps[0].label.as_str()),
+            (RunWorkStepKind::Subagent, "word listing")
+        );
+        assert!(steps[0].ended_at.is_some());
+        let child = &steps[0].subagents.as_ref().unwrap()[0];
+        assert_eq!(child.status, Some(RunSubagentStatus::Completed));
+        assert_eq!(
+            child.steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+            [
+                RunWorkStepKind::Command,
+                RunWorkStepKind::Commentary,
+                RunWorkStepKind::Commentary
+            ]
+        );
+        assert_eq!(child.steps[2].detail.as_deref(), Some("banana"));
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
     #[test]

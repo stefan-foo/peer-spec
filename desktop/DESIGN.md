@@ -1490,8 +1490,13 @@ other-files`.
     regrouping and settlement. Cooking is status text. Full commands and retained metadata stay
     inside their own details. Steering shortcuts live in the empty field’s placeholder and
     disappear when typing starts. Internal traces remain owner-only in shared discussions. Stable core step identities preserve disclosures, focus and selected text
-    when earlier commentary is inserted. Codex collaboration calls show explicit child-state
-    observations, with no implied completion from the parent. This follows the compact inline
+    when earlier commentary is inserted. Each subagent has a row (2026-12-29):
+    name, what it does now, time, opening into its own steps. While the turn runs the rows form one small table
+    below the newest work, because that is where the person looks; settled, each stays where it was started.
+    Rejected: a row only at the start point (scrolls away from the live end), a bar above the composer
+    (takes space from writing), columns and a time axis (too narrow for commands), everything
+    expanded (buries the answer) and a separate side chat (hides the work behind a click). Its state is an
+    explicit observation, with no implied completion from the parent. This follows the compact inline
     activity pattern of [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/MessagesTimeline.tsx)
     and [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/session-ui/src/tools/tool-renderer.tsx)
     while keeping Peer Spec's exclusion of raw command output. Focused checks are listed under

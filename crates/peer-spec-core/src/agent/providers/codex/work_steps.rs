@@ -236,6 +236,10 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                 _ => "Subagent activity",
             };
             let (subagents, omitted) = subagents(item);
+            let children: Vec<StepUpdate> = subagents
+                .iter()
+                .map(|child| StepUpdate::subagent(&child.thread_id, "", child.status, false))
+                .collect();
             let mut update = step(
                 id,
                 Kind::ToolCall,
@@ -247,10 +251,67 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
             );
             update.subagents = Some(subagents);
             steps.push(update);
+            steps.extend(children);
+        }
+        Some("subAgentActivity") => {
+            if let Some(thread) = item["agentThreadId"].as_str() {
+                let status = match item["kind"].as_str() {
+                    Some("started") => Some(RunSubagentStatus::Running),
+                    Some("interrupted") => Some(RunSubagentStatus::Interrupted),
+                    Some("completed") => Some(RunSubagentStatus::Completed),
+                    _ => None,
+                };
+                steps.push(StepUpdate::subagent(
+                    thread,
+                    &subagent_name(item["agentPath"].as_str().unwrap_or_default()),
+                    status,
+                    started && item["kind"] == "started",
+                ));
+            }
         }
         _ => {}
     }
     steps
+}
+
+/// The name in an agent path: `/root/schema_review` reads "schema review".
+fn subagent_name(path: &str) -> String {
+    path.rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .replace('_', " ")
+}
+
+/// What the thread `thread` of a subagent reports about its own turn and work. Every message it
+/// completes is part of its work: only its parent reads its last one as an answer.
+pub(super) fn subagent_notification(thread: &str, method: &str, params: &Value) -> Vec<StepUpdate> {
+    let item = &params["item"];
+    let steps = match method {
+        "turn/started" => vec![StepUpdate::subagent(
+            thread,
+            "",
+            Some(RunSubagentStatus::Running),
+            true,
+        )],
+        "turn/completed" => {
+            let status = match params["turn"]["status"].as_str() {
+                Some("completed") => Some(RunSubagentStatus::Completed),
+                Some("failed") => Some(RunSubagentStatus::Errored),
+                Some("interrupted") => Some(RunSubagentStatus::Interrupted),
+                _ => None,
+            };
+            vec![StepUpdate::subagent(thread, "", status, false)]
+        }
+        "item/completed" if item["type"] == "agentMessage" => item["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 1024)
+            .zip(item["text"].as_str())
+            .and_then(|(id, text)| commentary_step(id.to_owned(), text))
+            .into_iter()
+            .collect(),
+        _ => notification(method, params),
+    };
+    steps.into_iter().map(|step| step.of(thread)).collect()
 }
 
 /// The receiver list may precede the state map (or vice versa). Keep their union in provider
@@ -290,10 +351,7 @@ fn subagents(item: &Value) -> (Vec<RunSubagent>, bool) {
             Some("notFound") => Some(RunSubagentStatus::NotFound),
             _ => None,
         };
-        subagents.push(RunSubagent {
-            thread_id: identity.to_owned(),
-            status,
-        });
+        subagents.push(RunSubagent::reported(identity, status));
     }
     (subagents, omitted)
 }
@@ -316,6 +374,7 @@ fn step(
         ended,
         append_detail,
         subagents: None,
+        parent: None,
     }
 }
 
@@ -407,22 +466,10 @@ mod tests {
         assert_eq!(
             agents,
             vec![
-                RunSubagent {
-                    thread_id: "missing".into(),
-                    status: None
-                },
-                RunSubagent {
-                    thread_id: "unknown".into(),
-                    status: None
-                },
-                RunSubagent {
-                    thread_id: "known".into(),
-                    status: Some(RunSubagentStatus::Errored)
-                },
-                RunSubagent {
-                    thread_id: "state-only".into(),
-                    status: Some(RunSubagentStatus::Interrupted)
-                },
+                RunSubagent::reported("missing", None),
+                RunSubagent::reported("unknown", None),
+                RunSubagent::reported("known", Some(RunSubagentStatus::Errored)),
+                RunSubagent::reported("state-only", Some(RunSubagentStatus::Interrupted)),
             ]
         );
         let identities: Vec<_> = (0..SUBAGENT_LIMIT + 2)

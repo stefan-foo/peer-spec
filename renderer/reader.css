@@ -261,7 +261,7 @@ body {
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px; padding: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li p { margin: 0; }
-.discussion-work.is-running .discussion-work-steps > li:not(.work-commentary):last-child { color: CanvasText; }
+.discussion-work.is-running .discussion-work-steps > li:not(.work-commentary, .work-agent):last-child { color: CanvasText; }
 .discussion-work-steps li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; list-style: none; }
 .discussion-work-steps li p { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; white-space: pre-wrap; }
 /* Commentary addresses the person, so it keeps the answer's typography and alignment. Only
@@ -309,6 +309,17 @@ body {
 .work-subagent { display: flex; flex-wrap: wrap; gap: 2px 6px; min-width: 0; }
 .work-subagent code { flex: 1 1 100px; min-width: 0; }
 .work-subagent small { flex: 1 1 100%; }
+/* A subagent's row: its name, what it does now and its time in columns, so rows below each other read as a table. */
+.discussion-work-steps > li.work-agent { padding: 2px 0; border-top: 1px solid color-mix(in srgb, CanvasText 10%, Canvas); }
+.discussion-work-steps > li.work-agent + li.work-agent { margin-top: -6px; }
+.discussion-work-steps > li.work-agent:not(:has(+ li.work-agent)) { border-bottom: 1px solid color-mix(in srgb, CanvasText 10%, Canvas); }
+.work-agent > .work-tool > summary { display: grid; grid-template-columns: 8px minmax(0, 11em) minmax(0, 1fr) auto; }
+.work-agent-name, .work-agent-now { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.work-agent-name { color: CanvasText; font-weight: 500; }
+.work-agent.is-running .work-agent-now { color: CanvasText; }
+.work-agent.is-failed .work-agent-now { color: var(--error-accent); }
+.work-agent-time { font-variant-numeric: tabular-nums; }
+.discussion-work-steps > li.work-agent .work-tool > summary code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The failed state of your agent's turn: "Failed" and the error in the error colour, no icon; the renderer's
    Retry, Open settings and Dismiss under the error, quiet text buttons whose labels line up with it. */
 .discussion-work.is-failed .discussion-work-summary,

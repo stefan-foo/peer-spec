@@ -52,6 +52,43 @@ describe("provider work line", () => {
     expect(settled.steps[0]?.subagents?.[0]?.status).toBe("Last reported: running");
   });
 
+  it("shows what each subagent does now, then how it ended, with its own steps", () => {
+    const child = (status: "Running" | "Errored", ended_at: string | null, steps: RunWorkStep[]) =>
+      step("Subagent", {
+        id: "child",
+        label: "schema review",
+        ended_at,
+        subagents: [{ thread_id: "child", status, steps, omitted_steps: 2 }],
+      });
+    const command = step("Command", { id: "own", label: "rg version", ended_at: null });
+    const wait = step("ToolCall", {
+      label: "Wait for subagents",
+      subagents: [{ thread_id: "child", status: "Running" }],
+    });
+    const now = (steps: RunWorkStep[]) =>
+      workLineModel("Running", [child("Running", null, steps)], Date.parse(end)).steps[0]?.subagent?.now;
+    const running = workLineModel("Running", [child("Running", null, [command]), wait], Date.parse(end));
+    expect(running.steps[0]?.subagent).toMatchObject({
+      state: "running",
+      now: "Running rg version",
+      startedAt: Date.parse(start),
+      duration: null,
+      omitted: 2,
+    });
+    expect(running.steps[0]?.subagent?.steps[0]?.id).toBe("child/own");
+    expect(running.steps[1]?.subagents).toBeNull();
+    expect(now([])).toBe("Starting");
+    expect(now([step("FileRead", { label: "design.md" })])).toBe("Read design.md");
+    expect(now([step("Commentary", { detail: "Two tasks **cover** it.\n\nMore." })])).toBe(
+      "Two tasks cover it.",
+    );
+
+    const failed = workLineModel("Completed", [child("Errored", end, [])], 0).steps[0]?.subagent;
+    expect(failed).toMatchObject({ state: "failed", now: "Failed", startedAt: null, duration: "1m 12s" });
+    const unreported = workLineModel("Stopped", [child("Running", null, [])], 0).steps[0]?.subagent;
+    expect(unreported).toMatchObject({ state: "ended", now: "Completion not reported", duration: null });
+  });
+
   it("does not show the provider startup placeholder as an inline message", () => {
     expect(
       workLineModel("Running", [], Date.parse(start), "Preparing response and suggested changes…").interim,

@@ -2,7 +2,7 @@
 //! of the ACP launch (`super::super::invocation`). The CLI keeps its credentials and data
 //! directory and the backend API-key environment; it gets an empty configuration directory, no
 //! project configuration, no Claude Code skills, no plugins, MCP servers, formatters or language
-//! servers, and one primary agent, `peer-spec`, whose tools always ask.
+//! servers, and one primary agent, `peer-spec`, and one subagent, whose tools always ask.
 //!
 //! OpenCode 2.x reads (`packages/cli/src/server-process.ts`, 2.1.4): `OPENCODE_PASSWORD` as the
 //! server password (removed from its own environment in `--stdio` mode before any tool runs),
@@ -19,12 +19,17 @@ use std::process::Command;
 /// user's default agent cannot change permissions.
 pub(super) const AGENT: &str = "peer-spec";
 
+/// The only subagent a session may start. OpenCode's own subagents carry wider permissions, and a
+/// child session takes its agent's rules, not its parent's, so this one has exactly the primary
+/// agent's.
+pub(super) const SUBAGENT: &str = "peer-spec-helper";
+
 /// The Basic username of every OpenCode server (`packages/server/src/auth.ts`).
 pub(super) const USERNAME: &str = "opencode";
 
 /// The tools PeerSpec decides one request at a time; anything else is denied by `*`, including
-/// subagents (no child sessions), OpenCode's own skill tool, todo lists and MCP tools. The
-/// question tool is allowed: it only shows PeerSpec's question form.
+/// OpenCode's own subagents and skill tool, todo lists and MCP tools. The question tool is
+/// allowed: it only shows PeerSpec's question form. So is [`SUBAGENT`], whose every tool asks.
 const ASKED: [&str; 8] = [
     "read",
     "glob",
@@ -37,8 +42,9 @@ const ASKED: [&str; 8] = [
 ];
 
 /// The ordered permission rules (the last matching rule wins): deny everything, then ask for
-/// the tools PeerSpec decides, then allow questions. Sessions carry the same rules, so neither a
-/// built-in agent default nor a saved project rule set in configuration can loosen them.
+/// the tools PeerSpec decides, then allow questions and PeerSpec's own subagent. Sessions carry
+/// the same rules, so neither a built-in agent default nor a saved project rule set in
+/// configuration can loosen them.
 pub(super) fn rules() -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
     rules.extend(
@@ -47,6 +53,7 @@ pub(super) fn rules() -> Value {
             .map(|action| json!({"action":action,"resource":"*","effect":"ask"})),
     );
     rules.push(json!({"action":"question","resource":"*","effect":"allow"}));
+    rules.push(json!({"action":"subagent","resource":SUBAGENT,"effect":"allow"}));
     Value::Array(rules)
 }
 
@@ -55,7 +62,8 @@ fn configuration() -> Value {
     json!({"$schema":"https://opencode.ai/config.json", "update":"disable", "share":"disabled",
         "lsp":false, "formatter":false, "snapshots":false, "mcp":{}, "plugins":[], "skills":[],
         "instructions":[], "permissions":rules(), "default_agent":AGENT,
-        "agents":{(AGENT):{"mode":"primary","description":"PeerSpec's controlled authoring session","permissions":rules()}}})
+        "agents":{(AGENT):{"mode":"primary","description":"PeerSpec's controlled authoring session","permissions":rules()},
+            (SUBAGENT):{"mode":"subagent","description":"Works on one self-contained part of the task and reports its result. Run it in the foreground: a background subagent is interrupted when your turn ends.","permissions":rules()}}})
 }
 
 /// The command that starts a server of `executable` with its configuration in `directory`
@@ -147,12 +155,15 @@ mod tests {
                 .unwrap();
             assert_eq!(last["effect"], "ask", "{action}");
         }
-        for denied in [
-            "subagent",
-            "skill",
-            "todowrite",
-            "opencode_read_mcp_resource",
-        ] {
+        let subagents: Vec<_> = rules
+            .iter()
+            .filter(|rule| rule["action"] == "subagent")
+            .collect();
+        assert_eq!(
+            subagents,
+            [&json!({"action":"subagent","resource":SUBAGENT,"effect":"allow"})]
+        );
+        for denied in ["skill", "todowrite", "opencode_read_mcp_resource"] {
             let last = rules
                 .iter()
                 .rfind(|rule| rule["action"] == denied || rule["action"] == "*")
@@ -193,6 +204,8 @@ mod tests {
             serde_json::from_str(env["OPENCODE_CONFIG_CONTENT"].as_deref().unwrap()).unwrap();
         assert_eq!(content["default_agent"], AGENT);
         assert_eq!(content["agents"][AGENT]["permissions"], rules());
+        assert_eq!(content["agents"][SUBAGENT]["permissions"], rules());
+        assert_eq!(content["agents"][SUBAGENT]["mode"], "subagent");
         assert!(shared.iter().all(|(name, _)| !name.contains("PASSWORD")));
         let scratch = directory.join("scratch");
         let environment = session_environment(&shared, &scratch);

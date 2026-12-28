@@ -18,6 +18,11 @@ pub(super) const SUBAGENT_ID_LIMIT: usize = 256;
 /// (SPEC-034 D5). The posted answer keeps its own, larger bound.
 const COMMENTARY_LIMIT: usize = 16 * 1024;
 const LABEL_LIMIT: usize = 256;
+/// The work a run keeps of all its subagents together. Their oldest steps make room for new ones,
+/// so what a subagent does now stays known however long it works.
+const SUBAGENT_WORK_LIMIT: usize = 256 * 1024;
+/// What a step counts against [`SUBAGENT_WORK_LIMIT`] besides its text.
+const STEP_WEIGHT: usize = 256;
 /// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
 pub(super) const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -42,6 +47,9 @@ pub enum RunWorkStepKind {
     /// An image requested through PeerSpec's own tools. The returned image, if explicitly
     /// reported, is joined when the steps are read.
     ViewedImage,
+    /// A child agent the turn's agent started, from its start to its reported end; the label is
+    /// its name and [`RunWorkStep::subagents`] holds it with its own work.
+    Subagent,
     Truncated,
     /// What PeerSpec observed about the turn itself, such as a provider refusing a feature it
     /// asked for; the label is the notice.
@@ -62,14 +70,47 @@ pub enum RunSubagentStatus {
     NotFound,
 }
 
-/// A receiving child agent named by a provider's collaboration tool call. Its opaque identity
-/// is kept without the prompt, child answer or transcript; an absent status was not recognized
-/// or reported and must not be inferred from the tool call's completion.
+impl RunSubagentStatus {
+    fn is_terminal(self) -> bool {
+        !matches!(self, Self::PendingInit | Self::Running)
+    }
+}
+
+/// A child agent, by its opaque provider identity. An absent status was not recognized or
+/// reported and must not be inferred from a tool call's completion.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RunSubagent {
     pub thread_id: String,
     pub status: Option<RunSubagentStatus>,
+    /// Its own work under the rules of the run's: messages, reasoning summaries and tool
+    /// metadata, never its prompt, raw reasoning, tool output or file contents. Only a
+    /// [`RunWorkStepKind::Subagent`] step's child has any.
+    #[serde(default)]
+    pub steps: Vec<RunWorkStep>,
+    /// Older steps dropped to keep the newest.
+    #[serde(default)]
+    pub omitted_steps: u32,
+}
+
+impl RunSubagent {
+    /// The child `thread_id` with its reported status, without any work of its own.
+    pub(super) fn reported(thread_id: &str, status: Option<RunSubagentStatus>) -> Self {
+        Self {
+            thread_id: thread_id.to_owned(),
+            status,
+            steps: Vec::new(),
+            omitted_steps: 0,
+        }
+    }
+
+    fn work_size(&self) -> usize {
+        self.steps.iter().map(step_size).sum()
+    }
+}
+
+fn step_size(step: &RunWorkStep) -> usize {
+    STEP_WEIGHT + step.label.len() + step.detail.as_ref().map_or(0, String::len)
 }
 
 impl RunWorkStepKind {
@@ -166,6 +207,45 @@ pub(super) struct StepUpdate {
     /// Summary deltas append; authoritative completed-item summaries replace them.
     pub append_detail: bool,
     pub subagents: Option<Vec<RunSubagent>>,
+    /// The subagent whose work this is, by its thread identity; `None` for the turn's own agent.
+    /// Work of a subagent the turn's agent never announced is not recorded.
+    pub parent: Option<String>,
+}
+
+impl StepUpdate {
+    /// What a provider reported of the subagent `thread_id` itself. From the turn's agent it
+    /// announces the subagent; [`Self::of`] the subagent it only updates a known one. `started`
+    /// begins its work, also again after it ended.
+    pub(super) fn subagent(
+        thread_id: &str,
+        name: &str,
+        status: Option<RunSubagentStatus>,
+        started: bool,
+    ) -> Self {
+        Self {
+            id: thread_id.to_owned(),
+            kind: RunWorkStepKind::Subagent,
+            label: name.to_owned(),
+            detail: None,
+            started,
+            ended: status.is_some_and(RunSubagentStatus::is_terminal),
+            append_detail: false,
+            subagents: Some(vec![RunSubagent::reported(thread_id, status)]),
+            parent: None,
+        }
+    }
+
+    /// The update as work of the subagent `thread_id`. An agent the subagent started itself is
+    /// one of its tool calls.
+    pub(super) fn of(mut self, thread_id: &str) -> Self {
+        if self.kind == RunWorkStepKind::Subagent && self.id != thread_id {
+            self.kind = RunWorkStepKind::ToolCall;
+            self.label = format!("subagent {}", self.label).trim_end().to_owned();
+            self.subagents = None;
+        }
+        self.parent = Some(thread_id.to_owned());
+        self
+    }
 }
 
 /// Commentary recorded after a later message arrives, with its original place and start time.
@@ -279,6 +359,10 @@ fn presented(
         .map(|record| {
             let mut step = record.step;
             step.id = (!record.id.is_empty()).then_some(record.id);
+            for child in step.subagents.iter_mut().flatten() {
+                let steps = std::mem::take(&mut child.steps);
+                child.steps = steps.into_iter().map(RunWorkStep::presented).collect();
+            }
             step.presented()
         })
         .collect();
@@ -286,16 +370,24 @@ fn presented(
         super::observations::attach_pictures(&mut steps, pictures);
     }
     for step in &mut steps {
-        if step.kind == RunWorkStepKind::ViewedImage
-            && step
-                .detail
-                .as_deref()
-                .is_some_and(super::observations::is_private_detail)
-        {
-            step.detail = None;
+        for child in step.subagents.iter_mut().flatten() {
+            child.steps.iter_mut().for_each(hide_unmatched_receipt);
         }
+        hide_unmatched_receipt(step);
     }
     steps
+}
+
+/// A look whose picture was not found says only what was looked at.
+fn hide_unmatched_receipt(step: &mut RunWorkStep) {
+    if step.kind == RunWorkStepKind::ViewedImage
+        && step
+            .detail
+            .as_deref()
+            .is_some_and(super::observations::is_private_detail)
+    {
+        step.detail = None;
+    }
 }
 
 /// Starts evidence capture once the adapter starts a provider turn, without inventing a step.
@@ -371,16 +463,40 @@ impl TurnWorkSteps {
             return Ok(());
         }
         let now = observed_at(SystemTime::now())?;
-        let completed = updates.iter().any(|(_, update)| update.ended);
+        // A subagent's own steps wait for the interval: many can work at once.
+        let completed = updates.iter().any(|(_, update)| {
+            update.ended && (update.parent.is_none() || update.kind == RunWorkStepKind::Subagent)
+        });
         let steps = &mut self.steps;
         for (position, update) in updates {
             if update.id.is_empty() || update.id.len() > 2048 {
                 continue;
             }
-            if let Some(record) = steps.iter_mut().find(|record| record.id == update.id) {
+            if let Some(parent) = &update.parent
+                && *parent != update.id
+            {
+                self.dirty |= record_child_step(steps, update, &now);
+            } else if let Some(record) = steps.iter_mut().find(|record| record.id == update.id) {
                 let before = record.step.clone();
                 apply(&mut record.step, update, &now);
                 self.dirty |= record.step != before;
+            } else if update.kind == RunWorkStepKind::Subagent {
+                let known = steps
+                    .iter()
+                    .filter(|record| record.step.kind == RunWorkStepKind::Subagent)
+                    .count();
+                if update.parent.is_none()
+                    && valid_subagent_id(&update.id)
+                    && known < SUBAGENT_LIMIT
+                {
+                    let mut step = empty_step(RunWorkStepKind::Subagent);
+                    step.label = "Subagent".into();
+                    step.started_at = Some(now.clone());
+                    let id = update.id.clone();
+                    apply(&mut step, update, &now);
+                    steps.push(RecordedStep { id, step });
+                    self.dirty = true;
+                }
             } else if update.label.is_empty()
                 || (update.kind == RunWorkStepKind::ReasoningSummary
                     && update
@@ -394,7 +510,9 @@ impl TurnWorkSteps {
                 .filter(|record| {
                     !matches!(
                         record.step.kind,
-                        RunWorkStepKind::Truncated | RunWorkStepKind::Notice
+                        RunWorkStepKind::Truncated
+                            | RunWorkStepKind::Notice
+                            | RunWorkStepKind::Subagent
                     ) && record.step.kind.is_web() == update.kind.is_web()
                 })
                 .count()
@@ -404,17 +522,7 @@ impl TurnWorkSteps {
                     STEP_LIMIT - 1
                 }
             {
-                let mut step = RunWorkStep {
-                    id: None,
-                    kind: update.kind,
-                    label: String::new(),
-                    detail: None,
-                    started_at: None,
-                    ended_at: None,
-                    html: None,
-                    picture: None,
-                    subagents: None,
-                };
+                let mut step = empty_step(update.kind);
                 // The update moves into the step: a commentary detail is the whole message.
                 let id = update.id.clone();
                 if let Some((_, started_at)) = position {
@@ -516,7 +624,106 @@ impl TurnWorkSteps {
     }
 }
 
+fn empty_step(kind: RunWorkStepKind) -> RunWorkStep {
+    RunWorkStep {
+        id: None,
+        kind,
+        label: String::new(),
+        detail: None,
+        started_at: None,
+        ended_at: None,
+        html: None,
+        picture: None,
+        subagents: None,
+    }
+}
+
+/// Records one step of a known subagent's work; whether anything changed.
+fn record_child_step(steps: &mut [RecordedStep], update: StepUpdate, now: &str) -> bool {
+    let Some(child) = steps
+        .iter_mut()
+        .filter(|record| Some(&record.id) == update.parent.as_ref())
+        .find_map(|record| record.step.subagents.as_mut()?.first_mut())
+    else {
+        return false;
+    };
+    let id = Some(update.id.clone());
+    if let Some(step) = child.steps.iter_mut().find(|step| step.id == id) {
+        let before = step.clone();
+        apply(step, update, now);
+        if *step == before {
+            return false;
+        }
+    } else {
+        let silent = update.kind == RunWorkStepKind::ReasoningSummary
+            && update
+                .detail
+                .as_deref()
+                .is_none_or(|detail| detail.trim().is_empty());
+        if update.label.is_empty() || silent {
+            return false;
+        }
+        let mut step = empty_step(update.kind);
+        step.id = id;
+        apply(&mut step, update, now);
+        child.steps.push(step);
+    }
+    trim_child_steps(steps);
+    true
+}
+
+/// Drops the oldest step of the subagent that holds the most until their work fits its limit.
+fn trim_child_steps(steps: &mut [RecordedStep]) {
+    let mut children: Vec<&mut RunSubagent> = steps
+        .iter_mut()
+        .flat_map(|record| record.step.subagents.iter_mut().flatten())
+        .collect();
+    let mut sizes: Vec<usize> = children.iter().map(|child| child.work_size()).collect();
+    while sizes.iter().sum::<usize>() > SUBAGENT_WORK_LIMIT {
+        let largest = (0..sizes.len())
+            .max_by_key(|index| sizes[*index])
+            .expect("a size above the limit belongs to a subagent");
+        sizes[largest] -= step_size(&children[largest].steps.remove(0));
+        children[largest].omitted_steps += 1;
+    }
+}
+
+/// A subagent's reported state joins what is known of it. Once it ended, only a new start of its
+/// work reopens it; a repeated or late report changes nothing.
+fn apply_subagent(step: &mut RunWorkStep, update: StepUpdate, now: &str) {
+    if !update.label.is_empty() {
+        step.label = bounded(&update.label, LABEL_LIMIT);
+    }
+    let Some(reported) = update
+        .subagents
+        .and_then(|agents| agents.into_iter().next())
+    else {
+        return;
+    };
+    let children = step.subagents.get_or_insert_default();
+    let Some(child) = children.first_mut() else {
+        children.push(reported);
+        if update.ended {
+            step.ended_at = Some(now.to_owned());
+        }
+        return;
+    };
+    if step.ended_at.is_some() {
+        if !update.started {
+            return;
+        }
+        step.ended_at = None;
+    }
+    child.status = reported.status.or(child.status);
+    if update.ended {
+        step.ended_at = Some(now.to_owned());
+    }
+}
+
 fn apply(step: &mut RunWorkStep, update: StepUpdate, now: &str) {
+    if step.kind == RunWorkStepKind::Subagent {
+        return apply_subagent(step, update, now);
+    }
     if !update.label.is_empty() {
         step.label = bounded(&update.label, LABEL_LIMIT);
     }
@@ -587,10 +794,10 @@ mod tests {
         let mut update = update(1, "tool metadata");
         update.kind = RunWorkStepKind::ToolCall;
         update.ended = true;
-        update.subagents = Some(vec![RunSubagent {
-            thread_id: "child".into(),
-            status: Some(RunSubagentStatus::Running),
-        }]);
+        update.subagents = Some(vec![RunSubagent::reported(
+            "child",
+            Some(RunSubagentStatus::Running),
+        )]);
         capture
             .record(&app.core, &fixture.run_id, vec![update])
             .unwrap();
@@ -614,6 +821,92 @@ mod tests {
         assert_eq!(record[1]["step"]["subagents"][0]["status"], "Running");
     }
 
+    #[test]
+    fn a_subagent_keeps_its_own_work_and_reopens_when_it_works_again() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let mut record = |steps| {
+            capture.record(&app.core, &fixture.run_id, steps).unwrap();
+            capture.flush(&app.core, &fixture.run_id).unwrap();
+            app.run_work_steps(&fixture.run_id).unwrap().unwrap()
+        };
+        let running = Some(RunSubagentStatus::Running);
+        assert!(
+            record(vec![update(1, "unannounced").of("child")]).is_empty(),
+            "only the turn's agent announces a subagent"
+        );
+        let mut message = update(2, "Found **one** word.");
+        message.kind = RunWorkStepKind::Commentary;
+        let steps = record(vec![
+            StepUpdate::subagent("child", "listing", running, true),
+            update(1, "ls").of("child"),
+            message.of("child"),
+            StepUpdate::subagent("grandchild", "", running, true).of("child"),
+        ]);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].label, "listing");
+        let child = &steps[0].subagents.as_ref().unwrap()[0];
+        assert_eq!(
+            child.steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+            [
+                RunWorkStepKind::Command,
+                RunWorkStepKind::Commentary,
+                RunWorkStepKind::ToolCall
+            ]
+        );
+        let html = child.steps[1].html.as_deref().unwrap();
+        assert!(html.contains("<strong>one</strong>"), "{html}");
+
+        let completed = Some(RunSubagentStatus::Completed);
+        let steps = record(vec![
+            StepUpdate::subagent("child", "", completed, false).of("child"),
+            StepUpdate::subagent("child", "", running, false),
+        ]);
+        assert!(steps[0].ended_at.is_some());
+        assert_eq!(steps[0].subagents.as_ref().unwrap()[0].status, completed);
+        let steps = record(vec![
+            StepUpdate::subagent("child", "", running, true).of("child"),
+        ]);
+        assert!(steps[0].ended_at.is_none());
+        assert_eq!(steps[0].label, "listing");
+        assert_eq!(steps[0].subagents.as_ref().unwrap()[0].steps.len(), 3);
+    }
+
+    #[test]
+    fn subagent_work_is_bounded_by_dropping_the_oldest_and_does_not_displace_the_runs_own() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let running = Some(RunSubagentStatus::Running);
+        let mut updates = vec![
+            StepUpdate::subagent("busy", "", running, true),
+            StepUpdate::subagent("quiet", "", running, true),
+            update(0, "one").of("quiet"),
+        ];
+        let detail = "x".repeat(DETAIL_LIMIT);
+        updates.extend((0..STEP_LIMIT).map(|index| update(index, &detail).of("busy")));
+        updates.push(update(STEP_LIMIT, "the run's own step"));
+        updates.extend(
+            (0..SUBAGENT_LIMIT)
+                .map(|index| StepUpdate::subagent(&format!("more-{index}"), "", running, true)),
+        );
+        capture.record(&app.core, &fixture.run_id, updates).unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), SUBAGENT_LIMIT + 1);
+        let busy = &steps[0].subagents.as_ref().unwrap()[0];
+        assert!(busy.work_size() <= SUBAGENT_WORK_LIMIT);
+        assert_eq!(busy.steps.len() + busy.omitted_steps as usize, STEP_LIMIT);
+        assert_eq!(
+            busy.steps.last().unwrap().id,
+            Some((STEP_LIMIT - 1).to_string())
+        );
+        let quiet = &steps[1].subagents.as_ref().unwrap()[0];
+        assert_eq!((quiet.steps.len(), quiet.omitted_steps), (1, 0));
+        assert_eq!(steps[2].kind, RunWorkStepKind::Command);
+    }
+
     fn update(id: usize, detail: &str) -> StepUpdate {
         StepUpdate {
             id: id.to_string(),
@@ -624,6 +917,7 @@ mod tests {
             ended: false,
             append_detail: false,
             subagents: None,
+            parent: None,
         }
     }
 
@@ -672,6 +966,7 @@ mod tests {
             ended: true,
             append_detail: false,
             subagents: None,
+            parent: None,
         };
         assert_eq!(capture.len(), 1);
         capture
@@ -713,6 +1008,7 @@ mod tests {
             ended: true,
             append_detail: false,
             subagents: None,
+            parent: None,
         };
         capture
             .record(

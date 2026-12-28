@@ -21,7 +21,7 @@
 //!   interrupt or a cancel); `control_request` is Claude Code asking the host
 //!   ([`Line::ControlRequest`]: the question hook, SPEC-026 D5), and `control_cancel_request`
 //!   withdraws one it gave up on ([`Line::ControlCancel`]); everything else is ignored.
-use super::invocation::PermissionMode;
+use super::invocation::{PermissionMode, SUBAGENT_CALL, SUBAGENT_TOOL};
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::extensions::McpServer;
@@ -29,14 +29,18 @@ use crate::agent::limits::LimitBucket;
 use crate::agent::observations;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{
-    DETAIL_LIMIT, PositionedStep, RunWorkStepKind as Kind, StepUpdate, bounded,
+    DETAIL_LIMIT, PositionedStep, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
+    StepUpdate, bounded,
 };
 use crate::agent::{
-    output::{preview, segments::TextSegments},
+    output::{
+        preview,
+        segments::{TextSegments, commentary_step},
+    },
     unavailable,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
@@ -155,6 +159,8 @@ pub(super) struct Stream {
     tools: BTreeMap<u64, ToolBlock>,
     /// Known PeerSpec visual invocation IDs until their explicit tool result arrives.
     visual_calls: HashMap<String, observations::Tool>,
+    /// The turn's subagent calls until their result arrives.
+    subagents: HashSet<String>,
     /// Content block index -> the reasoning step of the thinking block that is streaming there.
     thoughts: BTreeMap<u64, String>,
     /// Thinking blocks seen this turn; names the next reasoning step.
@@ -176,6 +182,7 @@ impl Default for Stream {
             preview: String::new(),
             tools: BTreeMap::new(),
             visual_calls: HashMap::new(),
+            subagents: HashSet::new(),
             thoughts: BTreeMap::new(),
             thought_count: 0,
             request_usage: None,
@@ -305,10 +312,37 @@ impl Stream {
 
     /// Reads only named tool metadata. Argument-block stop is not tool execution completion.
     fn work_steps(&mut self, value: &Value) -> Vec<StepUpdate> {
-        if !value["parent_tool_use_id"].is_null() {
-            return Vec::new();
+        if let Some(parent) = value["parent_tool_use_id"].as_str() {
+            if !self.subagents.contains(parent) {
+                return Vec::new();
+            }
+            return subagent_steps(value)
+                .into_iter()
+                .map(|step| step.of(parent))
+                .collect();
         }
         match value["type"].as_str() {
+            Some("system") if value["subtype"] == "task_notification" => {
+                let Some(id) = value["tool_use_id"]
+                    .as_str()
+                    .filter(|id| self.subagents.contains(*id))
+                else {
+                    return Vec::new();
+                };
+                let status = match value["status"].as_str() {
+                    Some("completed") => RunSubagentStatus::Completed,
+                    Some("failed") => RunSubagentStatus::Errored,
+                    _ => RunSubagentStatus::Interrupted,
+                };
+                // Claude Code reports a foreground subagent's last message only here.
+                value["summary"]
+                    .as_str()
+                    .and_then(|text| commentary_step(format!("{id}/report"), text))
+                    .map(|report| report.of(id))
+                    .into_iter()
+                    .chain([StepUpdate::subagent(id, "", Some(status), false)])
+                    .collect()
+            }
             Some("assistant") => value["message"]["content"]
                 .as_array()
                 .map(|blocks| {
@@ -331,6 +365,19 @@ impl Stream {
                             let id = block["tool_use_id"]
                                 .as_str()
                                 .filter(|id| !id.is_empty() && id.len() <= 1024)?;
+                            if self.subagents.contains(id) {
+                                // A background start is no result; its notification follows.
+                                if value["tool_use_result"]["status"] == "async_launched" {
+                                    return None;
+                                }
+                                self.subagents.remove(id);
+                                let status = if block["is_error"] == true {
+                                    RunSubagentStatus::Errored
+                                } else {
+                                    RunSubagentStatus::Completed
+                                };
+                                return Some(StepUpdate::subagent(id, "", Some(status), false));
+                            }
                             if let Some(visual) = self.visual_calls.remove(id) {
                                 let receipt = (block["is_error"] != true)
                                     .then(|| visual.receipt(&block["content"]))
@@ -346,6 +393,7 @@ impl Stream {
                                     ended: true,
                                     append_detail: false,
                                     subagents: None,
+                                    parent: None,
                                 });
                             }
                             // Tool output text is not evidence of an exit code; keep only explicit metadata.
@@ -367,6 +415,7 @@ impl Stream {
                                 ended: true,
                                 append_detail: true,
                                 subagents: None,
+                                parent: None,
                             })
                         })
                         .collect()
@@ -467,6 +516,12 @@ impl Stream {
     /// Retains only bounded IDs of our visual tools, so another tool's output is never a receipt.
     fn start_tool_step(&mut self, block: &Value) -> Option<StepUpdate> {
         let step = tool_step(block, true)?;
+        if step.kind == Kind::Subagent {
+            if self.subagents.len() >= SUBAGENT_LIMIT && !self.subagents.contains(&step.id) {
+                return None;
+            }
+            self.subagents.insert(step.id.clone());
+        }
         if self.visual_calls.len() < 200
             && let Some(visual) = block["name"].as_str().and_then(observations::Tool::claude)
         {
@@ -535,6 +590,48 @@ fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
         ended,
         append_detail: true,
         subagents: None,
+        parent: None,
+    }
+}
+
+/// What a subagent's own message reports, before it is assigned to it: its texts, thoughts and
+/// tool calls. Its messages arrive whole, one content block at a time.
+fn subagent_steps(value: &Value) -> Vec<StepUpdate> {
+    let message = value["uuid"].as_str().unwrap_or_default();
+    let blocks = value["message"]["content"].as_array();
+    let blocks = blocks.into_iter().flatten().take(200).enumerate();
+    let own = |index: usize| format!("{message}/{index}");
+    match value["type"].as_str() {
+        Some("assistant") => blocks
+            .filter_map(|(index, block)| match block["type"].as_str() {
+                Some("text") => commentary_step(own(index), block["text"].as_str()?),
+                Some("thinking") => {
+                    let mut step = reasoning_step(&own(index), block["thinking"].as_str(), false);
+                    step.ended = true;
+                    step.append_detail = false;
+                    Some(step)
+                }
+                Some("tool_use") => tool_step(block, true),
+                _ => None,
+            })
+            .collect(),
+        Some("user") => blocks
+            .filter(|(_, block)| block["type"] == "tool_result")
+            .filter_map(|(_, block)| {
+                Some(StepUpdate {
+                    id: block["tool_use_id"].as_str()?.into(),
+                    kind: Kind::ToolCall,
+                    label: String::new(),
+                    detail: (block["is_error"] == true).then(|| "\nReported tool error".into()),
+                    started: false,
+                    ended: true,
+                    append_detail: true,
+                    subagents: None,
+                    parent: None,
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -548,6 +645,8 @@ pub(super) enum ToolKind {
     FileEdit,
     WebSearch,
     WebFetch,
+    /// Starts a subagent.
+    Subagent,
     /// A tool PeerSpec does not classify.
     Other,
 }
@@ -561,6 +660,7 @@ pub(super) fn tool_kind(name: &str) -> ToolKind {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::FileEdit,
         "WebSearch" => ToolKind::WebSearch,
         "WebFetch" => ToolKind::WebFetch,
+        SUBAGENT_CALL | SUBAGENT_TOOL => ToolKind::Subagent,
         _ => ToolKind::Other,
     }
 }
@@ -605,6 +705,14 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
             input["url"].as_str().unwrap_or(name),
             input["url"].as_str().map(str::to_owned),
         ),
+        ToolKind::Subagent => {
+            return Some(StepUpdate::subagent(
+                id,
+                input["description"].as_str().unwrap_or_default(),
+                Some(RunSubagentStatus::Running),
+                started,
+            ));
+        }
         ToolKind::Other if visual.is_some() => (
             Kind::ViewedImage,
             visual?.label(input),
@@ -621,6 +729,7 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         ended: false,
         append_detail: false,
         subagents: None,
+        parent: None,
     })
 }
 
@@ -950,6 +1059,7 @@ mod tests {
         let mut report = init();
         report["tools"] = json!([
             "AskUserQuestion",
+            "Task",
             "Edit",
             "Glob",
             "Grep",
@@ -1297,6 +1407,62 @@ mod tests {
         assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
         let nested = json!({"type":"assistant","parent_tool_use_id":"other","message":{"content":[{"type":"tool_use","id":"nested","name":"Read","input":{"file_path":"other.md"}}]}});
         assert_eq!(stream.line(&nested, &expected(), 0).unwrap(), Line::Other);
+    }
+
+    /// The shapes Claude Code 2.1.358 reports for a foreground subagent.
+    #[test]
+    fn a_subagents_messages_are_its_own_work_and_never_the_answer() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        let mut stream = Stream::default();
+        for line in [
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_use","id":"agent","name":"Agent","input":{
+                    "description":"Read the word","subagent_type":"general-purpose","prompt":"PRIVATE PROMPT"}}]}}),
+            json!({"type":"user","uuid":"u1","parent_tool_use_id":"agent","message":{"content":[
+                {"type":"text","text":"PRIVATE PROMPT"}]}}),
+            json!({"type":"assistant","uuid":"u2","parent_tool_use_id":"agent","message":{"content":[
+                {"type":"text","text":"Reading the file."}]}}),
+            json!({"type":"assistant","uuid":"u3","parent_tool_use_id":"agent","message":{"content":[
+                {"type":"tool_use","id":"read","name":"Read","input":{"file_path":"a.txt"}}]}}),
+            json!({"type":"user","uuid":"u4","parent_tool_use_id":"agent","message":{"content":[
+                {"type":"tool_result","tool_use_id":"read","content":"PRIVATE OUTPUT"}]}}),
+            json!({"type":"system","subtype":"task_notification","tool_use_id":"agent",
+                "status":"completed","summary":"The word is **banana**."}),
+            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_result","tool_use_id":"agent","content":"PRIVATE OUTPUT"}]}}),
+        ] {
+            match stream.line(&line, &expected(), 0).unwrap() {
+                Line::WorkSteps(steps) => {
+                    capture.record(&app.core, &fixture.run_id, steps).unwrap();
+                }
+                other => assert_eq!(other, Line::Other),
+            }
+        }
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(
+            (steps[0].kind, steps[0].label.as_str()),
+            (Kind::Subagent, "Read the word")
+        );
+        assert!(steps[0].ended_at.is_some());
+        let child = &steps[0].subagents.as_ref().unwrap()[0];
+        assert_eq!(child.status, Some(RunSubagentStatus::Completed));
+        assert_eq!(
+            child
+                .steps
+                .iter()
+                .map(|step| (step.kind, step.detail.as_deref().unwrap_or(&step.label)))
+                .collect::<Vec<_>>(),
+            [
+                (Kind::Commentary, "Reading the file."),
+                (Kind::FileRead, "a.txt"),
+                (Kind::Commentary, "The word is **banana**.")
+            ]
+        );
+        assert!(child.steps.iter().all(|step| step.ended_at.is_some()));
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
     #[test]

@@ -22,8 +22,8 @@
 //! with `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` added to the user's environment.
 //! The final answer is the `result` line's plain Markdown `result` text; no output schema is
 //! passed (SPEC-026 D1). The [`Grant`] decides the tools and the settings; every turn also names
-//! `AskUserQuestion`, and `WebSearch` and `WebFetch` with allow rules while web access is on
-//! ([`turn_tools`], SPEC-026 D5, D6). The turn admits `AskUserQuestion` through a PreToolUse hook
+//! `AskUserQuestion` and `Task`, and `WebSearch` and `WebFetch` with allow rules while web access
+//! is on ([`turn_tools`], SPEC-026 D5, D6). The turn admits `AskUserQuestion` through a PreToolUse hook
 //! it registers on stdin (`turn`, probe 3). An Ask turn runs in the `default`
 //! permission mode ([`PermissionMode`]): it asks through `--permission-prompt-tool stdio` for
 //! every call no rule allows, and the person decides it as an approval (`agent::approvals`). A turn in
@@ -113,14 +113,24 @@ impl PermissionMode {
 }
 /// The question tool every turn names (SPEC-026 D5).
 pub(in crate::agent) const ASK_USER_QUESTION: &str = "AskUserQuestion";
+/// The tool that starts a subagent, as `--tools` and `system/init` name it. Its calls name it
+/// [`SUBAGENT_CALL`]. A subagent gets the turn's other tools, settings, sandbox and permission
+/// mode, and asks through the same requests (checked with Claude Code 2.1.358).
+pub(in crate::agent) const SUBAGENT_TOOL: &str = "Task";
+/// The name of [`SUBAGENT_TOOL`] in tool calls and hooks.
+pub(in crate::agent) const SUBAGENT_CALL: &str = "Agent";
 /// The web tools a turn names while web access is on (SPEC-026 D6).
 const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 
 /// The exact tools a turn names in `--tools` and `system/init` must report: `grant`'s, the
-/// question tool, and the web tools when `web` is on.
+/// question tool, the subagent tool unless the grant only reads, and the web tools when `web` is
+/// on.
 pub(in crate::agent) fn turn_tools(grant: Grant<'_>, web: bool) -> Vec<&'static str> {
     let mut tools = grant.tools().to_vec();
     tools.push(ASK_USER_QUESTION);
+    if !matches!(grant, Grant::ReadOnly) {
+        tools.push(SUBAGENT_TOOL);
+    }
     if web {
         tools.extend(WEB_TOOLS);
     }
@@ -828,7 +838,7 @@ mod tests {
         assert!(edit.iter().any(|a| a == "--strict-mcp-config"));
         assert_eq!(
             after(&edit, "--tools"),
-            "Read,Grep,Glob,Edit,Write,AskUserQuestion"
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion,Task"
         );
         assert_eq!(
             added(&edit),
@@ -855,7 +865,7 @@ mod tests {
         let scratch_only = argv(Grant::ScratchOnly { scratch });
         assert_eq!(
             after(&scratch_only, "--tools"),
-            "Read,Grep,Glob,Edit,Write,AskUserQuestion"
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion,Task"
         );
         assert_eq!(
             settings(&scratch_only),
@@ -948,7 +958,7 @@ mod tests {
         assert_eq!(after(&on, "--permission-mode"), "default");
         assert_eq!(
             after(&on, "--tools"),
-            "Read,Grep,Glob,Edit,Write,AskUserQuestion,WebSearch,WebFetch"
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion,Task,WebSearch,WebFetch"
         );
         assert_eq!(
             settings(&on)["permissions"]["allow"],
@@ -999,7 +1009,7 @@ mod tests {
         assert_eq!(after(&unconfined, "--permission-mode"), "default");
         assert_eq!(
             after(&unconfined, "--tools"),
-            "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion"
+            "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,Task"
         );
         let settings_unconfined = settings(&unconfined);
         assert_eq!(
@@ -1138,7 +1148,7 @@ mod tests {
         assert_eq!(after(&full, "--setting-sources"), "");
         assert_eq!(
             after(&full, "--tools"),
-            "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion"
+            "Read,Grep,Glob,Edit,Write,Bash,AskUserQuestion,Task"
         );
         assert!(full.iter().any(|flag| flag == "--strict-mcp-config"));
         assert!(full.iter().any(|flag| flag == "--disable-slash-commands"));
@@ -1343,7 +1353,7 @@ mod tests {
             "--effort",
             "low",
             "--tools",
-            "Read,Grep,Glob,Edit,Write,AskUserQuestion",
+            "Read,Grep,Glob,Edit,Write,AskUserQuestion,Task",
             "--permission-prompt-tool",
             "stdio",
             "--add-dir",
