@@ -4,13 +4,17 @@ import { Button, Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import { retryCapacityRun } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
+import { workDuration } from "./workLineModel";
 
 /** Shows the core-owned countdown; clicking only wakes the run's pending retry. */
 export function CapacityRetryNotice({
   runId,
+  attempt,
   retry,
 }: {
   runId: string;
+  /** Which automatic retry this is, from 1 (`AgentRun.retry_attempt`). */
+  attempt: number;
   retry: NonNullable<AgentRun["capacity_retry"]>;
 }) {
   const submitting = useRef(false);
@@ -39,7 +43,8 @@ export function CapacityRetryNotice({
       </InlineNotice>
       <div className="agent-capacity-retry-actions">
         <span role={retrying ? "status" : "timer"}>
-          {retrying ? "Retrying…" : `Retrying in ${String(retry.remaining_seconds)}s`}
+          {retrying ? "Retrying…" : `Retrying in ${workDuration(retry.remaining_seconds * 1000)}`}
+          {` · attempt ${String(attempt)}`}
         </span>
         <Button size="small" variant="borderless" disabled={retrying} onClick={() => void retryNow()}>
           <Icon name="refresh" size={12} />

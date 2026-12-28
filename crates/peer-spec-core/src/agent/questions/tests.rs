@@ -59,6 +59,7 @@ impl Fixture {
             provisional_html: None,
             failure_kind: None,
             capacity_retry: None,
+            retry_attempt: 0,
             error: None,
             question_request: Some(AgentQuestionRequest {
                 request_id: "request-1".into(),

@@ -142,10 +142,6 @@ fn record_failure(
     run.context_refused |= matches!(error, WorkbenchError::ContextRefused(_));
 }
 
-/// How long an automatic retry of a failed turn waits before it starts (`retries`), unless the
-/// person chooses Retry now.
-const AUTOMATIC_RETRY_DELAY: Duration = Duration::from_secs(5);
-
 /// The countdown of a run that retries the action of a failed run on its own (`retries`): the
 /// failed run's error and the seconds left show as the run's [`CapacityRetry`] before its turn
 /// starts. Nothing for any other run. Errors: a stop during the countdown, storage errors.
@@ -154,27 +150,38 @@ fn automatic_retry_countdown(
     run: &mut AgentRun,
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
-    let Some(reason) = super::retries::automatic_retry_reason(&*state.reads()?, &run.run_id)?
+    let Some((reason, previous_attempts)) =
+        super::retries::automatic_retry_reason(&*state.reads()?, &run.run_id)?
     else {
         return Ok(());
     };
-    let waited = wait_for_retry(state, run, stop, reason, AUTOMATIC_RETRY_DELAY);
-    run.capacity_retry = None;
-    waited?;
-    stop.check_now()
+    run.retry_attempt = previous_attempts;
+    wait_for_retry(state, run, stop, reason)
 }
 
-/// Shows the run's retry countdown of `delay` with `message` and waits until it ends or the
-/// person chooses Retry now (`Workbench::retry_capacity_run`, a durable request, so it works from
-/// another window too). The owned worker keeps its reservation and observes a stop throughout.
-/// Settles the run's open steering and questions first, and records that the action used its one
-/// automatic retry.
+/// Counts the run's next retry attempt, shows its countdown ([`super::retries::delay`]) with
+/// `message` and waits until it ends or the person chooses Retry now
+/// (`Workbench::retry_capacity_run`, a durable request, so it works from another window too). The
+/// owned worker keeps its reservation and observes a stop throughout. Settles the run's open
+/// steering and questions first. The countdown is over when this returns, also on a stop.
 pub(super) fn wait_for_retry(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
     stop: &StopCheckpoint,
     message: String,
-    delay: Duration,
+) -> Result<(), WorkbenchError> {
+    run.retry_attempt = run.retry_attempt.saturating_add(1);
+    let waited = count_down(state, run, stop, message);
+    run.capacity_retry = None;
+    waited?;
+    stop.check_now()
+}
+
+fn count_down(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    stop: &StopCheckpoint,
+    message: String,
 ) -> Result<(), WorkbenchError> {
     {
         let guard = state.writer()?;
@@ -184,11 +191,11 @@ pub(super) fn wait_for_retry(
         run.question_request = None;
         run.status = AgentRunStatus::Running;
         transaction.execute(
-            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true'),'$.capacity_retry_requested',json('false')) WHERE id=?1", [&run.run_id],
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_requested',json('false')) WHERE id=?1", [&run.run_id],
         )?;
         transaction.commit()?;
     }
-    let deadline = Instant::now() + delay;
+    let deadline = Instant::now() + super::retries::delay(run.retry_attempt);
     loop {
         stop.check()?;
         let remaining = deadline.saturating_duration_since(Instant::now());

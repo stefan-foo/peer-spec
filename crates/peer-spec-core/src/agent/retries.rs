@@ -1,6 +1,6 @@
 //! Running the action of a failed run again, owned by the core: the person's Retry
-//! ([`Workbench::retry_failed_run`]) and the one automatic retry of a turn that failed for a
-//! passing reason before any output ([`Workbench::start_automatic_retry`]).
+//! ([`Workbench::retry_failed_run`]) and the automatic retry of a turn that failed for a passing
+//! reason before any output ([`Workbench::start_automatic_retry`]).
 //!
 //! - **Turn.** A retry is a new run of the failed run's action (its triggering message and
 //!   intent) with the failed run's model, admitted through [`Workbench::admit_turn`] at the
@@ -16,11 +16,16 @@
 //!   automatic fixes and before follow-ups (`follow_ups`), when the failure kind retries
 //!   ([`RunFailureKind::retries_automatically`]; a refused context is retried at once, in a new
 //!   context, without the countdown), the run was not stopped, produced no text, no
-//!   work steps and no questions, is neither an ask beside the turn nor a queued editing job, its
-//!   action has not used its one automatic retry (a Codex capacity retry counts), no follow-up or
-//!   queued job of the person waits (it is delivered instead, its turn carrying the unanswered
-//!   message, or held when the failed run already followed a failure), and no newer run exists. The retry run records `automatic_retry_of` and the used allowance in its snapshot
-//!   (run evidence) and counts down before its turn (`runner`).
+//!   work steps and no questions, is neither an ask beside the turn nor a queued editing job, no
+//!   follow-up or queued job of the person waits (it is delivered instead, its turn carrying the
+//!   unanswered message, or held when the failed run already followed a failure), and no newer run
+//!   exists. The retry run records `automatic_retry_of` in its snapshot (run evidence) and counts
+//!   down before its turn (`runner`).
+//! - **How often.** A passing failure is retried until it passes, the failure changes or the person
+//!   stops it, each attempt after a longer [`delay`]; a follow-up sent meanwhile waits for the
+//!   retries instead of ending them. A turn without an answer and a refused context use the
+//!   action's one retry (`capacity_retry_used`). Codex repeats a passing failure it confirmed
+//!   inside the run (`providers::codex::session`), on the same schedule and count.
 //!
 //! Depends on `capture` for the repeated request, `submission` for admission and `follow_ups` for
 //! the waiting person's messages.
@@ -31,10 +36,25 @@ use super::{
 };
 use crate::{Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::time::Duration;
 
 /// The snapshot key naming the failed run whose action a run retries on its own; kept by every
 /// snapshot save (`persistence::RECORDED_KEYS`).
 pub(super) const AUTOMATIC_RETRY_KEY: &str = "$.automatic_retry_of";
+
+/// How long the first automatic retry waits, unless the person chooses Retry now.
+const FIRST_DELAY: Duration = Duration::from_secs(5);
+/// The longest an automatic retry waits.
+const LONGEST_DELAY: Duration = Duration::from_secs(120);
+
+/// How long automatic retry `attempt` (from 1) waits: twice as long as the one before it, up to
+/// [`LONGEST_DELAY`].
+pub(super) fn delay(attempt: u32) -> Duration {
+    let doublings = attempt.saturating_sub(1).min(u32::BITS - 1);
+    FIRST_DELAY
+        .saturating_mul(1 << doublings)
+        .min(LONGEST_DELAY)
+}
 
 /// What a retry acts on, read from the failed run's admission.
 struct Origin {
@@ -100,7 +120,7 @@ impl Workbench {
             .ok_or_else(|| WorkbenchError::Storage("The retried run was not retained.".into()))
     }
 
-    /// Starts the one automatic retry of the failed run `run_id` when it qualifies (see the module
+    /// Starts the automatic retry of the failed run `run_id` when it qualifies (see the module
     /// documentation); called by its worker while it settles the discussion, before follow-ups.
     /// Returns whether a retry was admitted; a refusal is the caller's to log, and the failure
     /// then stays for the person.
@@ -229,17 +249,21 @@ fn editing_job(connection: &Connection, run_id: &str) -> Result<bool, WorkbenchE
     )?)
 }
 
-/// Records the origin and consumes the action's single retry in the admission transaction.
+/// Records the origin in the admission transaction, and that the action's single retry is used
+/// when the failure gets only one.
 pub(super) fn record_automatic_retry(
     connection: &Connection,
     retry_id: &str,
     run_id: &str,
 ) -> Result<(), WorkbenchError> {
+    let once = !persistence::load(connection, run_id)?
+        .and_then(|failed| failed.failure_kind)
+        .is_some_and(RunFailureKind::retries_until_it_passes);
     connection.execute(
         &format!(
-            "UPDATE agent_runs SET snapshot=json_set(snapshot,'{AUTOMATIC_RETRY_KEY}',?2,'$.capacity_retry_used',json('true')) WHERE id=?1"
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'{AUTOMATIC_RETRY_KEY}',?2,'$.capacity_retry_used',json(?3)) WHERE id=?1"
         ),
-        params![retry_id, run_id],
+        params![retry_id, run_id, if once { "true" } else { "false" }],
     )?;
     Ok(())
 }
@@ -259,8 +283,9 @@ fn retries_automatically(state: &WriterSection<'_>, run_id: &str) -> Result<bool
     can_repeat_action(connection, &run)
 }
 
-/// Shared by direct turns and the queue. Never replay a superseded action, an action
-/// that produced output, or one that has already used its automatic retry.
+/// Shared by direct turns and the queue. Never replay a superseded action, an action that produced
+/// output, or one that has already used its single retry. Once retries of a passing failure began,
+/// a follow-up waits for them like for any turn.
 pub(super) fn can_repeat_action(
     connection: &Connection,
     run: &AgentRun,
@@ -272,45 +297,53 @@ pub(super) fn can_repeat_action(
     {
         return Ok(false);
     }
+    let until_it_passes = run
+        .failure_kind
+        .is_some_and(RunFailureKind::retries_until_it_passes);
     let quiet: bool = connection.query_row(
         &format!(
             "SELECT COALESCE(json_array_length(json_extract(r.snapshot,'$.work_steps')),0)=0
                  AND NOT EXISTS(SELECT 1 FROM agent_question_drafts q WHERE q.run_id=r.id)
-                 AND NOT EXISTS(SELECT 1 FROM agent_runs used
+                 AND (?2 OR NOT EXISTS(SELECT 1 FROM agent_runs used
                      JOIN agent_admissions a ON a.run_id=used.id
                      JOIN agent_admissions current ON current.run_id=r.id
                      WHERE used.conversation_id=r.conversation_id
                        AND json_extract(used.snapshot,'$.capacity_retry_used')=1
                        AND json_extract(a.input,'$.manifest.action.trigger_message_id')=json_extract(current.input,'$.manifest.action.trigger_message_id')
-                       AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent'))
-                 AND NOT EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=r.conversation_id AND {waiting})
+                       AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent')))
+                 AND (?3 OR NOT EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=r.conversation_id AND {waiting}))
                  AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=r.conversation_id AND j.state IN('Queued','NeedsResubmission'))
                  AND NOT EXISTS(SELECT 1 FROM agent_runs newer WHERE newer.conversation_id=r.conversation_id AND newer.ordinal>r.ordinal)
              FROM agent_runs r WHERE r.id=?1",
             waiting = super::follow_ups::WAITING_FOLLOW_UP
         ),
-        [run_id],
+        params![
+            run_id,
+            until_it_passes,
+            until_it_passes && run.retry_attempt > 0
+        ],
         |row| row.get(0),
     )?;
     Ok(quiet)
 }
 
-/// The error of the failed run that `run_id` retries on its own, which its countdown shows;
-/// `None` for a run that is no automatic retry, and for the retry of a refused context, which
+/// The error of the failed run that `run_id` retries on its own, which its countdown shows, and
+/// how many retries the action had before; `None` for a run that is no automatic retry, and for the retry of a refused context, which
 /// starts at once in its new context: nothing passes by waiting.
 pub(super) fn automatic_retry_reason(
     connection: &Connection,
     run_id: &str,
-) -> Result<Option<String>, WorkbenchError> {
+) -> Result<Option<(String, u32)>, WorkbenchError> {
     Ok(connection
         .query_row(
             &format!(
-                "SELECT COALESCE(json_extract(origin.snapshot,'$.error'),'The previous attempt failed.')
+                "SELECT COALESCE(json_extract(origin.snapshot,'$.error'),'The previous attempt failed.'),
+                     COALESCE(json_extract(origin.snapshot,'$.retry_attempt'),0)
                  FROM agent_runs r JOIN agent_runs origin ON origin.id=json_extract(r.snapshot,'{AUTOMATIC_RETRY_KEY}')
                  WHERE r.id=?1 AND NOT COALESCE(json_extract(origin.snapshot,'$.context_refused'),0)"
             ),
             [run_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?)
 }

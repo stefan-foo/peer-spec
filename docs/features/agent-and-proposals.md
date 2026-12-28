@@ -45,11 +45,23 @@ In the desktop app (SPEC-014 D12) the app starts one model discovery when it ope
 
 ## Model capacity and retry
 
-When Codex reports that the selected model is at capacity, the discussion shows its error message
-and a visible **Retrying in 10s** countdown. PeerSpec makes one retry when the countdown ends.
-**Retry now** is available during the countdown and uses that same retry immediately. Stop cancels
-the pending retry. If the retry fails, the failure stays visible and further attempts require the
-existing manual **Retry** action. Changing discussions does not restart the countdown.
+When a turn fails for a reason that may pass, PeerSpec tries again on its own until an attempt gets
+through or you stop it. The discussion shows why the last attempt failed, a countdown such as
+**Retrying in 40s · attempt 4**, and **Retrying (attempt 4)** in the transcript until that attempt
+reports its own work. The first retry waits 5 seconds. Each later one waits twice as long, up to two
+minutes. There is no limit on the number of attempts. **Retry now** starts the waiting attempt at
+once and Stop ends the retries. Changing discussions does not restart the countdown, and messages
+you send meanwhile wait for the turn.
+
+**Codex failures that are retried.** These are the model at capacity, a lost connection, an
+overloaded or failing service (HTTP 408 or 5xx) and a rate limit (HTTP 429). Codex first tries to
+restore a lost connection itself, and PeerSpec takes over when it gives up. Codex names no error
+category then, so PeerSpec relies on its earlier report that it was reconnecting. Once Codex confirms
+that the turn ended, PeerSpec sends the request again in the same session, which already holds what
+the failed turn did. This also covers a turn that had shown work and a queued edit, which keeps its
+place in the queue. A used-up allowance, a refused sign-in or request, a full context and an
+unrecognized error are not retried. If the Codex process ends after the message was sent, PeerSpec
+cannot tell whether the turn ran, so that stays a manual **Retry**.
 
 **When a session cannot resume.** If the provider refuses the session before it receives the
 request, Peer Spec tries the same message once in a fresh session, without a countdown.
@@ -64,13 +76,15 @@ Focused checks are `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- queued
 
 **Automatic retry of an interrupted turn (every provider).** A turn that failed before it showed
 anything (no text, no work step, no question) because the provider was interrupted (its process or
-server ended, its backend reported an error, or it ended the turn without answering) is retried once
-on its own: the core admits a new run of the same message and intent, which shows the same
-**Retrying in 5s** countdown with **Retry now** and Stop. This countdown does not apply to
+server ended, its backend reported an error, or it ended the turn without answering) is retried on
+its own: the core admits a new run of the same message and intent, which shows the same countdown
+with **Retry now** and Stop. A passing failure is retried until an attempt gets through, on the
+schedule above, and the attempts are counted across the runs. A turn that ended without answering
+is retried once, because it may have used your allowance. This does not apply to
 an ask beside a running turn, a queued request, a setup failure or a refused session.
-Peer Spec skips the retry if the person stopped the turn,
-the discussion went on (a newer run, a waiting follow-up or a queued request) or the action was
-already retried once. The retry resends the person's words even when the failed turn's context had
+Peer Spec skips the retry if the person stopped the turn or the discussion went on (a newer run, a
+queued request, or a follow-up that was waiting before the first retry). A follow-up sent once the
+retries began waits for them. The retry resends the person's words even when the failed turn's context had
 received them. Each failure carries a typed kind (`failure_kind`: `ProviderSetup`,
 `ContextRefused`, `Transient`, `NoOutput`, `Other`); a turn that ended without answering says
 "‹Provider› ended the turn without answering." and is not counted as delivered, so the next turn
@@ -78,10 +92,10 @@ sends the message again. A backend that rejects the sign-in or the model is a se
 passing one, and points at Settings → Providers: OpenCode listing no model (not signed in, checked in
 the turn's own session or server before any prompt), OpenCode's `ProviderAuthError` and
 model-not-found errors, ACP's `auth_required` error, and Codex's `unauthorized` error or an HTTP 401.
-If Codex takes two minutes to complete its sandbox check (`command/exec`) or five minutes to
-open, resume or fork a discussion, the setup error identifies the timed-out request.
-The message stays in the discussion for manual retry. Check the selected Codex installation's
-sandbox setup before retrying. On Windows a pending system prompt can delay this check. PeerSpec gives
+If Codex takes five minutes to open, resume or fork a discussion, nothing was sent yet and the turn
+is retried like any passing failure. If it takes two minutes to complete its sandbox check
+(`command/exec`), the setup error names that request and the message stays in the discussion for
+manual retry. Check the selected Codex installation's sandbox setup before retrying. On Windows a pending system prompt can delay this check. PeerSpec gives
 the provider one cold-start budget per attempt. Slow startup inside Codex can precede any
 model output, including when Codex loads skills under a filesystem permission profile.
 Run `pwsh scripts/test-core.ps1 -p peer-spec-core deadlines_are_phase_specific` to check the deadlines.
@@ -98,7 +112,8 @@ with "The person's message:", so OpenCode and Claude Code do not take it for one
 commands. Steered messages are introduced the same way. A blank design request is not sent.
 
 Focused core validation: `./scripts/test-core.sh -p peer-spec-core capacity_` (macOS) or
-`pwsh scripts/test-core.ps1 -p peer-spec-core capacity_` (Windows). From `desktop/`, run
+`pwsh scripts/test-core.ps1 -p peer-spec-core capacity_` (Windows), with the filters `retries` and
+`a_connection_codex_could_not_restore` for the schedule and lost connections. From `desktop/`, run
 `npx vitest run src/features/agent/CapacityRetryNotice.test.ts src/features/agent/AgentRunArea.test.ts`.
 
 ## Codex executable discovery
@@ -688,7 +703,7 @@ Focused steering validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib
 While the agent works on a discussion's turn you can keep writing (SPEC-008 D42, `desktop/DESIGN.md` 61). In the desktop app **Enter** and **Send** steer the running turn by default; **Ctrl+Enter** (⌘Return), or Ctrl/Command-clicking Send, queues for the next turn. When steering is unavailable, sending queues instead. Follow-ups belong to the discussion, not to the window: the core keeps them in order across navigation and windows. The discussion's turn is its own run, and in One session also the worker's run of a request it queued (SPEC-016 D22): a message written while the worker edits for this discussion follows that run instead of queueing another request.
 
 - **One row per message.** Every message waits as a follow-up of its own and is posted as its own message and turn; follow-ups never merge, so each pending row shows exactly what will be posted. A discussion keeps at most 20 follow-ups of at most 64 KiB each. With no turn running and nothing waiting, Enter sends as usual.
-- **Delivery.** When the turn completes, the first waiting follow-up is posted as your message and acted on as its mode says (Ask starts a turn; Agent follows the specification's agent mode and may wait in its queue); the others wait for that turn. A turn that failed for a passing reason or without answering (`Transient`, `NoOutput`) delivers the first waiting follow-up as well (it continues the discussion in place of a retry), once per chain of failures: when that follow-up's turn, or an automatic retry, fails too, the remaining follow-ups are held, so a provider that stays down or rate-limited never turns every queued message into a failing turn. Any other failure (the provider is not set up, the agent context refused the turn, or an unrecognised error) holds them, since the next turn would likely fail the same way. When the turn is stopped, fails that way or is interrupted, ends with a question for you, or PeerSpec restarts, waiting follow-ups are held with a **Not sent** badge (the reason is its tooltip) and are never sent automatically; a delivery the core refuses (for example all agent slots busy, an untrusted project or a pending mode change) is held with the refusal.
+- **Delivery.** When the turn completes, the first waiting follow-up is posted as your message and acted on as its mode says (Ask starts a turn; Agent follows the specification's agent mode and may wait in its queue); the others wait for that turn. A turn that failed for a passing reason or without answering (`Transient`, `NoOutput`) delivers the first waiting follow-up as well (it continues the discussion in place of a retry), once per chain of failures: when that follow-up's turn fails too, or automatic retries end in a failure, the remaining follow-ups are held, so a provider that stays down or rate-limited never turns every queued message into a failing turn. Any other failure (the provider is not set up, the agent context refused the turn, or an unrecognised error) holds them, since the next turn would likely fail the same way. When the turn is stopped, fails that way or is interrupted, ends with a question for you, or PeerSpec restarts, waiting follow-ups are held with a **Not sent** badge (the reason is its tooltip) and are never sent automatically; a delivery the core refuses (for example all agent slots busy, an untrusted project or a pending mode change) is held with the refusal.
 - **Actions.** Each follow-up is a row above the composer with **Edit** (takes it back into the composer, after what you typed), **Steer** (on every row, waiting or held, while the turn runs; unavailable with the reason as its tooltip while a stop is under way) or **Send now** (when no turn runs), and **Remove**. **Up** in the empty composer edits the newest one; **Esc** in the empty composer stops the turn.
 - **Steer** (SPEC-016 DD-13a, every provider). It hands that row to the running turn, which takes it at its next step without being interrupted. The row shows **Sending** and cannot be edited, removed or sent again; the message is posted (with the row's identity, at that point of the discussion) only when the agent confirms it took it: Codex's acknowledgement of `turn/steer`, or Claude Code's `started` event for the message. A message Claude Code had not started when the agent began its final answer is cancelled, and a confirmed cancel returns the row to the list, where it starts the next turn as any waiting row does. Once the message was written to the provider the row reads **Sent, waiting for the agent** until it is confirmed; OpenCode confirms a steer only when its loop ends, so that can take the rest of the turn. A delivery that was never confirmed (an unanswered or refused cancel, a start after the turn ended, a stop while sending) holds the row as **Not sent**, with the reason on hover; it is never sent again automatically. A Claude Code session that reports no message lifecycle events takes no messages: Steer is disabled with the core's reason as its tooltip and the row waits for the next turn.
 - **Steer while the turn starts.** A message steered while the provider session is being prepared is kept as **Sending** and handed to the turn as soon as its provider session is ready; a session that takes no messages returns it to the list, where it waits for the next turn.

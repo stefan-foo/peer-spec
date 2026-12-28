@@ -916,6 +916,24 @@ describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
       '<span class="visually-hidden" role="status">The agent is fixing problems (attempt 2 of 3)</span>',
     );
     expect(fixing).not.toContain("Cooking…");
+    // An automatic retry says which attempt it is, without a clock, until it reports work of its own.
+    const retry = (reported: typeof steps | null, countingDown: boolean) =>
+      transcriptMarkup([message({})], new Map(), new Map(), false, {
+        working: {
+          runId: "run-1",
+          work: workLineModel("Running", reported, 0, "", null, null, null, null, {
+            attempt: 11,
+            countingDown,
+          }),
+        },
+      });
+    for (const retrying of [retry(null, true), retry(null, false), retry(steps, true)]) {
+      expect(retrying).toContain('<span class="discussion-work-label">Retrying (attempt 11)</span>');
+      expect(retrying).toContain('role="status">Retrying the agent’s turn (attempt 11)</span>');
+      expect(retrying).not.toContain("Cooking…");
+      expect(retrying).not.toContain("discussion-work-clock");
+    }
+    expect(retry(steps, false)).toContain("Cooking…");
     // A turn that waits for the person's answer or approval says so and runs no clock.
     const waiting = transcriptMarkup([message({})], new Map(), new Map(), false, {
       working: {

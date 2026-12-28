@@ -777,8 +777,8 @@ impl Workbench {
                 format_args!("no automatic fix followed run {run_id} ({})", error.code()),
             );
         }
-        // A turn that failed for a passing reason before any output runs again once on its own
-        // (`retries`) unless a follow-up waits; a retry that starts holds the turn, so the
+        // A turn that failed for a passing reason before any output runs again on its own
+        // (`retries`) unless a follow-up already waited; a retry that starts holds the turn, so the
         // follow-ups wait for it below.
         if let Err(error) = self.start_automatic_retry(run_id, stopped) {
             crate::diagnostics_log::warning(

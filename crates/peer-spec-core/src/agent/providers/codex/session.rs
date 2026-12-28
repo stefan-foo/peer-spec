@@ -29,10 +29,14 @@ use std::time::{Duration, Instant};
 /// Live run snapshots are persisted at most this often while only the preview changes; status
 /// and question transitions are persisted at once.
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
-/// How long a confirmed capacity refusal waits before its one automatic retry.
-const CAPACITY_RETRY_DELAY: Duration = Duration::from_secs(10);
 
 /// Routes turn events and independent request acknowledgements on one owned transport.
+///
+/// A turn that Codex confirmed as failed for a passing reason (the model at capacity, a lost
+/// connection, an overloaded or rate-limited service) is sent again on the same thread after a
+/// countdown, until one gets through, the failure changes or the person stops it. The thread
+/// holds what the failed turn did, as for the person's own Retry. A failure without that
+/// confirmation is never sent again here, because the first turn may still run.
 ///
 /// On failure the run's preview is brought up to date (not persisted), so the caller's terminal
 /// snapshot retains the latest provisional text.
@@ -47,42 +51,37 @@ pub(in crate::agent) fn drive_turn(
     start_id: u64,
     mut start_params: Value,
 ) -> Result<(output::FinalOutput, Transport), WorkbenchError> {
-    let may_retry = capacity_retry_available(state, run)?;
     run.status = AgentRunStatus::Running;
     let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
     let mut result = session.drive(state, run, capture, stop, commands);
-    if result.is_err() && may_retry && session.capacity_confirmed {
-        if let Some(message) = session.capacity_message.clone() {
-            session.decode_preview(run);
-            session.work_steps.flush(state, &run.run_id)?;
-            session.context_usage.flush(state, &run.run_id);
-            let retry = crate::agent::runner::wait_for_retry(
-                state,
-                run,
-                stop,
-                message,
-                CAPACITY_RETRY_DELAY,
-            );
-            run.capacity_retry = None;
-            retry?;
-            stop.check_now()?;
-            persist(state, run)?;
-            // The previous provider turn is confirmed terminal. A new session owns the new
-            // turn identity; old notifications cannot become output of this attempt.
-            let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
-            {
-                let guard = state.writer()?;
-                continuity::pending(&guard.store.connection, run)?;
-            }
-            start_params["clientUserMessageId"] = json!(uuid::Uuid::new_v4().to_string());
-            let start_id = session
-                .transport
-                .begin_request("turn/start", start_params)?;
-            session = TurnSession::new(session.transport, session.thread_id, start_id, work_steps);
-            result = session.drive(state, run, capture, stop, commands);
+    while result.is_err()
+        && session.failure_confirmed
+        && let Some(message) = session.passing_failure.clone()
+    {
+        session.decode_preview(run);
+        session.work_steps.flush(state, &run.run_id)?;
+        session.context_usage.flush(state, &run.run_id);
+        crate::agent::runner::wait_for_retry(state, run, stop, message.clone())?;
+        persist(state, run)?;
+        if !session.transport.running() {
+            // Nothing was sent again, so the discussion's next retry may start a new process.
+            return Err(passing(&message));
         }
+        // The previous provider turn is confirmed terminal. A new session owns the new
+        // turn identity; old notifications cannot become output of this attempt.
+        let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
+        {
+            let guard = state.writer()?;
+            continuity::pending(&guard.store.connection, run)?;
+        }
+        start_params["clientUserMessageId"] = json!(uuid::Uuid::new_v4().to_string());
+        let start_id = session
+            .transport
+            .begin_request("turn/start", start_params.clone())?;
+        session = TurnSession::new(session.transport, session.thread_id, start_id, work_steps);
+        result = session.drive(state, run, capture, stop, commands);
     }
     if result.is_err() {
         // Completed commentary is in the work steps; the partial answer is the rest (SPEC-034 D5).
@@ -93,12 +92,9 @@ pub(in crate::agent) fn drive_turn(
     result.map(|answer| (answer, session.transport))
 }
 
-/// One automatic allowance belongs to the original action, including later manual admissions.
-fn capacity_retry_available(state: &CoreState, run: &AgentRun) -> Result<bool, WorkbenchError> {
-    Ok(!state.reads()?.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_runs r JOIN agent_admissions a ON a.run_id=r.id JOIN agent_admissions current ON current.run_id=?2 WHERE r.conversation_id=?1 AND json_extract(r.snapshot,'$.capacity_retry_used')=1 AND json_extract(a.input,'$.manifest.action.trigger_message_id')=json_extract(current.input,'$.manifest.action.trigger_message_id') AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent'))",
-        rusqlite::params![run.conversation_id, run.run_id], |row| row.get::<_, bool>(0),
-    )?)
+/// The failure of a turn whose reason may pass, with the `message` its retry countdown shows.
+fn passing(message: &str) -> WorkbenchError {
+    turn_failure(crate::TurnFailureKind::Transient, message)
 }
 
 /// The outcome of taking one provider frame.
@@ -165,9 +161,13 @@ struct TurnSession {
     completed_async_items: HashSet<String>,
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
-    capacity_message: Option<String>,
-    capacity_confirmed: bool,
-    capacity_terminal_deadline: Option<Instant>,
+    /// Why the turn failed, when the reason may pass; it ends once Codex confirms the failure.
+    passing_failure: Option<String>,
+    /// Codex confirmed that the turn ended, or refused it, for `passing_failure`.
+    failure_confirmed: bool,
+    failure_terminal_deadline: Option<Instant>,
+    /// Codex reported a lost connection it was restoring, and completed no item since.
+    reconnecting: bool,
     output: OutputStream,
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
@@ -235,9 +235,10 @@ impl TurnSession {
             completed_async_items: HashSet::new(),
             pending_async_answers: HashMap::new(),
             terminal_received: false,
-            capacity_message: None,
-            capacity_confirmed: false,
-            capacity_terminal_deadline: None,
+            passing_failure: None,
+            failure_confirmed: false,
+            failure_terminal_deadline: None,
+            reconnecting: false,
             output: OutputStream::default(),
             work_steps,
             context_usage: crate::agent::usage::TurnContextUsage::new(),
@@ -576,13 +577,13 @@ impl TurnSession {
         run: &AgentRun,
     ) -> Result<(), WorkbenchError> {
         if self
-            .capacity_terminal_deadline
+            .failure_terminal_deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             return Err(unavailable(
-                self.capacity_message
+                self.passing_failure
                     .as_deref()
-                    .unwrap_or("ChatGPT model is at capacity."),
+                    .unwrap_or("ChatGPT did not confirm that the failed turn ended."),
             ));
         }
         if self.start_timed_out() {
@@ -667,9 +668,9 @@ impl TurnSession {
         {
             return Ok(None);
         }
-        if let Some(message) = &self.capacity_message {
-            self.capacity_confirmed = true;
-            return Err(unavailable(message));
+        if let Some(message) = &self.passing_failure {
+            self.failure_confirmed = true;
+            return Err(passing(message));
         }
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
@@ -763,8 +764,8 @@ impl TurnSession {
         state: &Arc<CoreState>,
         run: &mut AgentRun,
     ) -> Result<output::FinalOutput, WorkbenchError> {
-        if let Some(message) = &self.capacity_message {
-            return Err(unavailable(message));
+        if let Some(message) = &self.passing_failure {
+            return Err(passing(message));
         }
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
@@ -843,12 +844,13 @@ impl TurnSession {
         if let Some(error) = &frame.error {
             let guard = state.writer()?;
             continuity::clear_pending(&guard.store.connection, run)?;
-            if let Some(message) = transport::capacity_message(error)
-                .or_else(|| transport::capacity_message(&error["data"]))
+            if let Some(message) = self
+                .passing_message(error)
+                .or_else(|| self.passing_message(&error["data"]))
             {
-                self.capacity_message = Some(message.clone());
-                self.capacity_confirmed = true;
-                return Err(unavailable(&message));
+                self.passing_failure = Some(message.clone());
+                self.failure_confirmed = true;
+                return Err(passing(&message));
             }
             return Err(transport::classified(
                 run,
@@ -1163,7 +1165,10 @@ impl TurnSession {
                 self.output.delta(id, delta)?;
                 self.refresh_preview(run);
             }
-            "item/completed" => self.complete_item(state, run, &params["item"])?,
+            "item/completed" => {
+                self.reconnecting = false;
+                self.complete_item(state, run, &params["item"])?;
+            }
             // An invalid report is dropped; the previous observation stays (SPEC-012 D5).
             "thread/tokenUsage/updated" => {
                 if let Some(report) = super::usage::report(params) {
@@ -1175,11 +1180,12 @@ impl TurnSession {
                     .as_str()
                     .ok_or_else(|| unavailable("Provider terminal status is missing."))?;
                 if status == "failed" {
-                    self.capacity_message = transport::capacity_message(&params["turn"]["error"])
-                        .or_else(|| self.capacity_message.take());
-                    if self.capacity_message.is_some() {
+                    self.passing_failure = self
+                        .passing_message(&params["turn"]["error"])
+                        .or_else(|| self.passing_failure.take());
+                    if self.passing_failure.is_some() {
                         self.terminal_received = true;
-                        self.capacity_terminal_deadline = None;
+                        self.failure_terminal_deadline = None;
                         return Ok(());
                     }
                 }
@@ -1199,10 +1205,9 @@ impl TurnSession {
                 self.terminal_received = true;
             }
             "error" if params["willRetry"] != true => {
-                if let Some(message) = transport::capacity_message(&params["error"]) {
-                    self.capacity_message = Some(message);
-                    self.capacity_terminal_deadline =
-                        Some(Instant::now() + Duration::from_secs(30));
+                if let Some(message) = self.passing_message(&params["error"]) {
+                    self.passing_failure = Some(message);
+                    self.failure_terminal_deadline = Some(Instant::now() + Duration::from_secs(30));
                     return Ok(());
                 }
                 return Err(transport::classified(
@@ -1214,10 +1219,27 @@ impl TurnSession {
                     &params["error"],
                 ));
             }
-            // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
+            // Codex owns this retry and its backoff. Do not resubmit input or fail the conversation.
+            "error" => self.reconnecting |= transport::may_pass(&params["error"]),
             _ => {}
         }
         Ok(())
+    }
+
+    /// What to tell the person about the failure `error` when its reason may pass: Codex's own
+    /// words for a model at capacity, else the guidance for its category. Codex names no category
+    /// when it gives up on a stream it was reconnecting, so its earlier report of that decides.
+    fn passing_message(&self, error: &Value) -> Option<String> {
+        if let Some(message) = transport::capacity_message(error) {
+            return Some(message);
+        }
+        let reconnection_failed =
+            self.reconnecting && !error.is_null() && transport::uncategorized(error);
+        (reconnection_failed || transport::may_pass(error)).then(|| {
+            transport::error_guidance(error)
+                .unwrap_or(transport::CONNECTION_LOST)
+                .to_owned()
+        })
     }
 
     fn complete_item(
@@ -1347,60 +1369,6 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
-
-    #[test]
-    fn capacity_retry_budget_follows_manual_admissions_of_the_same_action() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let original = app.agent_run(&fixture.run_id).unwrap();
-        let admission = |run: &AgentRun, message: &str, intent: &str| {
-            let input =
-                json!({"manifest":{"action":{"trigger_message_id":message,"intent":intent}}})
-                    .to_string();
-            let guard = app.writer().unwrap();
-            guard
-                .store
-                .connection
-                .execute(
-                    "INSERT OR REPLACE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
-                    rusqlite::params![run.run_id, input, crate::files::digest(input.as_bytes())],
-                )
-                .unwrap();
-        };
-        admission(&original, "first-message", "RequestEdit");
-        assert!(capacity_retry_available(&app.core, &original).unwrap());
-        app.writer().unwrap().store.connection.execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.capacity_retry_used',json('true')) WHERE id=?1",[&original.run_id]).unwrap();
-        let mut manual = original.clone();
-        manual.run_id = uuid::Uuid::new_v4().to_string();
-        app.writer()
-            .unwrap()
-            .store
-            .connection
-            .execute(
-                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-                rusqlite::params![
-                    manual.run_id,
-                    manual.conversation_id,
-                    serde_json::to_string(&manual).unwrap()
-                ],
-            )
-            .unwrap();
-        admission(&manual, "first-message", "RequestEdit");
-        assert!(
-            !capacity_retry_available(&app.core, &manual).unwrap(),
-            "manual retries must not rearm the countdown"
-        );
-        admission(&manual, "next-message", "RequestEdit");
-        assert!(
-            capacity_retry_available(&app.core, &manual).unwrap(),
-            "a new message has its own allowance"
-        );
-        admission(&manual, "first-message", "Answer");
-        assert!(
-            capacity_retry_available(&app.core, &manual).unwrap(),
-            "a different action has its own allowance"
-        );
-    }
 
     #[test]
     fn subagent_evidence_only_accepts_the_owned_thread_and_turn() {

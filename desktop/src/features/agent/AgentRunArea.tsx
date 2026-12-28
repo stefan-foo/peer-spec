@@ -69,7 +69,12 @@ export function AgentRunArea({
         </div>
       )}
       {shown?.capacity_retry != null && (
-        <CapacityRetryNotice key={shown.run_id} runId={shown.run_id} retry={shown.capacity_retry} />
+        <CapacityRetryNotice
+          key={`${shown.run_id}-${String(shown.retry_attempt)}`}
+          runId={shown.run_id}
+          attempt={shown.retry_attempt ?? 1}
+          retry={shown.capacity_retry}
+        />
       )}
       {shown !== null && (
         <>

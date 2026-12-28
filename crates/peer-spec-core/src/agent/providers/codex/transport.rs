@@ -161,6 +161,11 @@ impl Transport {
         self.trace = super::diagnostics::StartupTrace::disabled();
     }
 
+    /// Whether the provider process still runs, so a request can reach it.
+    pub(super) fn running(&mut self) -> bool {
+        matches!(self.process.tree.child_mut().try_wait(), Ok(None))
+    }
+
     /// Late status notifications are harmless. Unexpected traffic, requests or
     /// a dead pipe require a fresh connection before another message is sent.
     pub(super) fn idle(&mut self) -> bool {
@@ -169,7 +174,7 @@ impl Transport {
             .as_ref()
             .is_some_and(HashSet::is_empty)
             || !self.held.is_empty()
-            || !matches!(self.process.tree.child_mut().try_wait(), Ok(None))
+            || !self.running()
         {
             return false;
         }
@@ -400,10 +405,14 @@ impl Transport {
             )));
         }
         if matches!(method, "thread/start" | "thread/resume" | "thread/fork") {
-            return Err(WorkbenchError::ProviderSetupRequired(format!(
-                "Codex timed out opening the session ({method}) after {} seconds, before the new turn was sent. Check the Codex installation in Settings → Providers, then retry.",
-                timeout.as_secs()
-            )));
+            // Nothing was sent to the agent yet, so another attempt cannot repeat work.
+            return Err(crate::agent::turn_failure(
+                crate::TurnFailureKind::Transient,
+                &format!(
+                    "Codex timed out opening the session ({method}) after {} seconds, before the new turn was sent. If this repeats, check the Codex installation in Settings → Providers.",
+                    timeout.as_secs()
+                ),
+            ));
         }
         Err(crate::agent::turn_failure(
             crate::TurnFailureKind::Transient,
@@ -530,6 +539,10 @@ pub(super) fn capacity_message(error: &Value) -> Option<String> {
     (lower.contains("model") && lower.contains("at capacity")).then(|| message.to_owned())
 }
 
+/// The guidance for a connection that ended without an HTTP status that says more.
+pub(super) const CONNECTION_LOST: &str =
+    "ChatGPT lost its connection before the turn completed. Check your connection, then try again.";
+
 /// The connection categories of `codexErrorInfo` that carry the HTTP status of the failure.
 const CONNECTION_CATEGORIES: [&str; 4] = [
     "httpConnectionFailed",
@@ -549,6 +562,34 @@ pub(super) fn authentication_failed(error: &Value) -> bool {
                 .iter()
                 .any(|category| info[*category]["httpStatusCode"].as_u64() == Some(401))
     })
+}
+
+/// Whether `error` says the request failed for a reason that may pass: the connection was lost,
+/// or the service was overloaded, failing or rate limited. An exhausted allowance, a refused
+/// access or request and an unknown category are not: the next attempt would fail the same way.
+pub(super) fn may_pass(error: &Value) -> bool {
+    let info = &error["codexErrorInfo"];
+    if let Some(category) = info.as_str() {
+        return matches!(
+            category,
+            "serverOverloaded" | "internalServerError" | "flexUnavailable" | "rateLimitExceeded"
+        );
+    }
+    CONNECTION_CATEGORIES
+        .iter()
+        .filter_map(|category| info.get(category).and_then(Value::as_object))
+        .any(
+            |detail| match detail.get("httpStatusCode").and_then(Value::as_u64) {
+                None => true,
+                Some(status) => matches!(status, 408 | 429 | 500..=599),
+            },
+        )
+}
+
+/// Whether `error` names no category. Codex reports a stream it could not reconnect this way.
+pub(super) fn uncategorized(error: &Value) -> bool {
+    let info = &error["codexErrorInfo"];
+    info.is_null() || info == "other"
 }
 
 /// A full native session cannot take the next discussion turn. The failed action may already
@@ -614,9 +655,7 @@ pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
                     "ChatGPT is rate limited. Check your account limits and wait before trying again."
                 }
                 Some(500..=599) => "The ChatGPT service is temporarily unavailable. Try again later.",
-                _ => {
-                    "ChatGPT lost its connection before the turn completed. Check your connection, then try again."
-                }
+                _ => CONNECTION_LOST,
             });
         }
     }
@@ -804,6 +843,27 @@ mod tests {
             assert_eq!(code == "turn_provider_setup", signed_out, "{error}: {code}");
         }
         assert!(!run.context_refused);
+        let status = |status: Value| json!({"httpConnectionFailed":{"httpStatusCode":status}});
+        for (info, passes) in [
+            (json!("serverOverloaded"), true),
+            (json!("internalServerError"), true),
+            (json!("rateLimitExceeded"), true),
+            (status(Value::Null), true),
+            (status(json!(429)), true),
+            (status(json!(503)), true),
+            (status(json!(401)), false),
+            (status(json!(403)), false),
+            (json!("unauthorized"), false),
+            (json!("usageLimitExceeded"), false),
+            (json!("sessionBudgetExceeded"), false),
+            (json!("contextWindowExceeded"), false),
+            (json!("badRequest"), false),
+            (json!("sandboxError"), false),
+            (json!("other"), false),
+            (Value::Null, false),
+        ] {
+            assert_eq!(may_pass(&json!({"codexErrorInfo":info})), passes, "{info}");
+        }
         let overflow = json!({"code":-32000,"data":{"codexErrorInfo":"contextWindowExceeded"}});
         let failure = classified(&mut run, rpc_rejection("turn/start", &overflow), &overflow);
         assert!(run.context_refused);
@@ -1000,9 +1060,9 @@ mod tests {
         for (method, kind) in [
             ("initialize", crate::agent::RunFailureKind::Transient),
             ("command/exec", crate::agent::RunFailureKind::ProviderSetup),
-            ("thread/start", crate::agent::RunFailureKind::ProviderSetup),
-            ("thread/resume", crate::agent::RunFailureKind::ProviderSetup),
-            ("thread/fork", crate::agent::RunFailureKind::ProviderSetup),
+            ("thread/start", crate::agent::RunFailureKind::Transient),
+            ("thread/resume", crate::agent::RunFailureKind::Transient),
+            ("thread/fork", crate::agent::RunFailureKind::Transient),
         ] {
             let provider = DelayedProvider::new(31);
             let mut transport = provider.spawn(&Cancellation::new());
@@ -1011,7 +1071,7 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains(method));
             assert_eq!(crate::agent::RunFailureKind::of(&error), kind);
-            assert_eq!(kind.retries_automatically(), method == "initialize");
+            assert_eq!(kind.retries_automatically(), method != "command/exec");
             assert_eq!(transport.next_id, 3, "timeout must not retry the RPC");
         }
     }

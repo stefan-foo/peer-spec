@@ -790,11 +790,15 @@ pub struct AgentRun {
     /// outcome and in snapshots written before failure kinds.
     #[serde(default)]
     pub failure_kind: Option<RunFailureKind>,
-    /// The one automatic retry of the run's action, counting down: a confirmed Codex capacity
-    /// refusal, or a turn that failed for a passing reason before any output
+    /// The next automatic retry of the run's action, counting down: a passing failure Codex
+    /// confirmed, or a turn that failed for a passing reason before any output
     /// ([`RunFailureKind::retries_automatically`]).
     #[serde(default)]
     pub capacity_retry: Option<CapacityRetry>,
+    /// Which automatic retry of its action the run is waiting for or making, counted from 1 across
+    /// the runs of one chain (`retries`); 0 until a first retry counts down.
+    #[serde(default)]
+    pub retry_attempt: u32,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
     /// Workspace files the turn's derived proposal left out, with the reason (SPEC-016
@@ -867,15 +871,23 @@ impl RunFailureKind {
         }
     }
 
-    /// Whether the core retries the run's action once on its own when it failed before any
-    /// output: a passing failure, a turn that did nothing, or a context that cannot continue (the
-    /// retry's admission replaces that context with a new one that reads the whole discussion,
-    /// as Start new session would), never one that would fail again.
+    /// Whether the core retries the run's action on its own when it failed before any output: a
+    /// passing failure until it passes ([`Self::retries_until_it_passes`]), and once a turn that
+    /// did nothing or a context that cannot continue (the retry's admission replaces that context
+    /// with a new one that reads the whole discussion, as Start new session would). Never a
+    /// failure that would repeat.
     pub(crate) fn retries_automatically(self) -> bool {
         matches!(
             self,
             Self::Transient | Self::NoOutput | Self::ContextRefused
         )
+    }
+
+    /// Whether automatic retries go on, further and further apart, until one gets through or the
+    /// person stops them. A turn that did nothing may have been billed and a context refused twice
+    /// stays refused, so those are retried once.
+    pub(crate) fn retries_until_it_passes(self) -> bool {
+        self == Self::Transient
     }
 
     /// Whether the first waiting follow-up is delivered on its own after a run that failed this

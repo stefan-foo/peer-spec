@@ -234,14 +234,14 @@ function fixedProblems(correction: RunCorrection): string {
 
 /**
  * A running turn's status below its name, identifying the session being prepared and showing
- * "Cooking…" after, or what an automatic fix does ("Fixing problems (attempt 1 of 3)"); "Waiting for
- * you" while a question or approval waits for the person. No clock is invented before a step has
+ * "Cooking…" after, what an automatic fix does ("Fixing problems (attempt 1 of 3)") or which automatic
+ * retry this is ("Retrying (attempt 2)"); "Waiting for you" while a question or approval waits for the person. No clock is invented before a step has
  * begun, and none runs while the turn waits for the person.
  */
 function runningSummary(model: WorkLineModel, preparation: string | null): string {
-  const { startedAt, waiting, fixing } = model;
+  const { startedAt, waiting, fixing, retrying } = model;
   const clock =
-    startedAt === null || waiting
+    startedAt === null || waiting || retrying !== null
       ? ""
       : ` <time class="discussion-work-clock" datetime="${new Date(startedAt).toISOString()}" aria-hidden="true"></time>`;
   const label =
@@ -249,9 +249,11 @@ function runningSummary(model: WorkLineModel, preparation: string | null): strin
       ? `${preparation}…`
       : waiting
         ? "Waiting for you"
-        : fixing === null
-          ? "Cooking…"
-          : `Fixing ${fixedProblems(fixing)}`;
+        : retrying !== null
+          ? `Retrying (attempt ${String(retrying)})`
+          : fixing === null
+            ? "Cooking…"
+            : `Fixing ${fixedProblems(fixing)}`;
   return `<p class="discussion-work-summary"><span class="discussion-work-status"><span class="discussion-work-label">${label}</span>${clock}</span></p>`;
 }
 
@@ -284,9 +286,11 @@ function workMarkup(
     preparation ??
     (model.waiting
       ? "The agent is waiting for you"
-      : model.fixing === null
-        ? "The agent is cooking"
-        : `The agent is fixing ${fixedProblems(model.fixing)}`);
+      : model.retrying !== null
+        ? `Retrying the agent’s turn (attempt ${String(model.retrying)})`
+        : model.fixing === null
+          ? "The agent is cooking"
+          : `The agent is fixing ${fixedProblems(model.fixing)}`);
   const status = model.active
     ? `<span class="visually-hidden" role="status">${doing}</span>`
     : failed

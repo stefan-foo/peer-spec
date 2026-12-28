@@ -112,6 +112,7 @@ impl ProposalFixture {
             provisional_html: None,
             failure_kind: None,
             capacity_retry: None,
+            retry_attempt: 0,
             error: None,
             question_request: None,
             capture: crate::agent::AgentCaptureState::Ready {

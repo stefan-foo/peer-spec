@@ -30,6 +30,11 @@ export interface WorkLineModel {
    */
   fixing: RunCorrection | null;
   /**
+   * The automatic retry an active run is waiting for or starting ("Retrying (attempt 2)"), which the
+   * running line reads until the attempt reports anything of its own; `null` for any other turn.
+   */
+  retrying: number | null;
+  /**
    * The failed state: the run's error once its provider turn ended without a result for a reason other
    * than the person's own Stop or withdrawal (failed or interrupted, {@link isDismissibleFailure}),
    * which the line states as its last row with what the person can do about it; `null` while the run
@@ -178,6 +183,9 @@ function instant(value: string | null): number | null {
  *
  * `correction` is the run's automatic fix (`AgentRun.correction`), if it is one.
  *
+ * `retry` is the run's automatic retry, if it is one: its attempt (`AgentRun.retry_attempt`) and
+ * whether it still counts down.
+ *
  * `error` is the run's error (`AgentRun.error`); a failed or interrupted run that ended with one is the
  * failed state. A stopped run is not a failure whatever its error: it is told by its status
  * (`stopped`).
@@ -196,6 +204,7 @@ export function workLineModel(
   interimHtml: string | null = null,
   correction: RunCorrection | null = null,
   requestedProvider: ProviderKind | null = null,
+  retry: { attempt: number; countingDown: boolean } | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
@@ -260,6 +269,10 @@ export function workLineModel(
     startingProvider: starting ? requestedProvider : null,
     waiting,
     fixing: active ? correction : null,
+    retrying:
+      active && retry !== null && (retry.countingDown || (reported.length === 0 && interimText.trim() === ""))
+        ? retry.attempt
+        : null,
     elapsed: duration,
     startedAt: start,
     failure,

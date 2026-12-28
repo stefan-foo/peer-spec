@@ -10,8 +10,8 @@ vi.mock("../../ipc/agentRuns", () => ({ retryCapacityRun: vi.fn() }));
 
 let view: Mounted | undefined;
 const message = "The selected model is currently at capacity. Please try again later.";
-const notice = (seconds: number) =>
-  h(CapacityRetryNotice, { runId: "run", retry: { message, remaining_seconds: seconds } });
+const notice = (seconds: number, attempt = 1) =>
+  h(CapacityRetryNotice, { runId: "run", attempt, retry: { message, remaining_seconds: seconds } });
 
 afterEach(() => {
   view?.unmount();
@@ -23,10 +23,12 @@ describe("capacity retry notice", () => {
   it("shows the exact error and follows the core countdown without submitting a request", () => {
     view = mount(notice(10));
     expect(view.container.textContent).toContain(message);
-    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 10s");
+    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 10s · attempt 1");
     expect(query(view.container, '[data-severity="information"]').textContent).toContain(message);
     view.rerender(notice(9));
-    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 9s");
+    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 9s · attempt 1");
+    view.rerender(notice(118, 11));
+    expect(query(view.container, '[role="timer"]').textContent).toBe("Retrying in 1m 58s · attempt 11");
     view.rerender(notice(0));
     expect(query(view.container, "button").hasAttribute("disabled")).toBe(true);
     expect(view.container.textContent).toContain("Retrying…");

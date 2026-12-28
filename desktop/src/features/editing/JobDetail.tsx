@@ -108,7 +108,12 @@ export function JobDetail({
       )}
       {failure !== null && <InlineNotice severity={diagnosticSeverity(job.state)}>{failure}</InlineNotice>}
       {job.run.capacity_retry != null && (
-        <CapacityRetryNotice key={job.run.run_id} runId={job.run.run_id} retry={job.run.capacity_retry} />
+        <CapacityRetryNotice
+          key={`${job.run.run_id}-${String(job.run.retry_attempt)}`}
+          runId={job.run.run_id}
+          attempt={job.run.retry_attempt ?? 1}
+          retry={job.run.capacity_retry}
+        />
       )}
       {job.run.provisional_text !== "" && (active || !isProvisionalPlaceholder(job.run.provisional_text)) && (
         <ProvisionalText text={job.run.provisional_text} />

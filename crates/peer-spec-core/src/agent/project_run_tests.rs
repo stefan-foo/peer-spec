@@ -552,6 +552,7 @@ fn startup_recovery_interrupts_an_unowned_project_run() {
         provisional_html: None,
         failure_kind: None,
         capacity_retry: None,
+        retry_attempt: 0,
         error: None,
         question_request: None,
         capture: AgentCaptureState::Pending,

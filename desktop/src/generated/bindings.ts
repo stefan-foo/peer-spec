@@ -372,11 +372,16 @@ export type AgentRun = {
 	 */
 	failure_kind?: RunFailureKind | null,
 	/**
-	 *  The one automatic retry of the run's action, counting down: a confirmed Codex capacity
-	 *  refusal, or a turn that failed for a passing reason before any output
+	 *  The next automatic retry of the run's action, counting down: a passing failure Codex
+	 *  confirmed, or a turn that failed for a passing reason before any output
 	 *  ([`RunFailureKind::retries_automatically`]).
 	 */
 	capacity_retry?: CapacityRetry | null,
+	/**
+	 *  Which automatic retry of its action the run is waiting for or making, counted from 1 across
+	 *  the runs of one chain (`retries`); 0 until a first retry counts down.
+	 */
+	retry_attempt?: number,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
 	/**

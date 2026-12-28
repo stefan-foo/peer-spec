@@ -177,6 +177,9 @@ export function useTranscriptWork(
               ownRun?.provisional_html,
               ownRun?.correction,
               ownRun?.requested_model.provider,
+              ownRun?.retry_attempt
+                ? { attempt: ownRun.retry_attempt, countingDown: ownRun.capacity_retry != null }
+                : null,
             ),
           }
         : null;

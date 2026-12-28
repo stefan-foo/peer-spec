@@ -1575,6 +1575,7 @@ impl Workbench {
             provisional_html: None,
             failure_kind: None,
             capacity_retry: None,
+            retry_attempt: 0,
             error: None,
             question_request: None,
             capture: AgentCaptureState::Pending,
@@ -1775,8 +1776,8 @@ impl Workbench {
         Ok(run)
     }
 
-    /// Consumes the pending capacity countdown now. The owning worker performs the single
-    /// retry; repeated clicks cannot admit another run. A late click is a conflict.
+    /// Ends the pending retry countdown now. The owning worker performs that attempt;
+    /// repeated clicks cannot admit another run. A late click is a conflict.
     pub fn retry_capacity_run(&self, run_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
         let state = self.writer()?;
@@ -1786,7 +1787,7 @@ impl Workbench {
         )?;
         if changed == 0 {
             return Err(WorkbenchError::Conflict(
-                "The capacity retry is no longer waiting.".into(),
+                "The retry is no longer waiting.".into(),
             ));
         }
         persistence::publish_run(&state, run_id)

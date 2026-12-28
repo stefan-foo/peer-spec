@@ -1087,12 +1087,12 @@ fn a_design_picture_is_optional_for_codex_regardless_of_model_image_support() {
 }
 
 #[test]
-fn capacity_retry_runs_once_after_ten_seconds_and_retains_exact_failure() {
+fn capacity_retry_runs_after_its_countdown_and_then_waits_longer() {
     capacity_retry_case("automatic");
 }
 
 #[test]
-fn capacity_retry_now_consumes_countdown_and_does_not_retry_again() {
+fn capacity_retry_now_consumes_only_the_current_countdown() {
     capacity_retry_case("manual");
 }
 
@@ -1190,6 +1190,10 @@ fn async_answers_queued_during_capacity_retry_continue_without_replaying_deliver
         false,
     )
     .unwrap();
+    app.writer().unwrap().store.connection.execute(
+        "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'fixture-owner')",
+        rusqlite::params![run.run_id, run.conversation_id, run.specification_id],
+    ).unwrap();
     continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
     let start = json!({"threadId":thread,"input":[],"clientUserMessageId":run.run_id});
     let rpc = transport
@@ -1458,39 +1462,39 @@ fn capacity_retry_case(mode: &str) {
     let waiting = app.agent_run(&fixture.run_id).unwrap();
     let countdown = waiting.capacity_retry.unwrap();
     assert_eq!(countdown.message, message);
-    assert_eq!(countdown.remaining_seconds, 10);
+    assert_eq!(countdown.remaining_seconds, 5);
+    assert_eq!(waiting.retry_attempt, 1);
     assert_eq!(waiting.status, AgentRunStatus::Running);
     assert!(waiting.question_request.is_none());
     let began = Instant::now();
     match mode {
         "stop" => cancellation.cancel(),
-        "automatic" => {
-            wait_for(|| {
-                app.agent_run(&fixture.run_id)
-                    .unwrap()
-                    .capacity_retry
-                    .is_some_and(|r| r.remaining_seconds < 10)
-            });
-        }
+        "automatic" => {}
         _ => {
             app.retry_capacity_run(&fixture.run_id).unwrap();
             app.retry_capacity_run(&fixture.run_id).unwrap();
         }
+    }
+    if matches!(mode, "automatic" | "manual") {
+        // The failed retry is followed by the next one, which waits twice as long.
+        wait_for(|| {
+            let run = app.agent_run(&fixture.run_id).unwrap();
+            run.retry_attempt == 2 && run.capacity_retry.is_some()
+        });
+        let next = app.agent_run(&fixture.run_id).unwrap();
+        assert_eq!(next.capacity_retry.unwrap().remaining_seconds, 10);
+        cancellation.cancel();
     }
     let (run, outcome) = worker.join().unwrap();
     assert!(run.capacity_retry.is_none());
     if mode == "automatic" {
-        assert!(began.elapsed() >= Duration::from_secs(9));
+        assert!(began.elapsed() >= Duration::from_secs(4));
     } else {
         assert!(began.elapsed() < Duration::from_secs(5));
     }
     match mode {
-        "stop" => assert!(matches!(outcome, Err(crate::WorkbenchError::Cancelled(_)))),
         "success" => assert!(outcome.is_ok(), "{:?}", outcome.err()),
-        _ => {
-            let error = outcome.err().unwrap().to_string();
-            assert!(error.contains(message), "{error}");
-        }
+        _ => assert!(matches!(outcome, Err(crate::WorkbenchError::Cancelled(_)))),
     }
     let frames: Vec<Value> = std::fs::read_to_string(&requests)
         .unwrap()
@@ -1508,5 +1512,133 @@ fn capacity_retry_case(mode: &str) {
             starts[0]["params"]["clientUserMessageId"],
             starts[1]["params"]["clientUserMessageId"]
         );
+    }
+}
+
+/// Codex gives up on a stream it was reconnecting without naming a category. The turn, which had
+/// already shown work, is sent again on the same thread and its answer completes the run. The same
+/// failure without the reconnection, or after an item completed since, is not sent again.
+#[test]
+fn a_connection_codex_could_not_restore_is_retried_on_the_same_thread() {
+    let thread = "fixture-thread";
+    let reconnecting = json!({"emit":{"method":"error","params":{"threadId":thread,"turnId":"first-turn",
+        "willRetry":true,"error":{"message":"Reconnecting... 5/5",
+            "codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}}}});
+    let command = json!({"emit":{"method":"item/completed","params":{"threadId":thread,
+        "turnId":"first-turn","item":{"id":"command","type":"commandExecution",
+            "command":"ls","status":"completed","exitCode":0}}}});
+    for (events, retried) in [
+        (vec![&command, &reconnecting], true),
+        (vec![&reconnecting, &command], false),
+        (vec![&command], false),
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let config = AgentConfiguration {
+            executable_path: "/fixture".into(),
+            model: ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let capture = {
+            let guard = app.writer().unwrap();
+            capture::prepare(
+                &guard,
+                &run.conversation_id,
+                run.captured_message_version,
+                &run.run_id,
+                &config,
+            )
+            .unwrap()
+        };
+        run.capture = AgentCaptureState::Ready {
+            digest: capture.digest.clone(),
+        };
+        capture
+            .write_turn_context(&continuity::Continuation::new_context(), false, true, &[])
+            .unwrap();
+        let first_seen = fixture.root.join("connection-first-seen");
+        let error = json!({"message":"stream disconnected before completion: SECRET",
+            "codexErrorInfo":"other"});
+        let mut first = vec![json!({"respond":{"turn":{"id":"first-turn"}}})];
+        first.extend(events.into_iter().cloned());
+        first.extend([
+            json!({"emit":{"method":"error","params":{"threadId":thread,"turnId":"first-turn",
+                "willRetry":false,"error":error}}}),
+            json!({"emit":{"method":"turn/completed","params":{"threadId":thread,
+                "turn":{"id":"first-turn","status":"failed","error":error}}}}),
+            json!({"touch":first_seen}),
+        ]);
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "connection-provider",
+            &json!({"default":[],"rules":[
+                {"method":"initialize","steps":[{"respond":{}}]},
+                {"method":"turn/start","when":[{"exists":first_seen}],"steps":[
+                    {"respond":{"turn":{"id":"retry-turn"}}},
+                    {"emit":{"method":"item/completed","params":{"threadId":thread,
+                        "turnId":"retry-turn","item":{"id":"final","type":"agentMessage",
+                            "phase":"final_answer","text":"Back online."}}}},
+                    {"emit":{"method":"turn/completed","params":{"threadId":thread,
+                        "turn":{"id":"retry-turn","status":"completed"}}}}
+                ]},
+                {"method":"turn/start","steps":first}
+            ]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let mut transport = Transport::spawn(
+            &executable,
+            &fixture.root,
+            &capture.scratch,
+            &[],
+            &stop,
+            false,
+        )
+        .unwrap();
+        continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+        let params = json!({"threadId":thread,"input":[],"clientUserMessageId":run.run_id});
+        let rpc = transport
+            .begin_request("turn/start", params.clone())
+            .unwrap();
+        let (_sender, receiver) = mpsc::sync_channel(1);
+        let core = app.core.clone();
+        let worker = std::thread::spawn(move || {
+            drive_turn(
+                &core,
+                &mut run,
+                &capture,
+                &stop,
+                &receiver,
+                transport,
+                thread.into(),
+                rpc,
+                params,
+            )
+            .map(|(answer, _)| answer)
+        });
+        if retried {
+            wait_for(|| {
+                app.agent_run(&fixture.run_id)
+                    .unwrap()
+                    .capacity_retry
+                    .is_some()
+            });
+            let waiting = app.agent_run(&fixture.run_id).unwrap();
+            let message = waiting.capacity_retry.unwrap().message;
+            assert!(message.contains("lost its connection"), "{message}");
+            assert!(!message.contains("SECRET"));
+            assert_eq!(waiting.retry_attempt, 1);
+            app.retry_capacity_run(&fixture.run_id).unwrap();
+            let outcome = worker.join().unwrap();
+            assert!(outcome.is_ok(), "{:?}", outcome.err());
+        } else {
+            let failure = worker.join().unwrap().err().unwrap();
+            assert!(!crate::agent::RunFailureKind::of(&failure).retries_automatically());
+            assert_eq!(app.agent_run(&fixture.run_id).unwrap().retry_attempt, 0);
+        }
     }
 }
