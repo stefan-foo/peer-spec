@@ -21,7 +21,7 @@ use crate::agent::{
     compaction::{
         COMPACTION_LIMIT, CompactionOutcome, CompactionTarget, mark_compacted, timed_out,
     },
-    continuity, persistence,
+    companion, continuity, persistence,
     policy::ContainmentPolicy,
     stop::StopCheckpoint,
     unavailable,
@@ -95,7 +95,7 @@ pub(in crate::agent) fn compact_context(
         return Err(continuity::refused());
     }
     let session = Session::Resume(target.thread_id.clone());
-    let launch = SessionLaunch::new(
+    let mut launch = SessionLaunch::new(
         state.claude_models(),
         &executable,
         &configuration,
@@ -107,6 +107,8 @@ pub(in crate::agent) fn compact_context(
         &mcp_servers,
         SessionPurpose::Compact,
     )?;
+    launch.identity.keeps_automatic_turns_reading =
+        companion::is_with_main_agent(&*state.reads()?, &target.context_id)?;
     let (grant, web, permission_mode, mcp_servers) = (
         launch.invocation.grant,
         launch.invocation.web,
@@ -183,6 +185,7 @@ fn wait(
                 ));
             }
         };
+        live.note_hooks(&line);
         // A compaction records no work steps.
         match stream.line(&line, expected, 0)? {
             Line::Compacted => boundary = true,

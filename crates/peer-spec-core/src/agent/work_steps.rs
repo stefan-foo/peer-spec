@@ -174,6 +174,9 @@ impl RunWorkStep {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConversationRunWorkSteps {
     pub run_id: String,
+    /// The run is the discussion's second agent's, not the main agent's.
+    #[serde(default)]
+    pub by_second_agent: bool,
     pub status: super::AgentRunStatus,
     pub steps: Option<Vec<RunWorkStep>>,
     /// The reasoning level the run used: the provider's effective one, else the requested one
@@ -340,34 +343,38 @@ impl Workbench {
         crate::conversations::valid_id(conversation_id)?;
         let reads = self.core.reads()?;
         crate::conversations::required_conversation(&reads, conversation_id)?;
-        let mut query = reads.prepare("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps'),COALESCE(json_extract(snapshot,'$.effective_reasoning_effort'),json_extract(snapshot,'$.requested_reasoning_effort')) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal")?;
+        let mut query = reads.prepare(&format!("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps'),COALESCE(json_extract(snapshot,'$.effective_reasoning_effort'),json_extract(snapshot,'$.requested_reasoning_effort')),{} FROM agent_runs r WHERE conversation_id=?1 AND NOT {} ORDER BY ordinal", super::companion::COMPANION_RUN, super::companion::UNSEEN_RUN))?;
         let rows = query.query_map([conversation_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         let run_ids: Vec<&str> = rows.iter().map(|(run_id, ..)| run_id.as_str()).collect();
         let mut pictures = super::observations::run_pictures(&reads, &run_ids)?;
         rows.into_iter()
-            .map(|(run_id, status, steps, reasoning_effort)| {
-                let status = serde_json::from_value(serde_json::Value::String(status))?;
-                let steps = steps
-                    .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
-                    .transpose()?
-                    .map(|steps| presented(steps, pictures.remove(&run_id)));
-                Ok(ConversationRunWorkSteps {
-                    question_answers: super::questions::posted_answers(&reads, &run_id)?,
-                    steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
-                    run_id,
-                    status,
-                    steps,
-                    reasoning_effort,
-                })
-            })
+            .map(
+                |(run_id, status, steps, reasoning_effort, by_second_agent)| {
+                    let status = serde_json::from_value(serde_json::Value::String(status))?;
+                    let steps = steps
+                        .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
+                        .transpose()?
+                        .map(|steps| presented(steps, pictures.remove(&run_id)));
+                    Ok(ConversationRunWorkSteps {
+                        question_answers: super::questions::posted_answers(&reads, &run_id)?,
+                        steered_messages: super::steering::delivered_messages(&reads, &run_id)?,
+                        run_id,
+                        by_second_agent,
+                        status,
+                        steps,
+                        reasoning_effort,
+                    })
+                },
+            )
             .collect()
     }
 

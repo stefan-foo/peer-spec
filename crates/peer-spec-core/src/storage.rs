@@ -314,6 +314,18 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_55,
         rebuilds_tables: false,
     },
+    // The second agent of a discussion: its choice, its runs, the main agent's answers to it, and
+    // its part in a message and a reservation. A schema 55 build refuses the upgraded store.
+    Upgrade {
+        apply: crate::agent::companion::upgrade_to_56,
+        rebuilds_tables: false,
+    },
+    // The setting that allows a second agent; a new table only. A schema 56 build refuses the
+    // upgraded store.
+    Upgrade {
+        apply: crate::agent::companion::upgrade_to_57,
+        rebuilds_tables: false,
+    },
 ];
 
 /// Retires mutable review-first preferences and provider sessions rooted in private copies.

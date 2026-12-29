@@ -35,6 +35,14 @@ describe("the To menu (D1, REQ-128.5)", () => {
     ]);
   });
 
+  it("lists a second agent by its name after yours, in a project discussion too", () => {
+    const labels = (inProject: boolean) =>
+      recipientChoices("Shared", agents, inProject, "Opus 5.6").map((choice) => choice.label);
+    expect(labels(false)).toEqual(["Chat", "Your agent", "Opus 5.6", "Anna's agent", "Mina's agent"]);
+    expect(labels(true)).toEqual(["Your agent", "Opus 5.6"]);
+    expect(recipientName({ kind: "second_agent" }, agents, "Solo", "Opus 5.6")).toBe("Opus 5.6");
+  });
+
   it("words the core's reason another person's agent cannot take a message now", () => {
     expect(recipientUnavailableText({ Offline: { person: mina } })).toBe("Mina is offline");
     expect(recipientUnavailableText({ NotIntroduced: { person: mina } })).toBe(

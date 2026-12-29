@@ -176,26 +176,29 @@ fn run_probe(
         &probe_policy,
         false,
     )?;
-    let mut transport = Transport::spawn(
-        executable,
-        &fixture.repository(),
-        &fixture.scratch(),
+    let (mut transport, settings) = start(
         &overrides,
-        stop,
-        configuration.debug_diagnostics,
+        &[],
+        configuration.mcp_servers_enabled,
+        &fixture.repository(),
+        |overrides| {
+            Transport::spawn(
+                executable,
+                &fixture.repository(),
+                &fixture.scratch(),
+                overrides,
+                stop,
+                configuration.debug_diagnostics,
+            )
+        },
     )?;
-    let config = transport.request(
-        "config/read",
-        json!({"cwd":fixture.repository(),"includeLayers":false}),
-    )?;
-    let settings = &config["config"];
     if matches!(platform::HOST_OS, HostOs::Windows) && settings["windows"]["sandbox"] != "elevated"
     {
         return Err(WorkbenchError::ProviderSetupRequired(
             ELEVATED_SANDBOX_GUIDANCE.into(),
         ));
     }
-    verify_disabled_integrations(configuration, &integration_record(settings), true)?;
+    verify_disabled_integrations(configuration, &integration_record(&settings), true)?;
     // `command/exec` takes JSON strings.
     let command = std::iter::once(probe.as_os_str().to_owned())
         .chain(plan.arguments())
@@ -365,12 +368,16 @@ pub(in crate::agent) fn spawn_overrides(switches: &SessionSwitches) -> Vec<(Stri
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum Permissions {
     Sandboxed,
+    /// [`Self::Sandboxed`] for a turn that only reads: it writes nowhere.
+    ReadOnly,
     FullAccess,
 }
 
 impl Permissions {
     pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
-        if access.is_full() {
+        if access.reads_only() {
+            Self::ReadOnly
+        } else if access.is_full() {
             Self::FullAccess
         } else {
             Self::Sandboxed
@@ -379,7 +386,7 @@ impl Permissions {
 
     pub(in crate::agent) fn profile(self) -> &'static str {
         match self {
-            Self::Sandboxed => "peer-ask",
+            Self::Sandboxed | Self::ReadOnly => "peer-ask",
             Self::FullAccess => ":danger-full-access",
         }
     }
@@ -398,7 +405,9 @@ impl Permissions {
                     row.probed = false;
                 }
             } else if self == Self::FullAccess
-                || (row.tool_class == ToolClass::ShellCommands && approvals.reviewer().is_some())
+                || (self != Self::ReadOnly
+                    && row.tool_class == ToolClass::ShellCommands
+                    && approvals.reviewer().is_some())
             {
                 row.enforcement = Enforcement::NotSandboxed;
                 row.probed = false;
@@ -429,9 +438,11 @@ pub(in crate::agent) enum Approvals {
 
 impl Approvals {
     /// The approvals of a discussion turn with `access`'s mode. Ask lets the person decide, auto
-    /// review Codex's reviewer, and Full access uses its native profile without asking.
+    /// review Codex's reviewer, and Full access uses its native profile without asking. A turn
+    /// that only reads asks PeerSpec, which refuses everything at once.
     pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
         match access.mode() {
+            _ if access.reads_only() => Self::Person,
             crate::agent::AgentMode::Ask => Self::Person,
             crate::agent::AgentMode::AutoReview => Self::AutoReview,
             crate::agent::AgentMode::FullAccess => Self::Never,
@@ -644,18 +655,24 @@ pub(in crate::agent) fn run_overrides(
     policy: &ContainmentPolicy,
     network: bool,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
-    if permissions == Permissions::Sandboxed {
+    if permissions != Permissions::FullAccess {
+        let writable = |folder: Option<_>| folder.filter(|_| permissions == Permissions::Sandboxed);
         let profile = sandbox_profile(
             capture,
             repository,
-            workspace,
-            new_specification,
-            project_directory,
+            writable(workspace),
+            writable(new_specification),
+            writable(project_directory),
             scratch,
             configuration.skills_enabled,
             policy,
             network,
         )?;
+        let profile = if permissions == Permissions::ReadOnly {
+            profile.replace("=\"write\"", "=\"read\"")
+        } else {
+            profile
+        };
         overrides.push(("permissions".into(), profile));
     }
     overrides.push((
@@ -742,7 +759,7 @@ pub(super) fn sandbox_profile(
 pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec<(String, String)> {
     let mut overrides = Vec::new();
     if !switches.mcp_servers_enabled {
-        // An empty MCP table is the Codex-supported way to exclude all directly configured servers.
+        // Codex adds this table to the person's own servers: `start` switches these off in it.
         overrides.push(("mcp_servers".into(), "{}".into()));
     }
     if !switches.plugins_enabled {
@@ -754,11 +771,30 @@ pub(in crate::agent) fn integration_overrides(switches: &SessionSwitches) -> Vec
     overrides
 }
 
+/// The features with which Codex starts agents of its own.
+const SUBAGENT_FEATURES: [&str; 2] = ["multi_agent", "multi_agent_v2"];
+
+/// Adds to `overrides` what keeps a session from starting agents of its own.
+pub(super) fn switch_subagents_off(overrides: &mut Vec<(String, String)>) {
+    let off = |feature| (format!("features.{feature}"), "false".to_owned());
+    overrides.extend(SUBAGENT_FEATURES.map(off));
+}
+
+/// Requires that a session after [`switch_subagents_off`] reports these `features` as such. One
+/// that Codex does not report is not taken as on.
+pub(super) fn verify_subagents_off(features: &Value) -> Result<(), WorkbenchError> {
+    if SUBAGENT_FEATURES.iter().any(|name| features[name] == true) {
+        return Err(unavailable(
+            "ChatGPT did not switch off its own subagents for the second agent. Nothing was sent.",
+        ));
+    }
+    Ok(())
+}
+
 /// Adds the extensions' MCP `servers` (SPEC-031 §5) to a session's `overrides`, which
 /// [`integration_overrides`] made for `mcp_servers_enabled`. With MCP servers off, the `mcp_servers`
-/// table that excludes the user's servers holds exactly these instead of nothing; with them on,
-/// each is added beside the user's own (`mcp_servers.<name>`). Without servers the overrides stay
-/// as they are.
+/// table holds these instead of nothing; with them on, each is added beside the user's own
+/// (`mcp_servers.<name>`). Without servers the overrides stay as they are.
 ///
 /// Errors: MCP servers off without the `mcp_servers` override to fill.
 pub(in crate::agent) fn add_mcp_servers(
@@ -819,6 +855,68 @@ pub(in crate::agent) fn add_mcp_servers(
         })?;
     *value = format!("{{{entries}}}");
     Ok(())
+}
+
+/// Starts Codex with `overrides` through `spawn`, and returns it with the settings it reports for
+/// `cwd`. With MCP servers off, a Codex that reports servers of the person's beside `servers` is
+/// started once more with each of them switched off by name. The names are those it reported,
+/// because Codex does not start with the switch of a server it does not know. It starts no MCP
+/// server before a thread, so the first process ran none.
+///
+/// The caller checks the reported settings.
+pub(super) fn start(
+    overrides: &[(String, String)],
+    servers: &[McpServer],
+    mcp_servers_enabled: bool,
+    cwd: &Path,
+    spawn: impl Fn(&[(String, String)]) -> Result<Transport, WorkbenchError>,
+) -> Result<(Transport, Value), WorkbenchError> {
+    let mut transport = spawn(overrides)?;
+    let settings = read_settings(&mut transport, cwd)?;
+    if mcp_servers_enabled {
+        return Ok((transport, settings));
+    }
+    let others: Vec<&String> = settings["mcp_servers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, server)| {
+            server["enabled"] != false && !servers.iter().any(|own| own.name == **name)
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if others.is_empty() {
+        return Ok((transport, settings));
+    }
+    drop(transport);
+    let mut transport = spawn(&without_servers(overrides, &others)?)?;
+    let settings = read_settings(&mut transport, cwd)?;
+    Ok((transport, settings))
+}
+
+/// `overrides` with the MCP servers `names` switched off in their `mcp_servers` table.
+fn without_servers(
+    overrides: &[(String, String)],
+    names: &[&String],
+) -> Result<Vec<(String, String)>, WorkbenchError> {
+    let mut entries = names
+        .iter()
+        .map(|name| {
+            Ok(format!(
+                "{}={{enabled=false}}",
+                serde_json::to_string(name)?
+            ))
+        })
+        .collect::<Result<Vec<String>, WorkbenchError>>()?;
+    let mut overrides = overrides.to_vec();
+    for (_, table) in overrides.iter_mut().filter(|(key, _)| key == "mcp_servers") {
+        let own = table.trim_start_matches('{').to_owned();
+        if own != "}" {
+            entries.push(String::new());
+        }
+        *table = format!("{{{}{own}", entries.join(","));
+    }
+    Ok(overrides)
 }
 
 /// Requires that a session started with the extensions' MCP `servers` reports each of them
@@ -1061,6 +1159,8 @@ fn global_skills_root(
 /// digests, and the per-run integration record (D19).
 pub(in crate::agent) struct IntegrationSettings {
     pub boundary: Value,
+    /// The settings that say which tools of the reported MCP servers run without asking.
+    pub tool_approvals: Option<Vec<ToolApproval>>,
     pub integrations: Vec<IntegrationRecord>,
 }
 
@@ -1068,8 +1168,16 @@ pub(in crate::agent) fn verify_integrations(
     transport: &mut Transport,
     cwd: &Path,
 ) -> Result<IntegrationSettings, WorkbenchError> {
-    let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
-    let settings = &config["config"];
+    Ok(integration_settings(&read_settings(transport, cwd)?))
+}
+
+/// The effective settings Codex reports for `cwd`.
+fn read_settings(transport: &mut Transport, cwd: &Path) -> Result<Value, WorkbenchError> {
+    let mut read = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
+    Ok(read["config"].take())
+}
+
+pub(super) fn integration_settings(settings: &Value) -> IntegrationSettings {
     // Codex configuration owns which capabilities are available. Retain a redacted capability
     // boundary so a changed integration setup requires an explicit new conversation context.
     let mut boundary = serde_json::Map::new();
@@ -1103,10 +1211,83 @@ pub(in crate::agent) fn verify_integrations(
         })
         .unwrap_or(Value::Null);
     boundary.insert("mcp_servers".to_owned(), mcp_servers);
-    Ok(IntegrationSettings {
+    IntegrationSettings {
         boundary: Value::Object(boundary),
+        tool_approvals: tool_approvals(&settings["mcp_servers"]),
         integrations: integration_record(settings),
-    })
+    }
+}
+
+/// Something of an MCP server that has an approval mode of its own.
+pub(in crate::agent) struct ToolApproval {
+    server: String,
+    /// One tool of the server; `None` for the server's default.
+    tool: Option<String>,
+}
+
+/// The approval modes of the `servers` that are on, and of their tools with one of their own;
+/// `None` when Codex did not report its servers.
+fn tool_approvals(servers: &Value) -> Option<Vec<ToolApproval>> {
+    let mut approvals = Vec::new();
+    for (name, server) in servers.as_object()? {
+        if server["enabled"] == false {
+            continue;
+        }
+        let tools = server["tools"].as_object().into_iter().flatten();
+        approvals.extend(
+            std::iter::once(None)
+                .chain(tools.map(|(tool, _)| Some(tool.clone())))
+                .map(|tool| ToolApproval {
+                    server: name.clone(),
+                    tool,
+                }),
+        );
+    }
+    Some(approvals)
+}
+
+/// Makes the thread `config` ([`thread_config`]) one of a turn that only reads. Its MCP servers stay
+/// listed, so the session's cached beginning stays, but each call of their tools asks PeerSpec,
+/// which refuses it; only PeerSpec's own tools are called. Codex offers no such setting for apps
+/// and the servers of plugins, so these are left out.
+///
+/// Errors: servers Codex did not report; a server or tool whose name cannot be told apart in a
+/// setting's key.
+pub(in crate::agent) fn read_only_config(
+    config: &mut Value,
+    tool_approvals: Option<&[ToolApproval]>,
+    servers: &[McpServer],
+) -> Result<(), WorkbenchError> {
+    config["features.apps"] = json!(false);
+    config["features.plugins"] = json!(false);
+    let refused = || {
+        unavailable(
+            "An MCP server's tools cannot be kept from an automatic answer. Nothing was sent.",
+        )
+    };
+    let reported = tool_approvals
+        .ok_or_else(refused)?
+        .iter()
+        .map(|approval| (approval.server.as_str(), approval.tool.as_deref()));
+    let passed = servers.iter().map(|server| (server.name.as_str(), None));
+    for (server, tool) in reported.chain(passed) {
+        if server == crate::agent::tools::SERVER_NAME {
+            continue;
+        }
+        if [Some(server), tool]
+            .into_iter()
+            .flatten()
+            .any(|name| name.is_empty() || name.contains(['.', '"', '\'']))
+        {
+            return Err(refused());
+        }
+        let key = match tool {
+            Some(tool) => format!("mcp_servers.{server}.tools.{tool}.approval_mode"),
+            None => format!("mcp_servers.{server}.default_tools_approval_mode"),
+        };
+        config[key] = json!("prompt");
+    }
+    Ok(())
 }
 
 /// The sandbox state and integrations Codex reports for `cwd`, from a metadata-only spawn with
@@ -1119,22 +1300,28 @@ pub(in crate::agent) fn read_provider_state(
     stop: &StopCheckpoint,
 ) -> Result<(SandboxState, Vec<IntegrationRecord>), WorkbenchError> {
     verify_binary(executable)?;
-    let mut transport = Transport::spawn(
-        executable,
-        cwd,
-        scratch,
+    let (_, settings) = start(
         &spawn_overrides(switches),
-        stop,
-        switches.debug_diagnostics,
+        &[],
+        switches.mcp_servers_enabled,
+        cwd,
+        |overrides| {
+            Transport::spawn(
+                executable,
+                cwd,
+                scratch,
+                overrides,
+                stop,
+                switches.debug_diagnostics,
+            )
+        },
     )?;
-    let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
-    let settings = &config["config"];
     let sandbox = match platform::HOST_OS {
         HostOs::Windows if settings["windows"]["sandbox"] == "elevated" => SandboxState::Elevated,
         HostOs::Windows => SandboxState::NotElevated,
         HostOs::Macos | HostOs::Linux => SandboxState::NotApplicable,
     };
-    Ok((sandbox, integration_record(settings)))
+    Ok((sandbox, integration_record(&settings)))
 }
 
 /// The integrations of a session from its effective Codex settings (T0.9): MCP servers, plugins,
@@ -1182,10 +1369,16 @@ pub(in crate::agent) fn verify_thread(
             "ChatGPT did not enable unrestricted Full access. Check its managed permission requirements or choose Ask or Auto review.",
         ));
     }
+    if permissions == Permissions::ReadOnly && value["sandbox"]["type"] != "readOnly" {
+        return Err(unavailable(
+            "ChatGPT did not confirm that this turn can only read. Nothing was sent.",
+        ));
+    }
     if value["model"] != configuration.model.model_id
         || value["reasoningEffort"] != configuration.reasoning_effort
         || value["activePermissionProfile"]["id"] != permissions.profile()
-        || (permissions == Permissions::Sandboxed && value["sandbox"]["type"] == "dangerFullAccess")
+        || (permissions != Permissions::FullAccess
+            && value["sandbox"]["type"] == "dangerFullAccess")
         || value["approvalPolicy"] != approvals.policy()
         || approvals
             .reviewer()
@@ -1290,6 +1483,68 @@ mod tests {
         assert_eq!(support(Some(json!(["text"]))), InputSupport::Unsupported);
         assert_eq!(support(Some(json!([]))), InputSupport::Unsupported);
         assert_eq!(support(None), InputSupport::Unknown);
+    }
+
+    /// A turn that only reads writes nowhere, whatever its discussion allows, and what it asks for
+    /// reaches PeerSpec, which refuses it.
+    #[test]
+    fn a_turn_that_only_reads_can_write_no_folder_of_its_context() {
+        use crate::agent::Access;
+        let base = std::env::temp_dir().join(format!("peer-reads-{}", uuid::Uuid::new_v4()));
+        for access in [Access::ASK, Access::FULL] {
+            let access = access.reading_only();
+            assert_eq!(Approvals::for_turn(access), Approvals::Person);
+            let overrides = run_overrides(
+                Permissions::for_turn(access),
+                Vec::new(),
+                &base.join("capture"),
+                &base.join("repository"),
+                Some(&base.join("workspace")),
+                Some(&base.join("new")),
+                Some(&base.join("project")),
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture"), true),
+                &catalog(Vec::new()),
+                false,
+            )
+            .unwrap();
+            let scratch = serde_json::to_string(&base.join("scratch")).unwrap();
+            assert!(!overrides[0].1.contains("\"write\""), "{overrides:?}");
+            assert!(overrides[0].1.contains(&format!("{scratch}=\"read\"")));
+            assert_eq!(overrides[1].1, "\"peer-ask\"");
+        }
+    }
+
+    /// Every MCP server of a turn that only reads asks before each call, also for a tool that the
+    /// person allowed for good; only PeerSpec's own server does not.
+    #[test]
+    fn a_turn_that_only_reads_asks_for_every_tool_of_another_server() {
+        let reported = json!({
+            "docs": {"enabled": true, "tools": {"write": {"approval_mode": "approve"}}},
+            "tools": {"enabled": true},
+            "peerspec-flow": {"enabled": true},
+            "peerspec": {"enabled": true}
+        });
+        let mut config = thread_config(true);
+        read_only_config(&mut config, tool_approvals(&reported).as_deref(), &[]).unwrap();
+        assert_eq!(
+            config,
+            json!({"web_search": "live", "features.apps": false, "features.plugins": false,
+                "mcp_servers.docs.default_tools_approval_mode": "prompt",
+                "mcp_servers.docs.tools.write.approval_mode": "prompt",
+                "mcp_servers.tools.default_tools_approval_mode": "prompt",
+                "mcp_servers.peerspec-flow.default_tools_approval_mode": "prompt"})
+        );
+        for missing in [Value::Null, json!([])] {
+            let refused =
+                read_only_config(&mut json!({}), tool_approvals(&missing).as_deref(), &[]);
+            assert!(refused.is_err(), "{missing}");
+        }
+        for unclear in [json!({"a.b": {}}), json!({"docs": {"tools": {"a.b": {}}}})] {
+            let refused =
+                read_only_config(&mut json!({}), tool_approvals(&unclear).as_deref(), &[]);
+            assert!(refused.is_err(), "{unclear}");
+        }
     }
 
     /// SPEC-016 REQ-105.2 (policy 3): the workspace is the only non-temporary `write` entry of the
@@ -1470,6 +1725,44 @@ mod tests {
 
     /// Full access must omit the custom sandbox profile and refuse an effective policy that
     /// silently narrows it. A sandboxed mode must likewise reject unrestricted execution.
+    /// A turn that only reads starts only on a thread that Codex confirms cannot write.
+    #[test]
+    fn a_turn_that_only_reads_needs_a_read_only_sandbox() {
+        let configuration = configuration(Path::new("/fixture"), true);
+        let cwd = Path::new("/workspace");
+        for (sandbox, confirmed) in [
+            (json!({"type": "readOnly", "networkAccess": true}), true),
+            (
+                json!({"type": "workspaceWrite", "writableRoots": []}),
+                false,
+            ),
+            (Value::Null, false),
+        ] {
+            let reply = json!({
+                "model": "fixture", "reasoningEffort": "high", "cwd": cwd,
+                "activePermissionProfile": {"id": "peer-ask"}, "sandbox": sandbox,
+                "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "thread": {"environments": [{}]}, "instructionSources": []
+            });
+            let verified = |permissions| {
+                verify_thread(&reply, &configuration, cwd, Approvals::Person, permissions).is_ok()
+            };
+            assert_eq!(verified(Permissions::ReadOnly), confirmed, "{reply}");
+            assert!(verified(Permissions::Sandboxed));
+        }
+    }
+
+    /// The second agent's session starts no agents of its own, whatever Codex is configured with.
+    #[test]
+    fn subagents_are_switched_off_and_checked() {
+        let mut overrides = Vec::new();
+        switch_subagents_off(&mut overrides);
+        let off = |name: &str| (format!("features.{name}"), "false".to_owned());
+        assert_eq!(overrides, [off("multi_agent"), off("multi_agent_v2")]);
+        assert!(verify_subagents_off(&json!({"multi_agent": false})).is_ok());
+        assert!(verify_subagents_off(&json!({"multi_agent_v2": true})).is_err());
+    }
+
     #[test]
     fn native_full_access_selects_and_verifies_the_unrestricted_profile() {
         let configuration = configuration(Path::new("/fixture"), true);
@@ -1951,6 +2244,82 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
+    /// Codex adds the empty `mcp_servers` table to the person's servers, so these are switched off by
+    /// the names it reports, whatever they are. With MCP servers on, or none left on, it starts once
+    /// and as before.
+    #[test]
+    fn the_mcp_switch_turns_off_every_server_codex_reports() {
+        let base = std::env::temp_dir().join(format!("peer-mcp-off-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let own = extension_server("peerspec-a");
+        let off = r#""docs"={enabled=false},"team.wiki"={enabled=false}"#;
+        for (name, servers, enabled, starts) in [
+            ("on", vec![], true, 1),
+            ("off", vec![], false, 2),
+            ("beside-ours", vec![own], false, 2),
+        ] {
+            let ours = if servers.is_empty() {
+                json!({})
+            } else {
+                json!({"peerspec-a": {}})
+            };
+            let report = |docs: bool| {
+                let mut reported = ours.clone();
+                reported["docs"] = json!({"enabled": docs});
+                reported["team.wiki"] = json!({"enabled": docs});
+                reported["old"] = json!({"enabled": false});
+                json!([{"respond": {"config": {"mcp_servers": reported}}}])
+            };
+            let log = base.join(format!("{name}-calls"));
+            let provider = crate::test_support::fake_provider::install(
+                &base,
+                name,
+                &json!({"log": log, "rules": [
+                    {"method": "config/read", "when": [{"argument": off}], "steps": report(false)},
+                    {"method": "config/read", "steps": report(true)}
+                ]}),
+            );
+            let mut overrides =
+                integration_overrides(&configuration(&provider, enabled).switches());
+            add_mcp_servers(&mut overrides, &servers, enabled).unwrap();
+            let stop = StopCheckpoint::from(&crate::Cancellation::new());
+            let (_, settings) = start(&overrides, &servers, enabled, &base, |overrides| {
+                Transport::spawn(&provider, &base, &base, overrides, &stop, false)
+            })
+            .unwrap();
+            let configuration = configuration(&provider, enabled);
+            verify_disabled_integrations(
+                &configuration,
+                &integration_record(&settings),
+                servers.is_empty(),
+            )
+            .unwrap();
+            verify_mcp_servers(&settings["mcp_servers"], &servers, enabled).unwrap();
+            assert_eq!(
+                tool_approvals(&settings["mcp_servers"]).unwrap().len(),
+                match name {
+                    "on" => 2,
+                    "off" => 0,
+                    _ => 1,
+                }
+            );
+            let calls = std::fs::read_to_string(&log).unwrap();
+            let spawns: Vec<&str> = calls
+                .lines()
+                .filter(|line| line.starts_with("spawn "))
+                .collect();
+            assert_eq!(spawns.len(), starts, "{calls}");
+            assert!(!spawns[0].contains("{enabled=false}"), "{calls}");
+            if name == "beside-ours" {
+                assert!(
+                    spawns[1].contains(&format!("{off},peerspec-a={{command=")),
+                    "{calls}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     /// SCN-226 (DR-07): with MCP servers and plugins disabled, model discovery, `skills/list` and
     /// schema generation start Codex with the same integration switches as a turn.
     #[test]
@@ -2022,9 +2391,7 @@ mod tests {
     /// fixtures only: every check of policy version 3 passes. The run folder is owner-only, as in
     /// the data directory, so the probe's own `verify_writes` shows that the core can read, rename
     /// and remove a file the sandbox created in the workspace. Codex adds its sandbox-user access
-    /// entries to the fixture folders; no real credential location is named. Integrations stay
-    /// enabled: Codex 0.160.0 keeps configured MCP servers enabled under `-c mcp_servers={}`, so
-    /// with the MCP switch off the probe refuses (found by this test on 2026-10-06; open in T1.24).
+    /// entries to the fixture folders; no real credential location is named.
     #[test]
     #[ignore = "Runs the installed Codex's Windows sandbox against disposable paths; no model turn"]
     fn real_windows_probe_passes_on_fixtures() {

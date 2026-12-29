@@ -51,6 +51,8 @@ pub struct ConversationSnapshot {
     /// Where the discussion came from when it is a fork; `None` for any other discussion. Kept
     /// current like `side_chat_parent`.
     pub forked_from: Option<super::ForkOrigin>,
+    /// The discussion's second agent, or whether it can have one.
+    pub companion: crate::agent::CompanionState,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -86,6 +88,7 @@ impl Workbench {
             crate::agent::steerable_after_ordinal(&transaction, conversation_id)?;
         let side_chat_parent = side_chats::of_conversation(&transaction, conversation_id)?;
         let forked_from = super::forks::origin(&transaction, conversation_id)?;
+        let companion = crate::agent::companion::state(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
@@ -96,6 +99,7 @@ impl Workbench {
             steerable_after_ordinal,
             side_chat_parent,
             forked_from,
+            companion,
         })
     }
 

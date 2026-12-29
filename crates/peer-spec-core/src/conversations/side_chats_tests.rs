@@ -88,6 +88,7 @@ fn own_author() -> SideChatParentAuthor {
             is_self: true,
             pin: None,
         },
+        second_agent: false,
     }
 }
 

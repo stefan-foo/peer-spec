@@ -46,7 +46,10 @@ pub(super) fn execute(
     };
     close_commands(&state, &run.run_id, commands)?;
     run.question_request = None;
-    let outcome = outcome.and_then(|output| finish(&state, &run, &output));
+    let outcome = outcome.and_then(|output| match capture.purpose {
+        companion::Purpose::Reading => companion::commit_reading(&state, &run),
+        _ => finish(&state, &run, &output),
+    });
     if let Err(error) = outcome {
         record_failure(&mut run, &error, &stop, &cancellation);
         // A stopped turn keeps the edits it made as a suggestion; the terminal save is part of

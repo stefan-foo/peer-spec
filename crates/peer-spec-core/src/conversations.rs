@@ -482,6 +482,9 @@ pub struct Message {
     /// The message an agent answer replies to: the message that started its turn (SPEC-020
     /// D11). `None` for a person's message.
     pub replies_to: Option<String>,
+    /// The discussion's second agent (`agent::companion`) wrote the message or, for a person's
+    /// message, was sent it.
+    pub second_agent: bool,
     pub recorded_at: String,
     /// Up to three replies the agent suggested its owner sends next (SPEC-026 D15), in order.
     /// Filled only for an answer of the local person's own agent while it is the discussion's
@@ -1397,7 +1400,8 @@ impl Workbench {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Reads the newest posted human comment independently of transcript pagination.
+    /// Reads the newest posted human comment independently of transcript pagination. A message to
+    /// the second agent is none: the person's own agent never acts on it.
     /// Action admission separately checks the displayed conversation revision before capture.
     pub fn latest_human_message(
         &self,
@@ -1414,7 +1418,7 @@ impl Workbench {
                     "SELECT {columns}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.actor='local-human'
-             ORDER BY m.ordinal DESC LIMIT 1",
+               AND m.companion_id IS NULL ORDER BY m.ordinal DESC LIMIT 1",
                     columns = *MESSAGE_COLUMNS
                 ),
                 [conversation_id],
@@ -1861,7 +1865,7 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
 /// chats ([`side_chats::LINKS`]), each NULL for a message without any.
 pub(super) static MESSAGE_COLUMNS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
-        "{MESSAGE_OWN_COLUMNS},{},{}",
+        "{MESSAGE_OWN_COLUMNS},{},{},m.companion_id IS NOT NULL AS second_agent",
         *side_chats::LINKS,
         crate::plugins::ask_context::MESSAGE_LABELS
     )
@@ -1871,7 +1875,7 @@ pub(super) static MESSAGE_COLUMNS: std::sync::LazyLock<String> = std::sync::Lazy
 const MESSAGE_OWN_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,p.pin,m.sync,m.addressed_action,a.id,a.label,a.is_self,a.pin,o.outcome,op.id,op.label,op.is_self,op.pin,m.replies_to,
      EXISTS(SELECT 1 FROM messages answer WHERE answer.replies_to=m.id),
      CASE WHEN p.is_self AND v.actor<>'local-human'
-         AND m.ordinal=(SELECT MAX(latest.ordinal) FROM messages latest WHERE latest.conversation_id=m.conversation_id)
+         AND m.ordinal=(SELECT MAX(latest.ordinal) FROM messages latest WHERE latest.conversation_id=m.conversation_id AND latest.companion_id IS NULL)
          THEN m.suggested_replies END,
      (SELECT json_group_array(json_object('id',f.id,'name',f.name,'media_type',f.media_type,
              'bytes',f.bytes,'width',f.width,'height',f.height,'digest',f.digest))
@@ -1948,6 +1952,7 @@ fn message_row(
             addressed,
             agent_request,
             replies_to: r.get(22)?,
+            second_agent: r.get("second_agent")?,
             suggested_replies: r
                 .get::<_, Option<String>>(24)?
                 .map(|replies| serde_json::from_str(&replies))
@@ -2261,7 +2266,8 @@ pub(crate) fn upgrade_to_50(connection: &Connection) -> Result<(), WorkbenchErro
 
 /// The text of suggested reply `index` of the agent answer `message_id` in `conversation_id`,
 /// when that answer is still the discussion's latest message and was written by the local
-/// person's own agent (SPEC-026 D15). `None` when the reply is no longer offered.
+/// person's own agent (SPEC-026 D15). What the second agent wrote or was asked leaves the offer as
+/// it is. `None` when the reply is no longer offered.
 pub(crate) fn offered_reply(
     connection: &Connection,
     conversation_id: &str,
@@ -2273,7 +2279,8 @@ pub(crate) fn offered_reply(
             "SELECT m.suggested_replies FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              WHERE m.id=?1 AND m.conversation_id=?2 AND v.person_id=?3 AND v.actor<>'local-human'
-               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?2)",
+               AND m.companion_id IS NULL AND m.ordinal=(SELECT MAX(ordinal) FROM messages
+                   WHERE conversation_id=?2 AND companion_id IS NULL)",
             params![message_id, conversation_id, crate::people::SELF_PERSON_ID],
             |row| row.get(0),
         )
@@ -2299,7 +2306,8 @@ pub(crate) fn latest_own_answer(
             "SELECT v.body FROM messages m
              JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              WHERE m.id=?1 AND m.conversation_id=?2 AND v.person_id=?3 AND v.actor<>'local-human'
-               AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?2)",
+               AND m.companion_id IS NULL AND m.ordinal=(SELECT MAX(ordinal) FROM messages
+                   WHERE conversation_id=?2 AND companion_id IS NULL)",
             params![message_id, conversation_id, crate::people::SELF_PERSON_ID],
             |row| row.get(0),
         )
@@ -2397,8 +2405,11 @@ pub(crate) fn newest_message_id(connection: &Connection, conversation_id: &str) 
         .expect("the discussion has a message")
 }
 
-fn valid_agent_body(body: &str) -> Result<(), WorkbenchError> {
-    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
+/// The longest message of an agent.
+pub(crate) const MAXIMUM_AGENT_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn valid_agent_body(body: &str) -> Result<(), WorkbenchError> {
+    if body.trim().is_empty() || body.len() > MAXIMUM_AGENT_BODY_BYTES {
         return Err(WorkbenchError::Limit(
             "Agent message must contain text within 4 MiB.".into(),
         ));
@@ -2540,6 +2551,13 @@ fn record_posted_message(
     }
     // A post never decides the discussion's pending proposals: the next turn revises them, and
     // Reject stays an explicit action (SPEC-016 D11, design DD-04).
+    if by_person && message.person.is_self() {
+        crate::agent::companion::person_acts(
+            connection,
+            &conversation.id,
+            crate::agent::companion::PersonAct::Wrote,
+        )?;
+    }
     if by_person && conversation.resolved {
         record_resolution(connection, conversation, false, message.recorded_at)?;
     }

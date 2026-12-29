@@ -21,9 +21,12 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
  * verified location to the renderer's source spans (`reader/anchoredSpans`).
  */
 
-/** The latest own-agent answer's first suggested reply, or none once anyone writes again. */
+/**
+ * The latest own-agent answer's first suggested reply, or none once anyone writes again. What the
+ * second agent wrote or was asked leaves the offer as it is.
+ */
 export function suggestedPromptFor(messages: readonly Message[]): string | null {
-  const latest = messages.at(-1);
+  const latest = messages.filter((message) => !message.second_agent).at(-1);
   if (latest === undefined || latest.author === "LocalHuman" || !latest.person.is_self) return null;
   return latest.suggested_replies[0] ?? null;
 }
@@ -171,7 +174,7 @@ export function previewLine(preview: DiscussionPreview | null): string | null {
   if (preview === null) return null;
   return isOwnMessage(preview.author, preview.person)
     ? preview.text
-    : `${authorLabel(preview.author, preview.person)}: ${preview.text}`;
+    : `${authorLabel(preview.author, preview.person, preview.second_agent)}: ${preview.text}`;
 }
 
 /** How a row shows what its discussion needs from the person. */
@@ -262,6 +265,9 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 /** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
 export const agentLabel = "Agent";
 
+/** What the interface calls a discussion's second agent where its model is not named. */
+export const secondAgentLabel = "Second agent";
+
 /** The app itself as an author: messages the removed look-again pass stored (SPEC-024 REQ-185.6). */
 export const peerSpecLabel = "PeerSpec";
 
@@ -273,12 +279,14 @@ export function personAgentLabel(owner: Pick<PersonRef, "label">): string {
 /**
  * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
  * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
- * another person's agent is "‹Name›'s agent"; the app's own messages are "PeerSpec", never a person
- * or an agent. The provider is named only in Settings.
+ * another person's agent is "‹Name›'s agent"; a message of a discussion's second agent
+ * (`bySecondAgent`) is "Second agent"; the app's own messages are "PeerSpec", never a person or an
+ * agent. The provider is named only in Settings.
  */
-export function authorLabel(author: Actor, person: PersonRef): string {
+export function authorLabel(author: Actor, person: PersonRef, bySecondAgent = false): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
   if (author === "PeerSpec") return peerSpecLabel;
+  if (bySecondAgent) return secondAgentLabel;
   return person.is_self ? agentLabel : personAgentLabel(person);
 }
 

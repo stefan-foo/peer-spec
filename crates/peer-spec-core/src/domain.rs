@@ -302,6 +302,10 @@ pub enum WorkbenchError {
     ModeChangePending(String),
     /// Every provider turn that may run at once is in use; retry after one finishes.
     AgentCapacity(String),
+    /// Only these automatic runs of a discussion's two agents (`agent::companion`) are in the way of
+    /// what the person asked for. The core ends them and tries again, so an interface sees this only
+    /// when one took too long to end: nothing happened, and the request can be sent again unchanged.
+    AutomaticRuns(Vec<String>),
     /// The workbench was closed by `Workbench::close`; it accepts no further commands.
     Closed(String),
     /// The specification's project is not trusted, so agents and network Git are refused for it
@@ -484,7 +488,7 @@ impl WorkbenchError {
     /// | Code | Variant |
     /// |---|---|
     /// | `invalid_input` | [`Self::InvalidInput`] |
-    /// | `unavailable` | [`Self::Unavailable`] |
+    /// | `unavailable` | [`Self::Unavailable`], [`Self::AutomaticRuns`] |
     /// | `conflict` | [`Self::Conflict`] |
     /// | `limit` | [`Self::Limit`] |
     /// | `storage` | [`Self::Storage`] |
@@ -510,7 +514,7 @@ impl WorkbenchError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
-            Self::Unavailable(_) => "unavailable",
+            Self::Unavailable(_) | Self::AutomaticRuns(_) => "unavailable",
             Self::Conflict(_) => "conflict",
             Self::Limit(_) => "limit",
             Self::Storage(_) => "storage",
@@ -564,6 +568,7 @@ impl WorkbenchError {
             },
             Self::ModeChangePending(s) => Self::ModeChangePending(append(s)),
             Self::AgentCapacity(s) => Self::AgentCapacity(append(s)),
+            Self::AutomaticRuns(run_ids) => Self::AutomaticRuns(run_ids),
             Self::Closed(s) => Self::Closed(append(s)),
             Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
             Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
@@ -598,6 +603,12 @@ impl std::fmt::Display for WorkbenchError {
                 return write!(f, "Local data unavailable: {refusal}");
             }
             Self::NotAdmitted(s) => ("Busy", s),
+            Self::AutomaticRuns(_) => {
+                return write!(
+                    f,
+                    "Busy: The two agents' exchange is still stopping. Nothing was done; try again in a moment."
+                );
+            }
             Self::Cancelled(s) => ("Cancelled", s),
             Self::OutcomeUnknown(s) => ("Outcome unknown", s),
             Self::GitFailed { kind, detail } => {

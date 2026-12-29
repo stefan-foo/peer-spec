@@ -10,6 +10,7 @@
 //! The newest personal run that failed needs the person until a newer run supersedes it or the
 //! person dismisses it; a dismissal is its own row and never changes the run's evidence.
 use super::asks::ASK_RUN;
+use super::companion::{COMPANION_RUN, UNSEEN_RUN};
 use crate::{Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -20,9 +21,9 @@ pub(crate) const WORKER_RUN: &str =
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that the run is its discussion's own turn
 /// for queued messages (SPEC-016 D22): a personal run, or the Single worker's run of a job that
-/// came from the run's discussion (a worker job's run carries its discussion). An ask beside the
-/// turn (`agent::asks`) is not one.
-pub(crate) const DISCUSSION_TURN: &str = "((NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND j.id=r.id) OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=r.conversation_id)) AND NOT EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=r.id))";
+/// came from the run's discussion (a worker job's run carries its discussion). Neither an ask beside
+/// the turn (`agent::asks`) nor a run of the companion (`agent::companion`) is one.
+pub(crate) const DISCUSSION_TURN: &str = "((NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND j.id=r.id) OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=r.conversation_id)) AND NOT EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=r.id) AND NOT EXISTS(SELECT 1 FROM companion_runs q WHERE q.run_id=r.id))";
 
 /// SQL condition, for an `agent_runs` row aliased `r`, that a provider turn is in progress
 /// ([`AgentRunStatus::is_active`](super::AgentRunStatus::is_active)); a queued run is not.
@@ -56,6 +57,7 @@ pub(crate) fn latest_personal_run_failed() -> String {
         "COALESCE((SELECT json_extract(r.snapshot,'$.status') IN {ENDED_WITHOUT_RESULT}
                      AND NOT EXISTS(SELECT 1 FROM agent_run_dismissals d WHERE d.run_id=r.id)
           FROM agent_runs r WHERE r.conversation_id=c.id AND NOT {WORKER_RUN} AND NOT {ASK_RUN}
+            AND NOT {COMPANION_RUN} AND NOT {UNSEEN_RUN}
           ORDER BY r.ordinal DESC LIMIT 1),0)"
     )
 }
@@ -94,7 +96,7 @@ fn newest_personal_run(
 ) -> Result<Option<String>, WorkbenchError> {
     let sql = format!(
         "SELECT r.id FROM agent_runs r WHERE r.conversation_id=?1 AND {extra} AND NOT {WORKER_RUN}
-             AND NOT {ASK_RUN}
+             AND NOT {ASK_RUN} AND NOT {COMPANION_RUN} AND NOT {UNSEEN_RUN}
          ORDER BY r.ordinal DESC LIMIT 1"
     );
     match connection.query_row(&sql, [conversation_id], |row| row.get(0)) {
@@ -105,7 +107,9 @@ fn newest_personal_run(
 }
 
 /// The conversation's newest personal run in progress, and its newest personal run of any status.
-/// An ask beside the discussion's turn (`agent::asks`) is neither: it has its own context.
+/// An ask beside the discussion's turn (`agent::asks`) and a run of the companion
+/// (`agent::companion`) are neither: they have contexts of their own. An automatic answer to the
+/// companion counts while it runs or once it posted.
 pub(crate) fn personal_run_ids(
     connection: &Connection,
     conversation_id: &str,

@@ -69,10 +69,16 @@ impl DesignRequestState {
 
 /// SQL predicate: discussion `c` is cooking (see [`DesignRequestState::Cooking`]).
 pub(crate) static COOKING: LazyLock<String> = LazyLock::new(|| {
-    use crate::agent::{ACTIVE_RUN, scheduling::WORKING_JOB};
+    use crate::agent::{
+        ACTIVE_RUN,
+        companion::{COMPANION_RUN, automatic_run},
+        scheduling::WORKING_JOB,
+    };
     format!(
-        "(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})
-          OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=c.id AND {WORKING_JOB}))"
+        "(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND NOT {COMPANION_RUN}
+              AND NOT {automatic})
+          OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=c.id AND {WORKING_JOB}))",
+        automatic = automatic_run("r.id")
     )
 });
 
@@ -655,6 +661,10 @@ impl Workbench {
     /// ("still cooking"), for a result that is not this
     /// device's agent's; every refusal of the rejection and of the turn's admission.
     pub fn retry_design_request(&self, message_id: &str) -> Result<(), WorkbenchError> {
+        self.before_automatic_runs(|| self.retry_design_request_once(message_id))
+    }
+
+    fn retry_design_request_once(&self, message_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(message_id)?;
         let (conversation_id, summary) = {
             let reads = self.core.reads()?;

@@ -71,3 +71,18 @@ pub(crate) fn worker_context(
     state.store.connection.execute("UPDATE editing_specs SET worker_provider_thread_id=CASE WHEN worker_context_id=?2 THEN worker_provider_thread_id ELSE NULL END,worker_context_id=?2,worker_configuration=?3 WHERE specification_id=?1",params![id,context,desired])?;
     Ok(Some(context))
 }
+
+/// Records that the provider compacted the worker context of `run` by itself. Nothing for a run in
+/// another context.
+pub(in crate::agent) fn worker_context_compacted(
+    connection: &rusqlite::Connection,
+    run: &super::AgentRun,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "INSERT INTO editing_context_events(specification_id,run_id,kind)
+         SELECT specification_id,id,'Provider compacted context' FROM editing_jobs
+         WHERE id=?1 AND mode='SingleWorker'",
+        [&run.run_id],
+    )?;
+    Ok(())
+}

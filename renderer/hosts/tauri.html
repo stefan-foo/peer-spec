@@ -90,6 +90,10 @@
     .discussion-message.is-own:not(.is-agent) .discussion-bubble {
       background: color-mix(in srgb, var(--accent) 12%, var(--surface-paper));
     }
+    .discussion-message.is-person.is-second .discussion-bubble {
+      background: color-mix(in srgb, var(--person) 9%, var(--surface-paper));
+    }
+    .discussion-second-doing { color: var(--text-2); }
     .discussion-message header { color: var(--text-3); }
     .discussion-message header strong { color: var(--text); }
     .discussion-message.is-person header strong { color: var(--person, var(--text)); }

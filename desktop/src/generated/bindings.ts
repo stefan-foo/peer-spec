@@ -1351,6 +1351,38 @@ export type CompactionOutcome =
  */
 "ScheduledBeforeNextRequest";
 
+/**  A failed run of the two agents ([`CompanionState::failed_run`]). */
+export type CompanionFailure = {
+	run_id: string,
+	/**
+	 *  Whether [`Workbench::retry_failed_run`] takes it: only the second agent's answer to the
+	 *  person. What nobody asked for is continued ([`Workbench::continue_exchange`]).
+	 */
+	can_retry: boolean,
+};
+
+/**  The second agent of a discussion as an interface shows it. */
+export type CompanionState = {
+	/**  The model and level chosen for it; `None` without one, or while Settings allow none. */
+	companion: InlineChatDefaults | null,
+	/**  Whether this discussion can have one, so whether to offer the control at all. */
+	may_add: boolean,
+	/**  The providers whose models can take the part. */
+	providers: ProviderKind[],
+	/**  Its run in progress: it reads the latest answer, or answers a message sent to it. */
+	working_run_id: string | null,
+	/**  Whether that run answers the person, rather than reads. */
+	answering: boolean,
+	/**
+	 *  The newest failure to show: the second agent's latest answer to the person, its latest
+	 *  reading, or the main agent's failed automatic answer while the discussion shows it. Dismissed
+	 *  as any failed run ([`Workbench::dismiss_run_failure`]).
+	 */
+	failed_run: CompanionFailure | null,
+	/**  The agents' exchange waits for the person ([`Workbench::continue_exchange`]). */
+	can_continue: boolean,
+};
+
 /**  Which screens of the open specification's canvases use one component. */
 export type ComponentUsage = {
 	tag: string,
@@ -1396,8 +1428,8 @@ export type ComposerPreferences = {
  *  Who the next message of a discussion goes to (SPEC-020 D1, the composer's To chip). Restoring
  *  it never starts an agent; it is kept per discussion until the person changes it (REQ-128.3).
  * 
- *  Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, or `person_agent` with its
- *  `person_id`). A value naming no known person is refused when saved; the interface judges
+ *  Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, `second_agent`, or
+ *  `person_agent` with its `person_id`). A value naming no known person is refused when saved; the interface judges
  *  whether another person's agent can be reached now (owner present, agent brought in).
  */
 export type ComposerRecipient = 
@@ -1412,7 +1444,12 @@ export type ComposerRecipient =
  *  Another person's agent (SPEC-018 REQ-115.2): the message is posted for that agent and
  *  runs nothing on this device.
  */
-{ kind: "person_agent"; person_id: string };
+{ kind: "person_agent"; person_id: string } | 
+/**
+ *  The discussion's second agent (`agent::companion`), which answers in the discussion beside
+ *  your own agent.
+ */
+{ kind: "second_agent" };
 
 /**
  *  The model and reasoning effort the composer's next submission would use: the discussion's saved
@@ -1712,6 +1749,8 @@ export type Conversation = {
  */
 export type ConversationRunWorkSteps = {
 	run_id: string,
+	/**  The run is the discussion's second agent's, not the main agent's. */
+	by_second_agent?: boolean,
 	status: AgentRunStatus,
 	steps: RunWorkStep[] | null,
 	/**
@@ -1768,6 +1807,8 @@ export type ConversationSnapshot = {
 	 *  current like `side_chat_parent`.
 	 */
 	forked_from: ForkOrigin | null,
+	/**  The discussion's second agent, or whether it can have one. */
+	companion: CompanionState,
 };
 
 /**  A design request on this screen whose agent is cooking (D66). */
@@ -2848,6 +2889,8 @@ export type DiscussionPreview = {
 	author: Actor,
 	/**  Who wrote it, or whose agent did. */
 	person: PersonRef,
+	/**  The discussion's second agent wrote it, or was sent it. */
+	second_agent: boolean,
 	text: string,
 };
 
@@ -4089,6 +4132,11 @@ export type Message = {
 	 *  D11). `None` for a person's message.
 	 */
 	replies_to: string | null,
+	/**
+	 *  The discussion's second agent (`agent::companion`) wrote the message or, for a person's
+	 *  message, was sent it.
+	 */
+	second_agent: boolean,
 	recorded_at: string,
 	/**
 	 *  Up to three replies the agent suggested its owner sends next (SPEC-026 D15), in order.
@@ -5390,6 +5438,8 @@ export type RecentBranch = {
 export type RecipientUnavailable = 
 /**  The person is not one of this discussion's people, or only you read it. */
 "NotInDiscussion" | 
+/**  The discussion has no second agent now (`agent::companion`). */
+"NoSecondAgent" | 
 /**  The owner is not present now. */
 ({ Offline: {
 	person: PersonRef,
@@ -6148,6 +6198,8 @@ export type SettingsArea =
 "Collaboration" | 
 /**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
 "AgentTalk" | 
+/**  Whether discussions may have a second agent. */
+"SecondAgent" | 
 /**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
 "Plugins" | 
 /**  Whether the desktop app checks for updates by itself (`update-checks.json`, SPEC-013). */
@@ -6387,6 +6439,8 @@ export type SideChatParent = {
 export type SideChatParentAuthor = {
 	author: Actor,
 	person: PersonRef,
+	/**  The parent's second agent wrote it, or was sent it. */
+	second_agent: boolean,
 };
 
 /**  How a provider's program is signed in, as it reports it. */

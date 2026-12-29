@@ -2588,3 +2588,307 @@ fn direct_project_file_hook_enforces_the_boundary_in_ask() {
         "Edit|Write"
     );
 }
+
+/// The second agent's reading and its answer to the person run in one process and session of its
+/// own, started with one set of read tools; the second message carries only what is new.
+#[test]
+fn the_second_agent_reads_and_answers_in_one_session_beside_the_main_one() {
+    let claude = Claude::new(json!({}));
+    let conversation_id = claude.fixture.conversation_id.clone();
+    claude
+        .app
+        .set_companion(
+            &conversation_id,
+            InlineChatDefaults {
+                model: claude_model(),
+                reasoning_effort: "low".into(),
+            },
+        )
+        .unwrap();
+    let main = claude.finished(AgentActionIntent::Answer);
+    let newest = |kind: &str| -> AgentRun {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let run: Option<String> = claude
+                .app
+                .writer()
+                .unwrap()
+                .store
+                .connection
+                .query_row(
+                    "SELECT run_id FROM companion_runs WHERE kind=?1",
+                    [kind],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            if let Some(run) = run {
+                return claude.await_run(&run, |run| !run.status.is_active());
+            }
+            assert!(Instant::now() < deadline, "no {kind}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let reading = newest("reading");
+    assert_eq!(reading.status, AgentRunStatus::Completed, "{:?}", reading.error);
+    assert_ne!(reading.context_id, main.context_id);
+    let folder = |run: &AgentRun| {
+        crate::agent::workspace::context_directory(claude.app.core.directory(), &run.context_id)
+            .unwrap()
+    };
+    claude
+        .app
+        .clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert!(folder(&reading).is_dir(), "cleanup leaves its folder");
+
+    let app = &claude.app;
+    let draft = app
+        .start_reply_draft(&conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "", "And what do you think?")
+        .unwrap();
+    app.submit_and_act(crate::agent::SubmitRequest {
+        submission_id: uuid::Uuid::new_v4().to_string(),
+        draft_id: draft.id,
+        draft_revision: draft.revision,
+        content_digest: "digest".into(),
+        to: crate::conversations::ComposerRecipient::SecondAgent,
+        answer_only: true,
+        choice: None,
+        refinement_id: None,
+    })
+    .unwrap();
+    let reply = newest("reply");
+    assert_eq!(reply.status, AgentRunStatus::Completed, "{:?}", reply.error);
+    assert_eq!(reply.context_id, reading.context_id);
+
+    let invocations = claude.invocations();
+    assert_eq!(invocations.len(), 2, "one process for each agent");
+    let second = argv(&invocations[1]);
+    assert_eq!(
+        after(&second, "--tools"),
+        Some("Read,Grep,Glob,WebSearch,WebFetch")
+    );
+    assert_eq!(after(&second, "--permission-mode"), Some("dontAsk"));
+    assert_eq!(
+        bound_session(&claude, &reply).as_deref(),
+        after(&second, "--session-id")
+    );
+    assert_ne!(
+        bound_session(&claude, &main),
+        bound_session(&claude, &reply)
+    );
+    let texts: Vec<String> = lines(&claude.requests)
+        .iter()
+        .filter(|line| line["type"] == "user")
+        .map(|line| line["message"]["content"][0]["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts.len(), 3);
+    assert!(texts[1].contains("peerspec_companion"), "{}", texts[1]);
+    assert_eq!(texts[1].matches("Fake Claude answer").count(), 1);
+    assert!(texts[2].contains("And what do you think?"));
+    for held in ["Fake Claude answer", "peerspec_companion"] {
+        assert!(!texts[2].contains(held), "{held}: {}", texts[2]);
+    }
+
+    app.remove_companion(&conversation_id).unwrap();
+    assert!(!folder(&reading).exists(), "its folder goes with it");
+}
+
+/// Brings a scripted second agent into the discussion of `claude`, which contributes once and is then
+/// silent.
+fn bring_in_second_agent(claude: &Claude) {
+    use crate::agent::providers::fake::{self, Line, rehearse};
+    // An answer that still settles would be read too.
+    assert!(eventually(|| {
+        crate::execution::recover_lock(&claude.app.agents.active)
+            .values()
+            .all(|run| run.worker.is_finished())
+    }));
+    let discussion = &claude.fixture.conversation_id;
+    rehearse(discussion, [], [Line::Say("No.".into()), Line::Silence]);
+    claude
+        .app
+        .set_companion(
+            discussion,
+            InlineChatDefaults {
+                model: ModelRef {
+                    provider: ProviderKind::Fake,
+                    model_id: fake::MODEL.into(),
+                },
+                reasoning_effort: "standard".into(),
+            },
+        )
+        .unwrap();
+}
+
+/// The main agent's automatic answer to the second agent, once it ended.
+fn automatic_turn(claude: &Claude) -> AgentRun {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let run_id = loop {
+        let found: Option<String> = claude
+            .app
+            .core
+            .reads()
+            .unwrap()
+            .query_row("SELECT run_id FROM exchange_turns", [], |row| row.get(0))
+            .optional()
+            .unwrap();
+        if let Some(run_id) = found {
+            break run_id;
+        }
+        assert!(Instant::now() < deadline, "the main agent did not answer");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    claude.await_run(&run_id, |run| !run.status.is_active())
+}
+
+/// The main agent's automatic turn is the ordinary turn of its discussion in the same process: the
+/// same arguments, tools, settings and hooks. Only what the hook answers differs: it refuses
+/// everything but reading there, and decides nothing in the person's turns.
+#[test]
+fn an_automatic_turn_is_launched_like_the_ordinary_one_and_changes_nothing() {
+    for mode in [
+        crate::agent::AgentMode::Ask,
+        crate::agent::AgentMode::AutoReview,
+        crate::agent::AgentMode::FullAccess,
+    ] {
+        let hook = |tool: &str| {
+            json!({"subtype": "hook_callback", "callback_id": "reading_hook",
+                "input": {"tool_name": tool, "tool_input": {}}})
+        };
+        let refused = [
+            hook("Edit"),
+            hook("Write"),
+            hook("Bash"),
+            hook("Agent"),
+            hook("AskUserQuestion"),
+            hook("mcp__peerspec-flow__save"),
+            hook("mcp__peerspecs__save"),
+            json!({"subtype": "hook_callback", "callback_id": "ask_hook",
+                "input": {"tool_name": "AskUserQuestion", "tool_input": question_input()}}),
+            json!({"subtype": "hook_callback", "callback_id": "subagent_hook",
+                "input": {"tool_name": "Agent", "tool_input": {}}}),
+            json!({"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"},
+                "tool_use_id": "t"}),
+        ];
+        let mut asked = refused.to_vec();
+        asked.push(hook("mcp__peerspec__look_at_design"));
+        let claude = Claude::new(json!({"turns": [
+            {"requests_before_ask": [hook("Edit")]}, {"requests_before_ask": asked}]}));
+        claude
+            .app
+            .save_default_access(crate::agent::Access::new(mode))
+            .unwrap();
+        bring_in_second_agent(&claude);
+        let ordinary = claude.finished(AgentActionIntent::Answer);
+        let automatic = automatic_turn(&claude);
+        assert_eq!(
+            automatic.status,
+            AgentRunStatus::Completed,
+            "{:?}",
+            automatic.error
+        );
+        assert_eq!(automatic.context_id, ordinary.context_id);
+        assert_eq!(claude.invocations().len(), 1, "one process served both");
+
+        let responses = control_responses(&claude);
+        let answer = |response: &Value| response["response"]["response"].clone();
+        assert_eq!(answer(&responses[0]), json!({}), "the person's turn");
+        for (request, response) in refused.iter().zip(&responses[1..]) {
+            let answer = answer(response);
+            assert!(
+                answer["behavior"] == "deny"
+                    || answer["hookSpecificOutput"]["permissionDecision"] == "deny",
+                "{request}: {answer}"
+            );
+        }
+        assert_eq!(answer(responses.last().unwrap()), json!({}));
+        assert_eq!(responses.len(), 1 + refused.len() + 1);
+    }
+}
+
+/// Bringing in a second agent starts the process again once, with the same command line and one more
+/// hook; without one the registration is what it was.
+#[test]
+fn a_second_agent_adds_one_hook_and_nothing_to_the_command_line() {
+    let claude = Claude::new(json!({}));
+    claude.finished(AgentActionIntent::Answer);
+    bring_in_second_agent(&claude);
+    claude.finished(AgentActionIntent::Answer);
+    automatic_turn(&claude);
+    let invocations = claude.invocations();
+    assert_eq!(invocations.len(), 2);
+    let arguments = |index: usize| {
+        let mut arguments = argv(&invocations[index]);
+        let session = arguments
+            .iter()
+            .position(|argument| argument == "--session-id" || argument == "--resume")
+            .unwrap();
+        arguments.drain(session..session + 2);
+        arguments
+    };
+    assert_eq!(arguments(0), arguments(1));
+    let hooks: Vec<Value> = lines(&claude.requests)
+        .into_iter()
+        .filter(|line| line["request"]["subtype"] == "initialize")
+        .map(|line| line["request"]["hooks"]["PreToolUse"].clone())
+        .collect();
+    let alone = super::turn::hook_registration(true)["request"]["hooks"]["PreToolUse"].clone();
+    assert_eq!(hooks[0], alone);
+    let mut both = alone.as_array().unwrap().clone();
+    both.push(json!({"matcher": "^(?!(Read|Grep|Glob|WebSearch|WebFetch)$)",
+        "hookCallbackIds": ["reading_hook"], "onFailure": "block"}));
+    assert_eq!(hooks[1], json!(both));
+}
+
+/// A Claude Code that would run a tool when the hook fails gets no automatic turn. The person's own
+/// turns go on.
+#[test]
+fn an_automatic_turn_needs_a_confirmed_hook() {
+    let claude = Claude::new(json!({"hooks": "old"}));
+    bring_in_second_agent(&claude);
+    let ordinary = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(ordinary.status, AgentRunStatus::Completed);
+    let automatic = automatic_turn(&claude);
+    assert_eq!(automatic.status, AgentRunStatus::Failed);
+    let sent = lines(&claude.requests)
+        .iter()
+        .filter(|line| line["type"] == "user")
+        .count();
+    assert_eq!(sent, 1, "nothing was sent");
+    let again = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(again.status, AgentRunStatus::Completed, "{:?}", again.error);
+}
+
+/// With a second agent, a refused hook registration costs the person's own turn no more than without
+/// one; only the automatic turn is refused.
+#[test]
+fn a_refused_registration_leaves_the_persons_turn_alone() {
+    let claude = Claude::new(json!({"hooks": "refuse"}));
+    claude
+        .app
+        .save_default_access(crate::agent::Access::FULL)
+        .unwrap();
+    bring_in_second_agent(&claude);
+    let ordinary = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(
+        ordinary.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        ordinary.error
+    );
+    let steps = claude
+        .app
+        .run_work_steps(&ordinary.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.kind == RunWorkStepKind::Notice)
+    );
+    assert_eq!(automatic_turn(&claude).status, AgentRunStatus::Failed);
+}

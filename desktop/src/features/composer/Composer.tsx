@@ -30,7 +30,7 @@ import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus, isDismissibleFailure } from "../agent/runPresentation";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { useAgentModels } from "./AgentModels";
-import { selectedModel } from "./selectedModel";
+import { modelName as nameOfModel, selectedModel } from "./selectedModel";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, keyLabel, shiftedKeyLabel, shortcutLabel } from "../../theme/platform";
 import {
@@ -39,6 +39,7 @@ import {
   attachmentsBlockedReason,
   hasContent,
   hasDiscussionTurn,
+  isStopping,
   imagesBlockedReason,
   isModeChangePending,
   needsAgentSettings,
@@ -46,8 +47,9 @@ import {
   sendAdvice,
   sendTooltip,
   discussionTurnRunId,
+  stoppableRunId,
 } from "./composerAdvice";
-import { personColor, personColorOf } from "../collaboration/personColor";
+import { personColor, personColorOf, secondAgentColor } from "../collaboration/personColor";
 import { useOwnKeyPin } from "../collaboration/useSharing";
 import {
   type Addressed,
@@ -59,7 +61,7 @@ import {
   toggleAnswerOnly,
   toggleChat,
 } from "./agentAddressing";
-import { ownAgent, ownerOf, recipientChoices, recipientName } from "./recipient";
+import { offersAnswerOnly, ownAgent, ownerOf, recipientChoices, recipientName } from "./recipient";
 import { ToChip } from "./ToChip";
 import { type CompletionItem, addressingSource, commandSource, extensionCommandItems } from "./completion";
 import { useAddressablePeople } from "./addressablePeople";
@@ -143,10 +145,11 @@ export function Composer({
     (job) =>
       job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
   );
-  // Project-page messages always go to the sender's agent (REQ-091.6).
+  // Project-page messages always go to an agent of the sender (REQ-091.6).
   const toKind = snapshot.to.kind;
   useEffect(() => {
-    if (specificationId === null && snapshot.loaded && toKind !== "own_agent") session.setTo(ownAgent);
+    if (specificationId === null && snapshot.loaded && toKind !== "own_agent" && toKind !== "second_agent")
+      session.setTo(ownAgent);
   }, [specificationId, snapshot.loaded, toKind, session]);
   // Who reads the discussion besides you, from the core (REQ-114.4); only you until it is read.
   const audience = snapshot.state?.audience ?? "Solo";
@@ -154,15 +157,22 @@ export function Composer({
   const agents = snapshot.agents;
   const peopleShown = useMemo(() => agents.map((agent) => agent.person), [agents]);
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
-  const toName = recipientName(snapshot.to, agents, audience);
+  const second = snapshot.secondAgent;
+  const secondName =
+    second?.may_add === true && second.companion !== null
+      ? nameOfModel(second.companion.model, models)
+      : null;
+  const toName = recipientName(snapshot.to, agents, audience, secondName);
   const ownPin = useOwnKeyPin();
   const toOwner = ownerOf(snapshot.to, agents);
   const tint =
     snapshot.to.kind === "own_agent"
       ? personColor(ownPin ?? "self")
-      : toOwner === null
-        ? null
-        : personColorOf(toOwner, ownPin);
+      : snapshot.to.kind === "second_agent"
+        ? secondAgentColor(ownPin)
+        : toOwner === null
+          ? null
+          : personColorOf(toOwner, ownPin);
   const activeRunId = snapshot.activeRunId;
   const turnRunId = discussionTurnRunId(snapshot);
   // The ask your agent is answering beside the discussion's turn; its end changes what Send does.
@@ -188,6 +198,7 @@ export function Composer({
           ]),
       // A discussion without its own mode or specification changes follows the defaults in Settings.
       cache.subscribe(entityKeys.settings("Agent"), refresh),
+      cache.subscribe(entityKeys.settings("SecondAgent"), refresh),
       ...(specificationId === null || audience !== "Shared"
         ? []
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
@@ -227,12 +238,14 @@ export function Composer({
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.continuing;
   const busy = snapshot.posting || admitting;
-  // The discussion’s turn is in progress (its own run, or the worker’s run of its queued request),
-  // so the composer offers its Stop.
+  // The discussion’s turn is in progress (its own run, or the worker’s run of its queued request).
   const running = turnRunId !== null;
-  // The send button is Stop while the turn runs (or `/compact` compacts) and nothing is written or attached.
+  // The send button is Stop while the turn or the second agent runs (or `/compact` compacts) and nothing is written or attached.
   const compacting = snapshot.compactionOperation !== null;
-  const stoppable = running || compacting;
+  const stoppableRun = stoppableRunId(snapshot);
+  const stopsSecond =
+    !compacting && secondName !== null && stoppableRun !== null && stoppableRun === second?.working_run_id;
+  const stoppable = stoppableRun !== null || compacting;
   const stopsTurn = stoppable && !hasContent(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
   // the input takes focus again, ready for the next message. The same when Stop ends the turn and
@@ -249,14 +262,15 @@ export function Composer({
     if (wasRunning.current && !stoppable && lost) setReturnedFocus((count) => count + 1);
     wasRunning.current = stoppable;
   }, [stoppable]);
-  useFocusAfterBusy(snapshot.stopping);
+  useFocusAfterBusy(snapshot.stoppingRunId !== null);
   const refining = snapshot.refinement.kind === "running";
   const dictationBlocked = !snapshot.loaded || busy || snapshot.submissionPending || refining;
   const dictation = useComposerDictation(session, snapshot.projection, dictationBlocked);
   const dictating = dictation.phase !== "idle";
   // The start composer goes to the agent whatever the draft saved (SPEC-015 D6): it has no To chip.
   const starting = presentation === "start";
-  const showsAgentControls = starting || snapshot.to.kind === "own_agent" || activeRunId !== null;
+  const showsAgentControls =
+    starting || toKind === "own_agent" || toKind === "second_agent" || activeRunId !== null;
 
   // `/` reads enabled extension commands without starting programs; `#` lists specification references.
   const catalogs = useMemo<CatalogCompletionSource[]>(
@@ -319,9 +333,11 @@ export function Composer({
   );
 
   const followUps = useFollowUps(conversationId);
-  // A stop under way (requested here, or already asked of the turn) ends the turn: nothing can steer it.
-  const stopping = snapshot.stopping || snapshot.state?.stop_requested === true;
-  const steerUnavailable = stopping ? "The agent is stopping" : followUps.steerUnavailable;
+  const stopping = isStopping(snapshot, stoppableRun);
+  // A stop under way ends the turn: nothing can steer it.
+  const steerUnavailable = isStopping(snapshot, turnRunId)
+    ? "The agent is stopping"
+    : followUps.steerUnavailable;
   const steerable = canSteerNow(advice, snapshot, steerUnavailable);
 
   const stop = () => {
@@ -372,13 +388,12 @@ export function Composer({
     // The same file can be chosen again.
     event.target.value = "";
   };
-  // A project discussion always goes to your agent (REQ-091.6).
-  const choices = recipientChoices(audience, agents, inProject);
+  const choices = recipientChoices(audience, agents, inProject, secondName);
   // The mode of a message to an agent: continue with the agent, or ask it for an answer only. It
   // switches with Answer only in the To menu and with Shift+Tab in the text field; a discussion
   // that offers answers only has no other mode.
   const answerOnlyFixed = (snapshot.state?.agent_mode_unavailable ?? null) !== null;
-  const showsMode = !starting && snapshot.to.kind !== "chat";
+  const showsMode = !starting && offersAnswerOnly(snapshot.to);
   const modeSwitchable = showsMode && !answerOnlyFixed && !modeLocked;
   // Alt+1 switches between Chat and your agent in any composer (SPEC-020 D2); Shift+Tab in the
   // text field switches the mode. Elsewhere, and where the mode cannot switch, Shift+Tab moves the
@@ -743,7 +758,7 @@ export function Composer({
                   to={snapshot.to}
                   name={toName}
                   choices={choices}
-                  tint={audience === "Shared" ? tint : null}
+                  tint={audience === "Shared" || snapshot.to.kind === "second_agent" ? tint : null}
                   answerOnly={snapshot.answerOnly}
                   disabled={modeLocked}
                   onChoose={(to) => {
@@ -760,7 +775,7 @@ export function Composer({
                 <IconButton
                   variant="prominent"
                   size="small"
-                  label={stopping ? "Stopping…" : "Stop"}
+                  label={stopping ? "Stopping…" : stopsSecond ? `Stop ${secondName}` : "Stop"}
                   {...(stopping ? {} : { shortcut: "Esc" })}
                   icon={<span className="agent-stop-glyph" aria-hidden="true" />}
                   disabled={stopping}

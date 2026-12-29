@@ -1148,16 +1148,17 @@ impl Live {
             return self.reply(id, None);
         };
         let provider = self.client.provider();
-        if approvals::automatic_decision(
+        match approvals::automatic_decision(
             &*state.reads()?,
             &self.conversation_id,
             self.access,
             self.another_persons_request,
             self.phone_origin,
             true,
-        )? == Some(approvals::ApprovalDecision::Allow)
-        {
-            return self.reply(id, Some(allow));
+        )? {
+            Some(approvals::ApprovalDecision::Allow) => return self.reply(id, Some(allow)),
+            Some(approvals::ApprovalDecision::Deny) => return self.reply(id, deny),
+            None => {}
         }
         let approval = AgentApprovalRequest {
             kind:AgentApprovalKind::Command, command:Some(command.into()), tool:Some(format!("{} command", provider.display_name())), input:None,

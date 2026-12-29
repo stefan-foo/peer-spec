@@ -12,6 +12,8 @@ import {
   sendAdvice,
   sendTooltip,
   sendUnavailableMessage,
+  isStopping,
+  stoppableRunId,
 } from "./composerAdvice";
 import { chat, ownAgent } from "./recipient";
 
@@ -94,9 +96,10 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     latestRunFailureDismissed: false,
     runFailureBusy: false,
     runFailureActionFailure: null,
+    secondAgent: null,
     continuing: false,
     stopFailure: null,
-    stopping: false,
+    stoppingRunId: null,
     posting: false,
     submissionPending: false,
     failure: null,
@@ -131,6 +134,7 @@ const comment: Message = {
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  second_agent: false,
   excerpt_replies: [],
   viewer_contexts: [],
   side_chats: [],
@@ -293,13 +297,19 @@ describe("attachments", () => {
   });
 
   it("offers Ask beside a running edit when the provider only answers", () => {
-    const waiting = { activeRunId: "r1", state: {
-      ...readyState, turn_run_id: "r1", agent_mode_unavailable: "ProviderAnswersOnly" as const,
-    } };
+    const waiting = {
+      activeRunId: "r1",
+      state: {
+        ...readyState,
+        turn_run_id: "r1",
+        agent_mode_unavailable: "ProviderAnswersOnly" as const,
+      },
+    };
     expect(advise(waiting).help).toBe("Ask now; the turn continues");
     expect(steerable(waiting)).toBe(false);
-    expect(advise({ ...waiting, state: { ...waiting.state, turn_answers_only: true } }).help)
-      .toBe("Queue for the next turn");
+    expect(advise({ ...waiting, state: { ...waiting.state, turn_answers_only: true } }).help).toBe(
+      "Queue for the next turn",
+    );
   });
 
   it("does not offer Play beside attachments, and allows them to steer a turn", () => {
@@ -422,5 +432,37 @@ describe("a message of excerpt replies alone", () => {
       }) as unknown as ComposerSnapshot;
     expect(hasContent(snapshot([]))).toBe(false);
     expect(hasContent(snapshot([quoted]))).toBe(true);
+  });
+});
+
+describe("the run Stop ends", () => {
+  const second = {
+    companion: null,
+    may_add: true,
+    providers: [],
+    working_run_id: "second",
+    answering: false,
+    failed_run: null,
+    can_continue: false,
+  };
+  it("is the second agent's when it works alone or the message goes to it, else the turn", () => {
+    const idle = snapshot({ secondAgent: second });
+    expect(stoppableRunId(idle)).toBe("second");
+    expect(stoppableRunId({ ...idle, activeRunId: "main" })).toBe("main");
+    expect(stoppableRunId({ ...idle, activeRunId: "main", to: { kind: "second_agent" } })).toBe("second");
+    expect(stoppableRunId({ ...idle, secondAgent: null })).toBeNull();
+  });
+
+  it("can still be stopped while the other agent's run is stopping", () => {
+    const asked = snapshot({
+      state: { ...readyState, turn_run_id: "main", stop_requested: true },
+      secondAgent: second,
+    });
+    expect(isStopping(asked, "main")).toBe(true);
+    expect(isStopping(asked, "second")).toBe(false);
+    const requested = snapshot({ stoppingRunId: "second" });
+    expect(isStopping(requested, "second")).toBe(true);
+    expect(isStopping(requested, "main")).toBe(false);
+    expect(isStopping(requested, null)).toBe(false);
   });
 });

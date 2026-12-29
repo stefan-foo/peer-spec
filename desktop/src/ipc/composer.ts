@@ -14,6 +14,7 @@ import type {
   Draft,
   EncodedPeerToken,
   ExtensionCommand,
+  InlineChatDefaults,
   LocatedExtensionCommand,
   LocatedPeerToken,
   LocatedSkillMention,
@@ -187,6 +188,21 @@ export function startSideChatDraft(
  */
 export function forkDiscussion(conversationId: string, messageId: string): Promise<DiscussionFork> {
   return call("fork_discussion", { conversation_id: conversationId, message_id: messageId });
+}
+
+/** `set_second_agent`: brings a second agent into the discussion, or gives its part to another model or level. */
+export function setSecondAgent(conversationId: string, choice: InlineChatDefaults): Promise<null> {
+  return call("set_second_agent", { conversation_id: conversationId, choice });
+}
+
+/** `remove_second_agent`: takes the second agent out of the discussion at once; its messages stay. */
+export function removeSecondAgent(conversationId: string): Promise<null> {
+  return call("remove_second_agent", { conversation_id: conversationId });
+}
+
+/** `continue_agent_exchange`: lets the discussion's two agents go on after their exchange stopped or paused. */
+export function continueAgentExchange(conversationId: string): Promise<null> {
+  return call("continue_agent_exchange", { conversation_id: conversationId });
 }
 
 /** `save_composer_preferences`: the composer's mode and model choice. */

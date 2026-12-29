@@ -11,6 +11,7 @@ import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AboutSettings } from "./AboutSettings";
 import { AgentPage } from "./AgentPage";
+import { secondAgentSearchTerms } from "./SecondAgentSettings";
 import { ExtensionsSettings, extensionsSearchTerms } from "./ExtensionsSettings";
 import { dictationSearchTerms } from "./DictationSettings";
 import { GeneralSettings } from "./GeneralSettings";
@@ -104,6 +105,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
     title: "Agent",
     names: [
       "Instructions",
+      ...secondAgentSearchTerms,
       "Other people",
       "Let others talk to my agent",
       "Ask me each time",

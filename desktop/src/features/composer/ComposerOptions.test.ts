@@ -3,7 +3,7 @@ import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, fire, mount, pressKey, query, type Mounted } from "../../components/mountForTest";
-import type { AgentModel } from "../../generated/bindings";
+import type { AgentModel, CompanionState } from "../../generated/bindings";
 import { ComposerOptions } from "./ComposerOptions";
 import type { ComposerSession } from "./composerSession";
 
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
       unsandboxed_commands?: boolean;
     },
     refinement: { kind: "idle" },
+    secondAgent: null as CompanionState | null,
   },
   models: { discovering: false, pickable: { models: [] as AgentModel[] }, configuration: null },
 }));
@@ -37,11 +38,19 @@ const astra: AgentModel = {
 };
 const borealis: AgentModel = { ...astra, id: "borealis", display_name: "Borealis" };
 const setModel = vi.fn();
-const session = { setModel, refine: vi.fn() } as unknown as ComposerSession;
+const setSecondAgent = vi.fn(() => Promise.resolve());
+const removeSecondAgent = vi.fn(() => Promise.resolve());
+const session = {
+  setModel,
+  setSecondAgent,
+  removeSecondAgent,
+  refine: vi.fn(),
+} as unknown as ComposerSession;
 let view: Mounted | undefined;
 beforeEach(() => {
   state.snapshot.model = { model: { provider: "codex", model_id: "astra" }, reasoning_effort: "low" };
   state.snapshot.state = null;
+  state.snapshot.secondAgent = null;
   state.models.pickable.models = [astra, borealis];
 });
 afterEach(() => {
@@ -192,11 +201,11 @@ describe("composer model control", () => {
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     view?.rerender(h(ComposerOptions, { session }));
     expect(query(container, "button.composer-chip").textContent).toBe("Borealis · Low");
-    const high = [...document.querySelectorAll<HTMLElement>('.ps-menu-control [role="radio"]')].find(
+    const medium = [...document.querySelectorAll<HTMLElement>('.ps-menu-control [role="radio"]')].find(
       (item) => item.textContent === "High",
     );
-    if (high === undefined) throw new Error("High reasoning level is missing");
-    click(high);
+    if (medium === undefined) throw new Error("High reasoning level is missing");
+    click(medium);
     expect(setModel).toHaveBeenLastCalledWith({
       model: { provider: "codex", model_id: "borealis" },
       reasoning_effort: "high",
@@ -337,5 +346,91 @@ describe("composer model control", () => {
     click(query(render(), "button.composer-chip"));
     expect(document.querySelector('li[role="group"]')).toBeNull();
     expect(query(document.body, ".ps-menu-header").textContent).toBe("Model");
+  });
+});
+
+describe("a second agent in the model menu", () => {
+  const alone: CompanionState = {
+    companion: null,
+    may_add: true,
+    providers: ["codex", "claude"],
+    working_run_id: null,
+    answering: false,
+    failed_run: null,
+    can_continue: false,
+  };
+  const opus: AgentModel = { ...astra, provider: "claude", id: "opus", display_name: "Opus" };
+  const gemini: AgentModel = { ...astra, provider: "antigravity", id: "gemini", display_name: "Gemini" };
+  const claudeOpus = { model: { provider: "claude", model_id: "opus" }, reasoning_effort: "high" } as const;
+  const menus = () => [...document.querySelectorAll<HTMLElement>('[role="menu"]')];
+  const entries = (menu: HTMLElement | undefined) => [
+    ...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []),
+  ];
+  const labels = (menu: HTMLElement | undefined) =>
+    entries(menu).map((entry) => query(entry, ".ps-menu-label").textContent);
+  const choose = (menu: HTMLElement | undefined, label: string) => {
+    const found = entries(menu).find((entry) => query(entry, ".ps-menu-label").textContent === label);
+    if (found === undefined) throw new Error(`${label} is missing`);
+    click(found);
+  };
+
+  it("offers nothing where the discussion cannot have one", () => {
+    state.snapshot.secondAgent = { ...alone, may_add: false };
+    click(query(render(), "button.composer-chip"));
+    expect(labels(menus()[0])).toEqual(["Astra", "Borealis", "Refresh models"]);
+  });
+
+  it("adds one through the same choice, with only the models it can run, and stays open for its level", () => {
+    state.snapshot.secondAgent = alone;
+    state.models.pickable.models = [astra, opus, gemini];
+    click(query(render(), "button.composer-chip"));
+    expect(labels(menus()[0]).at(-1)).toBe("Add a second agent");
+    choose(menus()[0], "Add a second agent");
+    expect(labels(menus()[1])).toEqual(["Astra", "Opus"]);
+    expect(menus()[1]?.querySelector('[aria-checked="true"]')).toBeNull();
+    choose(menus()[1], "Opus");
+    expect(setSecondAgent).toHaveBeenCalledExactlyOnceWith({
+      ...claudeOpus,
+      reasoning_effort: "medium",
+    });
+    expect(setModel).not.toHaveBeenCalled();
+
+    state.snapshot.secondAgent = { ...alone, companion: claudeOpus };
+    view?.rerender(h(ComposerOptions, { session }));
+    const medium = [...(menus()[1]?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])].find(
+      (level) => level.textContent === "Medium",
+    );
+    if (medium === undefined) throw new Error("The reasoning levels are missing");
+    click(medium);
+    expect(setSecondAgent).toHaveBeenLastCalledWith({ ...claudeOpus, reasoning_effort: "medium" });
+    expect(menus()).toHaveLength(0);
+  });
+
+  it("leaves the composer row as it is and is named, changed and removed in the menu", () => {
+    state.models.pickable.models = [astra, opus];
+    state.snapshot.secondAgent = alone;
+    const row = render().innerHTML;
+    state.snapshot.secondAgent = { ...alone, companion: claudeOpus };
+    view?.rerender(h(ComposerOptions, { session }));
+    const container = view?.container as HTMLElement;
+    expect(container.innerHTML).toBe(row);
+    click(query(container, "button.composer-chip"));
+    const entry = entries(menus()[0]).at(-1);
+    expect(entry?.textContent).toBe("Second agentOpus");
+    choose(menus()[0], "Second agent");
+    expect(labels(menus()[1])).toEqual(["Astra", "Opus", "Remove second agent"]);
+    choose(menus()[1], "Remove second agent");
+    expect(removeSecondAgent).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["no model for it is known", true, [gemini]],
+    ["the discussion can no longer have one", false, [astra, opus]],
+  ])("can only be removed where %s", (_, mayAdd, models) => {
+    state.models.pickable.models = models;
+    state.snapshot.secondAgent = { ...alone, may_add: mayAdd, companion: claudeOpus };
+    click(query(render(), "button.composer-chip"));
+    choose(menus()[0], "Second agent");
+    expect(labels(menus()[1])).toEqual(["Remove second agent"]);
   });
 });

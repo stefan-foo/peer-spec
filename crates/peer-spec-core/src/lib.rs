@@ -279,6 +279,7 @@ impl Workbench {
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
+        agent::companion::pause_after_restart(&store.connection)?;
         // Shared-specification replicas reconnect only when the person asks.
         collaboration::replica::pause_after_restart(&store.connection)?;
         let mut operations: Vec<_> = review::recover(&store)?
@@ -529,7 +530,7 @@ impl Workbench {
             ));
         }
         let project = project(&self.core.catalog(), &proposal.summary.project_id)?;
-        let manifest = proposal
+        let manifest: Vec<_> = proposal
             .files
             .iter()
             .map(|f| creation::ManifestEntry {
@@ -537,13 +538,15 @@ impl Workbench {
                 digest: f.digest.clone(),
             })
             .collect();
-        let id = creation::create(
-            &self.core,
-            &project,
-            &prepared,
-            &proposal.summary.title,
-            manifest,
-        )?;
+        let id = self.before_automatic_runs(|| {
+            creation::create(
+                &self.core,
+                &project,
+                &prepared,
+                &proposal.summary.title,
+                manifest.clone(),
+            )
+        })?;
         self.writer()?.creation_previews.remove(plan_id);
         specification(&self.core.catalog(), &id)
     }

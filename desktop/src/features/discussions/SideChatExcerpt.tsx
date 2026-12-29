@@ -8,7 +8,9 @@ export function excerptSource(parent: SideChatParent): string {
   if (parent.parent_title === null) return "Parent deleted";
   const from = `From ${displayTitle(parent.parent_title)}`;
   const { parent_author: author } = parent;
-  return author === null ? from : `${from} · ${authorLabel(author.author, author.person)}`;
+  return author === null
+    ? from
+    : `${from} · ${authorLabel(author.author, author.person, author.second_agent)}`;
 }
 
 /**

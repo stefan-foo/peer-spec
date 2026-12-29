@@ -192,6 +192,16 @@ export function effectiveDiagramRepairDefaults(): Promise<InlineChatDefaults | n
   return call("effective_diagram_repair_defaults");
 }
 
+/** `second_agent_allowed`: whether discussions may have a second agent. */
+export function secondAgentAllowed(): Promise<boolean> {
+  return call("second_agent_allowed");
+}
+
+/** `set_second_agent_allowed`: allows a second agent, or stops every one. */
+export function setSecondAgentAllowed(enabled: boolean): Promise<void> {
+  return call("set_second_agent_allowed", { enabled });
+}
+
 /** `agent_talk_settings`: "Let others talk to my agent" and the per-person overrides (SPEC-018 REQ-115.4). */
 export function agentTalkSettings(): Promise<AgentTalkSettings> {
   return call("agent_talk_settings");

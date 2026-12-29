@@ -19,6 +19,11 @@ export function personColor(pin: string): number {
   return (hash >>> 0) % personColorCount;
 }
 
+/** The palette index of a discussion's second agent: violet, or teal for a person who is violet. */
+export function secondAgentColor(ownPin: string | null): number {
+  return personColor(ownPin ?? "self") === 3 ? 2 : 3;
+}
+
 /**
  * The palette index of a message's person: their key pin (`PersonRef.pin`), or for this device's own
  * person `ownPin` (`own_key_pin`), so every device shows a person in the same colour (REQ-113.2). Only a

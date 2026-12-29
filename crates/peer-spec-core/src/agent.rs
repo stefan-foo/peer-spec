@@ -12,6 +12,7 @@ mod capture;
 pub(crate) use capture::with_legacy_project_creation;
 mod choice;
 mod compaction;
+pub(crate) mod companion;
 mod composer;
 mod continuity;
 mod corrections;
@@ -66,6 +67,7 @@ pub(crate) use choice::offered_effort;
 pub use choice::{AgentChoice, AgentIntegrations};
 pub(crate) use compaction::DIRECTORY as COMPACTIONS_DIRECTORY;
 pub use compaction::{CompactCommand, CompactUnavailableReason, CompactionOutcome};
+pub use companion::{CompanionFailure, CompanionState};
 pub use composer::{
     ComposerSelection, ComposerState, DesignComposerRequest, EditingAction, SendUnavailableReason,
 };
@@ -324,17 +326,30 @@ pub(crate) struct AgentRuntime {
 const ENDED_TURN_WAIT: Duration = Duration::from_secs(5);
 /// At most this many runs keep a rendered preview; more active runs than that start over.
 const PREVIEW_CACHE_LIMIT: usize = 16;
+/// Which slot of its discussion a run holds; each slot takes one run at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunLane {
+    /// The discussion's own turn, in its own agent context.
+    Turn,
+    /// A Single worker's run, in the specification's worker context.
+    Worker,
+    /// An ask beside the discussion's turn (`asks`), in a context of its own.
+    Ask,
+    /// A run of the discussion's second agent (`companion`), in the context that agent keeps.
+    /// Nothing of the discussion waits for it.
+    Companion,
+}
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
     conversation_id: String,
     /// `None` for a project discussion's run, which no specification's close waits for.
     specification_id: Option<String>,
-    editing_worker: bool,
-    /// The run is an ask beside the discussion's turn (`asks`): it holds the discussion's ask
-    /// slot, not its turn.
-    side_ask: bool,
+    project_id: Option<String>,
+    lane: RunLane,
     /// The run answers only; while it is in progress, a new ask of its discussion waits.
     answer: bool,
+    /// Nobody asked for the run (`companion`).
+    automatic: bool,
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
@@ -491,6 +506,7 @@ impl AgentRuntime {
 
 /// One admission request for a provider turn (Ask, Parallel sessions edit, worker handoff, or a
 /// queued job at dispatch).
+#[derive(Clone)]
 struct CapturedRequest<'a> {
     pub conversation_id: &'a str,
     pub run_id: &'a str,
@@ -524,6 +540,8 @@ impl TurnPreparation {
             .ok()
             .map(|context| context.working_directory().to_owned());
         let choice = choice::PreparedChoice::prepare(core, explicit, working_directory.as_deref());
+        #[cfg(test)]
+        companion::tests::meanwhile();
         Self {
             context,
             choice,
@@ -551,9 +569,7 @@ struct PendingStart {
     run: AgentRun,
     frozen: capture::FrozenInput,
     lease: ownership::RunLease,
-    editing_worker: bool,
-    /// The run is an ask beside the discussion's turn (`asks`).
-    side_ask: bool,
+    lane: RunLane,
     /// The run answers only (an Answer action).
     answer: bool,
     /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
@@ -1210,6 +1226,17 @@ impl Workbench {
         choice: Option<AgentChoice>,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(request.run_id)?;
+        if request.queued.is_some() {
+            return self.begin_action_once(request, choice);
+        }
+        self.before_automatic_runs(|| self.begin_action_once(request.clone(), choice.clone()))
+    }
+
+    fn begin_action_once(
+        &self,
+        request: CapturedRequest<'_>,
+        choice: Option<AgentChoice>,
+    ) -> Result<AgentRun, WorkbenchError> {
         self.await_ended_turns(request.conversation_id)?;
         // Prepare without the writer: a new capture's repository walk, templates and choices.
         let preparation = request.queued.is_none().then(|| {
@@ -1294,20 +1321,38 @@ impl Workbench {
             }
             return Ok(Admitted::Existing(Box::new(run)));
         }
-        let editing_worker: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
-            [run_id],
-            |r| r.get(0),
+        let (editing_worker, answers_by_itself): (bool, bool) = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker'),
+                 EXISTS(SELECT 1 FROM agent_reservations r JOIN exchange_turns x ON x.run_id=r.run_id
+                     WHERE r.conversation_id=?2)",
+            [run_id, conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        // An automatic answer holds the discussion's turn only until the person asks for something.
+        let turn_is_the_persons = if answers_by_itself {
+            companion::require_none(transaction, |run| run.is_turn_of(conversation_id))
+        } else {
+            Ok(())
+        };
         // A new ask waits for an ask already in progress (as a follow-up), and runs in its own
         // context beside the discussion's turn when that turn is in progress or queued.
         let personal_answer = action_request.0 == AgentActionIntent::Answer && !editing_worker;
-        if personal_answer && asks::in_progress(transaction, conversation_id, None)? {
+        if personal_answer
+            && turn_is_the_persons.is_ok()
+            && asks::in_progress(transaction, conversation_id, None)?
+        {
             return Err(asks::ask_in_progress());
         }
         let side_ask = personal_answer
             && queued.is_none()
             && asks::runs_beside_turn(transaction, conversation_id)?;
+        let lane = if side_ask {
+            RunLane::Ask
+        } else if editing_worker {
+            RunLane::Worker
+        } else {
+            RunLane::Turn
+        };
         let admitted_conversation =
             crate::conversations::required_conversation(transaction, conversation_id)?;
         // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5), before anything
@@ -1316,39 +1361,25 @@ impl Workbench {
             crate::conversations::require_edit_allowed(transaction, &admitted_conversation)?;
         }
         let admitted_owner = admitted_conversation.owner()?;
-        match &admitted_owner {
-            DiscussionOwner::Specification { specification_id } => {
-                // A Git checkout that is changing this specification's folder refuses new turns.
-                let admitted_path: String = transaction.query_row(
-                    "SELECT path FROM specifications WHERE id=?1",
-                    [specification_id],
-                    |row| row.get(0),
+        require_startable(state, transaction, &admitted_owner)?;
+        if let DiscussionOwner::Specification { specification_id } = &admitted_owner
+            && action_request.0 == AgentActionIntent::RequestEdit
+        {
+            scheduling::generation(state, specification_id)?;
+            if queued.is_none() {
+                scheduling::require_editing_admission(&state.store, specification_id)?;
+                let parallel: bool = transaction.query_row(
+                    "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
+                    [specification_id], |row| row.get(0),
                 )?;
-                state
-                    .checkouts
-                    .require_unreserved(std::path::Path::new(&admitted_path))?;
-                // An untrusted project refuses new turns and queued dispatches before any
-                // process (D39).
-                crate::projects::require_trusted_specification(transaction, specification_id)?;
-                if action_request.0 == AgentActionIntent::RequestEdit {
-                    scheduling::generation(state, specification_id)?;
-                    if queued.is_none() {
-                        scheduling::require_editing_admission(&state.store, specification_id)?;
-                        let parallel: bool = transaction.query_row(
-                            "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
-                            [specification_id], |row| row.get(0),
-                        )?;
-                        if !parallel {
-                            return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
-                        }
-                    }
+                if !parallel {
+                    return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
                 }
             }
-            // A project discussion's run starts in the project's repository (SPEC-014 §4.2): an
-            // untrusted project refuses it before any process, as for a specification (SCN-273).
-            DiscussionOwner::Project { project_id } => {
-                crate::projects::require_trusted_project(transaction, project_id)?;
-            }
+        }
+        // Nothing is stopped for a request that is refused anyway.
+        if admitted_conversation.message_version == expected_message_version {
+            turn_is_the_persons?;
         }
         let (admitted_specification, admitted_project) = admitted_owner.columns();
         let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
@@ -1357,7 +1388,7 @@ impl Workbench {
         }
         // The discussion's turn, the Single worker's run and an ask beside the turn each hold
         // their own slot of the discussion; Compact now also holds the turn's (`compaction`).
-        let busy = if !editing_worker && !side_ask {
+        let busy = if lane == RunLane::Turn {
             match asks::discussion_busy(transaction, &self.agents.compactions, conversation_id)? {
                 Some(asks::DiscussionBusy::Compacting) => return Err(compaction::compacting()),
                 busy => busy.is_some(),
@@ -1382,10 +1413,7 @@ impl Workbench {
             // A worker whose run ended and that only settles its discussion's follow-ups holds
             // neither a turn nor a provider slot; its settlement may start the next turn.
             if active.values().any(|run| {
-                run.phase.is_running()
-                    && run.conversation_id == conversation_id
-                    && run.editing_worker == editing_worker
-                    && run.side_ask == side_ask
+                run.phase.is_running() && run.conversation_id == conversation_id && run.lane == lane
             }) {
                 return Err(WorkbenchError::Conflict("This discussion already has an agent turn in progress. Its next turn starts when this one ends.".into()));
             }
@@ -1426,7 +1454,7 @@ impl Workbench {
                 let configuration = choice?.resolve(saved.as_ref(), None)?;
                 // Before the capture, which reads what the open context was already sent. An
                 // ask beside the turn leaves the discussion's context alone.
-                if !editing_worker && !side_ask {
+                if lane == RunLane::Turn {
                     ended_context = end_unusable_context(
                         transaction,
                         conversation_id,
@@ -1485,7 +1513,7 @@ impl Workbench {
                 .optional()?
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
         };
-        if !editing_worker && !side_ask {
+        if lane == RunLane::Turn {
             // A closed context's workspace record goes with it; storage maintenance removes the
             // folder.
             if let Some(closed) = transaction
@@ -1512,12 +1540,10 @@ impl Workbench {
         // A side chat's turn names its parent's workspace, and one that starts its context
         // decides how, once (SPEC-033 REQ-255). A queued input is written again with it.
         // A fork's first own turn decides the same way (`fork_start`).
-        let turn = if side_ask {
-            side_chat_start::SideChatTurn::Ask
-        } else if editing_worker {
-            side_chat_start::SideChatTurn::Worker
-        } else {
-            side_chat_start::SideChatTurn::Discussion
+        let turn = match lane {
+            RunLane::Turn => side_chat_start::SideChatTurn::Discussion,
+            RunLane::Worker => side_chat_start::SideChatTurn::Worker,
+            RunLane::Ask | RunLane::Companion => side_chat_start::SideChatTurn::Ask,
         };
         let context_start = side_chat_start::admit(
             state,
@@ -1553,8 +1579,7 @@ impl Workbench {
         // An ask beside the turn has no workspace: it reads the owner's files and writes only its
         // scratch.
         let in_place = admitted_specification.is_some()
-            && !side_ask
-            && !editing_worker
+            && lane == RunLane::Turn
             && frozen.edits_in_place(transaction)?;
         let workspace_owner = admitted_specification
             .filter(|_| !side_ask && !in_place)
@@ -1623,8 +1648,7 @@ impl Workbench {
             run,
             frozen,
             lease,
-            editing_worker,
-            side_ask,
+            lane,
             answer: action_request.0 == AgentActionIntent::Answer,
             workspace_owner,
             in_place,
@@ -1662,6 +1686,7 @@ impl Workbench {
                 .iter()
                 .filter(|(_, run)| {
                     run.conversation_id == conversation_id
+                        && run.lane != RunLane::Companion
                         && run.phase.is_running()
                         && !run.worker.is_finished()
                 })
@@ -1698,13 +1723,13 @@ impl Workbench {
             mut run,
             frozen,
             lease,
-            editing_worker,
-            side_ask,
+            lane,
             answer,
             workspace_owner,
             in_place,
             ended_context,
         } = pending;
+        let automatic = frozen.purpose().is_automatic();
         let storage_directory = self.core.directory().to_path_buf();
         if let Some(context_id) = ended_context {
             workspace::remove_closed_files(&self.core, &context_id);
@@ -1718,36 +1743,38 @@ impl Workbench {
         let settlement = FollowUpSettlement {
             workbench: self.handle(),
             run_id: run.run_id.clone(),
+            lane,
             cancellation: cancellation.clone(),
             phase: phase.clone(),
         };
         #[cfg(test)]
         let capture_hook = capture::AFTER_SOURCES_FROZEN.with(|hook| hook.borrow_mut().take());
-        let worker = std::thread::Builder::new()
-            .name("peer-codex-turn".into())
-            .spawn(move || {
-                #[cfg(test)]
-                capture::AFTER_SOURCES_FROZEN.with(|hook| *hook.borrow_mut() = capture_hook);
-                let ask_context =
-                    side_ask.then(|| (worker_state.clone(), worker_run.context_id.clone()));
-                let outcome = prepare_run(
-                    worker_state,
-                    worker_run,
-                    frozen,
-                    workspace_owner,
-                    in_place,
-                    storage_directory,
-                    lease,
-                    worker_cancel,
-                    receiver,
-                );
-                // An ask's context ends with its run: its provider process and folder go.
-                if let Some((core, context_id)) = ask_context {
-                    workspace::remove_closed_files(&core, &context_id);
-                }
-                settlement.run();
-                outcome
-            });
+        let thread = std::thread::Builder::new().name("peer-codex-turn".into());
+        #[cfg(test)]
+        let thread = companion::tests::thread_of_a_run(thread);
+        let worker = thread.spawn(move || {
+            #[cfg(test)]
+            capture::AFTER_SOURCES_FROZEN.with(|hook| *hook.borrow_mut() = capture_hook);
+            let own_context = matches!(lane, RunLane::Ask)
+                .then(|| (worker_state.clone(), worker_run.context_id.clone()));
+            let outcome = prepare_run(
+                worker_state,
+                worker_run,
+                frozen,
+                workspace_owner,
+                in_place,
+                storage_directory,
+                lease,
+                worker_cancel,
+                receiver,
+            );
+            // Such a context ends with its run: its provider process and folder go.
+            if let Some((core, context_id)) = own_context {
+                workspace::remove_closed_files(&core, &context_id);
+            }
+            settlement.run();
+            outcome
+        });
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => {
@@ -1762,6 +1789,7 @@ impl Workbench {
                     persistence::publish_run(&state, &run.run_id)?;
                 }
                 self.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
+                self.settle_exchange(&run.run_id);
                 return Ok(run);
             }
         };
@@ -1776,9 +1804,10 @@ impl Workbench {
             ActiveRun {
                 conversation_id: run.conversation_id.clone(),
                 specification_id: run.specification_id.clone(),
-                editing_worker,
-                side_ask,
+                project_id: run.project_id.clone(),
+                lane,
                 answer,
+                automatic,
                 cancellation,
                 commands,
                 worker,
@@ -1940,14 +1969,17 @@ impl Workbench {
         Ok(ContainmentStatus { expected, provider })
     }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
-        let run = persistence::load(&self.writer()?.store.connection, run_id)?
-            .ok_or_else(|| unavailable("Agent run is unavailable."))?;
+        let run = {
+            let state = self.writer()?;
+            persistence::load(&state.store.connection, run_id)?
+                .ok_or_else(|| unavailable("Agent run is unavailable."))?
+        };
         self.with_preview(run)
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
         let state = self.writer()?;
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
-        let mut query=state.store.connection.prepare("SELECT snapshot FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 100")?;
+        let mut query=state.store.connection.prepare(&format!("SELECT snapshot FROM agent_runs r WHERE conversation_id=?1 AND NOT {} ORDER BY ordinal DESC LIMIT 100", companion::UNSEEN_RUN))?;
         query
             .query_map([conversation_id], |r| r.get::<_, String>(0))?
             .map(|item| Ok(serde_json::from_str(&item?)?))
@@ -1983,6 +2015,7 @@ impl Workbench {
                 "UPDATE agent_reservations SET cancel_requested=1 WHERE run_id=?1",
                 [run_id],
             )? != 0;
+            companion::person_stopped(&transaction, run_id)?;
             let version = if requested {
                 Some(transaction.query_row(
                     "UPDATE agent_runs SET version=version+1 WHERE id=?1 RETURNING version",
@@ -2164,7 +2197,8 @@ impl Workbench {
 
     /// Whether an agent turn is reserved or still running for one of `specification_ids`: the
     /// rule [`Self::require_no_agent_for_specifications`] refuses on, readable without the writer
-    /// for a control that explains why a command would be refused.
+    /// for a control that explains why a command would be refused. An automatic run is none: the
+    /// command ends it.
     pub(crate) fn agent_active_for_specifications(
         &self,
         specification_ids: &[String],
@@ -2175,7 +2209,10 @@ impl Workbench {
         }
         // One read of the few reserved specifications, however many are asked about.
         let reserved: Vec<Option<String>> = connection
-            .prepare_cached("SELECT DISTINCT specification_id FROM agent_reservations")?
+            .prepare_cached(&format!(
+                "SELECT DISTINCT specification_id FROM agent_reservations r WHERE NOT {}",
+                companion::automatic_run("r.run_id")
+            ))?
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         if reserved
@@ -2190,6 +2227,7 @@ impl Workbench {
             r.specification_id
                 .as_ref()
                 .is_some_and(|id| specification_ids.contains(id))
+                && !r.automatic
                 && !r.worker.is_finished()
         }))
     }
@@ -2258,6 +2296,31 @@ fn end_unusable_context(
     end_discussion_context(transaction, conversation_id)
 }
 
+/// Refuses a run for `owner` before any process while a Git checkout is changing the
+/// specification's folder, or while the project is not trusted (D39, SCN-273).
+fn require_startable(
+    state: &WriterSection<'_>,
+    transaction: &Connection,
+    owner: &DiscussionOwner,
+) -> Result<(), WorkbenchError> {
+    match owner {
+        DiscussionOwner::Specification { specification_id } => {
+            let path: String = transaction.query_row(
+                "SELECT path FROM specifications WHERE id=?1",
+                [specification_id],
+                |row| row.get(0),
+            )?;
+            state
+                .checkouts
+                .require_unreserved(std::path::Path::new(&path))?;
+            crate::projects::require_trusted_specification(transaction, specification_id)
+        }
+        DiscussionOwner::Project { project_id } => {
+            crate::projects::require_trusted_project(transaction, project_id)
+        }
+    }
+}
+
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.
 fn capacity_reached() -> WorkbenchError {
     WorkbenchError::AgentCapacity(format!(
@@ -2304,6 +2367,7 @@ impl Workbench {
 struct FollowUpSettlement {
     workbench: WorkbenchHandle,
     run_id: String,
+    lane: RunLane,
     cancellation: Cancellation,
     phase: Arc<WorkerPhase>,
 }
@@ -2313,13 +2377,20 @@ impl FollowUpSettlement {
         let Self {
             workbench,
             run_id,
+            lane,
             cancellation,
             phase,
         } = self;
         phase.settling();
         match workbench.workbench() {
             Some(workbench) => {
-                workbench.settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase)
+                // Nothing of the discussion waits for the companion.
+                if lane == RunLane::Companion {
+                    phase.settled();
+                } else {
+                    workbench.settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase);
+                }
+                workbench.settle_exchange(&run_id);
             }
             // The workbench is gone; waiting follow-ups are held when the store opens again.
             None => phase.settled(),
@@ -2337,7 +2408,8 @@ impl FollowUpSettlement {
 /// An in-place run (`in_place`, SPEC-035 D5) instead snapshots the specification folder and works
 /// in it, at the same time as the specification's other in-place turns; it waits only for an Undo
 /// and for an ended turn whose change is still being recorded. Once its turn ended, whatever the
-/// outcome, its own turn change is recorded, and only then is the turn released.
+/// outcome, its own turn change is recorded, and only then is the turn released. A run that only
+/// reads takes no hold and records no change.
 #[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
@@ -2367,7 +2439,13 @@ fn prepare_run(
         let pending_creation = frozen
             .project_pending_creation()
             .map(|pending| pending.cloned());
-        let in_place_start = if in_place {
+        let in_place_start = if in_place && frozen.reads_only() {
+            let root = frozen.specification_root(run.require_specification()?);
+            Some(capture::InPlaceTurnStart {
+                path: crate::platform::canonicalize(&root.path)?,
+                snapshot: in_place::take_snapshot(&root, state.objects(), &cancellation)?,
+            })
+        } else if in_place {
             let root = frozen.specification_root(run.require_specification()?);
             let hold = state.in_place_turns().acquire(
                 in_place::TurnClaim {
@@ -2422,7 +2500,10 @@ fn prepare_run(
         let mut capture = capture;
         // The turn's provider session gets the extensions active now (SPEC-031 §5) and, in a
         // specification discussion, PeerSpec's own tools (SPEC-035 D7).
-        capture.extensions = capture.read_extensions(&state)?;
+        // The second agent gets no extensions.
+        if !capture.purpose.is_companion() {
+            capture.extensions = capture.read_extensions(&state)?;
+        }
         capture.peer_spec_tools = Some(state.peer_spec_tools().offer(&state, &run.context_id)?);
         // A project discussion's folder starts every turn from its Pending creation (D2).
         capture.new_specification = pending_creation
@@ -2493,6 +2574,7 @@ fn prepare_run(
                         folder: capture.working_directory().to_owned(),
                         viewport: design_viewport,
                         plugin_sessions: capture.extensions.session_ids().to_vec(),
+                        purpose: capture.purpose,
                         cancellation: cancellation.clone(),
                     },
                 )),

@@ -24,7 +24,7 @@ use std::time::Duration;
 /// Whether job `j` needs a conversation reservation another turn still holds.
 const DISCUSSION_BUSY: &str = "EXISTS(
     SELECT 1 FROM agent_reservations r WHERE r.conversation_id=j.conversation_id
-    AND ((r.ask=0 AND r.editing_worker=(j.mode='SingleWorker'))
+    AND ((r.ask=0 AND r.companion_id IS NULL AND r.editing_worker=(j.mode='SingleWorker'))
         OR (r.ask=1 AND j.mode!='SingleWorker'
             AND json_extract(j.input,'$.manifest.action.intent')='Answer'))
 )";
@@ -536,6 +536,8 @@ impl Workbench {
             }
         };
         let identity = frozen.identity();
+        #[cfg(test)]
+        crate::agent::companion::tests::meanwhile();
         if let Err(error) = self.begin_captured_action(
             super::CapturedRequest {
                 conversation_id: &job.conversation_id,
@@ -556,13 +558,15 @@ impl Workbench {
             // An unstarted admission keeps its place.
             if persistence::load(&tx, &job.job_id)?
                 .is_some_and(|r| r.status == AgentRunStatus::Queued)
-                && (matches!(error, WorkbenchError::AgentCapacity(_))
-                    || matches!(error, WorkbenchError::Conflict(_))
-                        && tx.query_row(
-                            &format!("SELECT {DISCUSSION_BUSY} FROM editing_jobs j WHERE j.id=?1"),
-                            [&job.job_id],
-                            |row| row.get::<_, bool>(0),
-                        )?)
+                && (matches!(
+                    error,
+                    WorkbenchError::AgentCapacity(_) | WorkbenchError::AutomaticRuns(_)
+                ) || matches!(error, WorkbenchError::Conflict(_))
+                    && tx.query_row(
+                        &format!("SELECT {DISCUSSION_BUSY} FROM editing_jobs j WHERE j.id=?1"),
+                        [&job.job_id],
+                        |row| row.get::<_, bool>(0),
+                    )?)
             {
                 tx.execute(
                     "UPDATE editing_jobs SET state='Queued',version=version+1 WHERE id=?1",

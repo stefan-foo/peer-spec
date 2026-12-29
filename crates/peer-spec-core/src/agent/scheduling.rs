@@ -23,7 +23,7 @@ mod presentation;
 mod session_controls;
 mod state;
 mod types;
-pub(super) use context::worker_context;
+pub(super) use context::{worker_context, worker_context_compacted};
 pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
 pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN, WORKING_JOB};
 pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};

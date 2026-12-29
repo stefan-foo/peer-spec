@@ -52,7 +52,8 @@
 //!   `wait_for_interrupt` does.
 //!
 //! - `hooks`: `"refuse"` answers the turn's `initialize` control request (the question hook,
-//!   SPEC-026 D5) with an error control response; by default it succeeds. The turn goes on after
+//!   SPEC-026 D5) with an error control response; by default it succeeds.
+//!   `"old"` answers as a CLI that ignores a hook's `onFailure`. The turn goes on after
 //!   a refusal, and an `ask` still sends its `hook_callback` so the denial can be observed. A turn
 //!   answers an `initialize` that arrives before its user message and then reads the message.
 //! - `requests_before_ask`: control request bodies (for example a `can_use_tool`) sent after
@@ -285,9 +286,13 @@ fn turn(arguments: &[String], script: &Value) {
                         "request_id": value["request_id"], "error": "Hooks refused by the script"}}),
                     );
                 } else {
+                    let mut response = json!({"commands": []});
+                    if script["hooks"] != "old" {
+                        response["hook_on_failure_supported"] = json!(true);
+                    }
                     emit(
                         &json!({"type": "control_response", "response": {"subtype": "success",
-                        "request_id": value["request_id"], "response": {"commands": []}}}),
+                        "request_id": value["request_id"], "response": response}}),
                     );
                 }
             }

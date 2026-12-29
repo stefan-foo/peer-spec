@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 /// The longest the request line and headers may be together.
 const MAXIMUM_HEAD_BYTES: usize = 16 * 1024;
-/// The longest request body: a JSON-RPC message of a tool call.
-const MAXIMUM_BODY_BYTES: usize = 1024 * 1024;
+/// The longest request body, a JSON-RPC message of a tool call: a whole message of an agent, whose
+/// characters JSON may escape with six times their bytes, and what surrounds it.
+const MAXIMUM_BODY_BYTES: usize =
+    6 * crate::conversations::MAXIMUM_AGENT_BODY_BYTES + MAXIMUM_HEAD_BYTES;
 /// How long a read or write of a connection may wait.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a whole request may take to arrive, so a client sending a byte at a time cannot hold one

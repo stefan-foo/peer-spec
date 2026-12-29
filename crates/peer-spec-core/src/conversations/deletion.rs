@@ -1,6 +1,7 @@
 //! Discussion deletion removes live composer/transcript data while preserving immutable source provenance.
 //! Tombstones retain retired identities so delayed commands cannot create replacement discussions.
 use super::*;
+use crate::agent::companion;
 use crate::storage::Store;
 use sha2::{Digest, Sha256};
 
@@ -117,7 +118,18 @@ impl Workbench {
 
     /// Deletes only the exact previewed live discussion data; source and immutable run/proposal evidence remain.
     /// A committed token retries successfully. Changed drafts, messages or evidence require a new preview.
+    /// The two agents' automatic runs end first; the preview leaves them out.
     pub fn delete_discussion(
+        &self,
+        conversation_id: &str,
+        expected_revision_token: &str,
+    ) -> Result<(), WorkbenchError> {
+        self.before_automatic_runs(|| {
+            self.delete_discussion_once(conversation_id, expected_revision_token)
+        })
+    }
+
+    fn delete_discussion_once(
         &self,
         conversation_id: &str,
         expected_revision_token: &str,
@@ -142,6 +154,7 @@ impl Workbench {
             &state,
         );
         require_token(&preview.revision_token, expected_revision_token)?;
+        companion::require_none(&transaction, |run| run.conversation_id == conversation_id)?;
         transaction.execute("UPDATE conversations SET title='Deleted discussion',message_version=0,resolution_version=0,resolved=0,read_message_version=0 WHERE id=?1", [conversation_id])?;
         transaction.execute(
             "INSERT INTO discussion_deletions(conversation_id,revision_token) VALUES(?1,?2)",
@@ -169,6 +182,7 @@ impl Workbench {
         // context row, and its folder after the commit (SPEC-016 REQ-102.11).
         let closed =
             crate::agent::workspace::forget_conversation_context(&transaction, conversation_id)?;
+        let second_agent = companion::forget(&transaction, conversation_id)?;
         // Design request rows name the messages, so they go first; picture rows and attachment
         // links go with each message by trigger.
         crate::design::requests::forget_discussion(&transaction, conversation_id)?;
@@ -204,7 +218,7 @@ impl Workbench {
             crate::agent::scheduling::publish_editing(&state, id)?;
         }
         drop(state);
-        if let Some(context_id) = closed {
+        for context_id in closed.into_iter().chain(second_agent) {
             crate::agent::workspace::remove_closed_files(&self.core, &context_id);
         }
         Ok(())
@@ -464,7 +478,19 @@ fn discussion_preview(
         ));
     }
     crate::review::creation::require_no_preparing(&store.connection, id)?;
-    let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying'))", [id], |r| r.get(0))?;
+    // The automatic runs of its two agents end by themselves when it is deleted, so neither their
+    // progress nor their end changes what the person confirmed.
+    let asked_for = format!("NOT {}", companion::automatic_run("r.id"));
+    let active: bool = store.connection.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1 AND NOT {})
+                 OR EXISTS(SELECT 1 FROM agent_runs r WHERE conversation_id=?1 AND {} AND {asked_for})",
+            companion::automatic_run("agent_reservations.run_id"),
+            crate::agent::ACTIVE_RUN,
+        ),
+        [id],
+        |r| r.get(0),
+    )?;
     if active {
         return Err(conflict(
             "Stop this discussion's active agent run before deleting it.",
@@ -481,7 +507,9 @@ fn discussion_preview(
     for sql in [
         "SELECT json_array(id,specification_id,project_id,title,scope,message_version,resolution_version,resolved) FROM conversations WHERE id=?1",
         "SELECT json_array(id,revision) FROM drafts WHERE conversation_id=?1 ORDER BY id",
-        "SELECT json_array(id,snapshot) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal",
+        &format!(
+            "SELECT json_array(id,snapshot) FROM agent_runs r WHERE conversation_id=?1 AND {asked_for} ORDER BY ordinal"
+        ),
         "SELECT json_array(a.run_id,a.digest) FROM agent_admissions a WHERE EXISTS (SELECT 1 FROM json_each(a.input, '$.review_comments.discussions') d WHERE json_extract(d.value, '$.conversation_id')=?1) ORDER BY a.run_id",
         "SELECT json_array(id,evidence,status) FROM proposals WHERE conversation_id=?1 ORDER BY ordinal",
         "SELECT json_array(id,evidence,status,specification_id,decided_at) FROM creation_proposals WHERE conversation_id=?1 ORDER BY ordinal",

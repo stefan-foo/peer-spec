@@ -485,7 +485,8 @@ fn remove_workspace(
     Ok(true)
 }
 
-/// A context's workspace folder has a record, or a run of that context is live: the context's
+/// A context's workspace folder has a record, a second agent keeps it, or a run of that context
+/// is live: the context's
 /// first preparation creates the folder before its record is written.
 fn workspace_in_use(connection: &Connection, context_id: &str) -> Result<bool, WorkbenchError> {
     let recorded: bool = connection.query_row(
@@ -493,7 +494,9 @@ fn workspace_in_use(connection: &Connection, context_id: &str) -> Result<bool, W
         [context_id],
         |row| row.get(0),
     )?;
-    Ok(recorded || context_run_live(connection, context_id)?)
+    Ok(recorded
+        || crate::agent::companion::keeps_context(connection, context_id)?
+        || context_run_live(connection, context_id)?)
 }
 
 /// A run of the context is active, queued or reserved.

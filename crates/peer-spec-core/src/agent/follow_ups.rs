@@ -36,7 +36,7 @@
 //! Every committed change advances the discussion's follow-up version and publishes
 //! [`crate::ChangeKind::FollowUpsChanged`]. Follow-up text never enters diagnostics.
 use super::{
-    AgentActionIntent, AgentChoice, AgentRunStatus, TurnPreparation, WorkerPhase, capture,
+    AgentActionIntent, AgentChoice, AgentRunStatus, RunLane, TurnPreparation, WorkerPhase, capture,
     persistence,
     steering::{self, PreparedSteering, SteeringAdmission},
     submission::{
@@ -395,9 +395,13 @@ impl Workbench {
                     PreparedSteering::prepare(&self.core).map(|prepared| (target, prepared))
                 })
                 .transpose()?;
+            #[cfg(test)]
+            super::companion::tests::meanwhile();
             let committed = {
                 let _in_flight = self.agents.begin_submission(&request.submission_id);
-                self.commit_follow_up(&request, &submission, steering.as_ref(), check)?
+                self.before_automatic_runs(|| {
+                    self.commit_follow_up(&request, &submission, steering.as_ref(), check)
+                })?
             };
             match committed {
                 Committed::TurnChanged if attempts < TURN_CHANGE_ATTEMPTS => continue,
@@ -472,6 +476,8 @@ impl Workbench {
             return Ok(Committed::SubmitNow);
         };
         crate::conversations::deletion::require_live(&transaction, &conversation_id)?;
+        // The person's message never waits for an automatic answer and never steers one.
+        self.require_no_automatic_run(&transaction, |run| run.is_turn_of(&conversation_id))?;
         let follow_ups = load_all(&transaction, &conversation_id)?;
         let turn = super::discussion_turn_id(&transaction, &conversation_id)?;
         if request.steer && turn.as_ref() != steering.map(|(target, _)| target) {
@@ -684,6 +690,17 @@ impl Workbench {
         valid_id(follow_up_id)?;
         let submission_id = uuid::Uuid::new_v4().to_string();
         let _in_flight = self.agents.begin_submission(&submission_id);
+        self.before_automatic_runs(|| {
+            self.send_follow_up_once(follow_up_id, expected_version, &submission_id)
+        })
+    }
+
+    fn send_follow_up_once(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+        submission_id: &str,
+    ) -> Result<FollowUpDelivery, WorkbenchError> {
         // The steer and the turn are prepared for the discussion's turn as read now; when that
         // turn ends or another starts meanwhile, the follow-up is judged again against the
         // discussion as it is then (a turn that ended takes it as a new turn).
@@ -713,12 +730,15 @@ impl Workbench {
             )?;
             let current = load_one(&transaction, follow_up_id)?;
             require_current(&current, expected_version)?;
+            self.require_no_automatic_run(&transaction, |run| {
+                run.is_turn_of(&current.conversation_id)
+            })?;
             if steering_target(&transaction, &current)? != target {
                 continue;
             }
             let steer = target.as_deref().zip(steering.as_ref());
             let (delivery, effect) =
-                self.post_and_act(&state, &transaction, &current, &submission_id, turn, steer)?;
+                self.post_and_act(&state, &transaction, &current, submission_id, turn, steer)?;
             transaction.commit()?;
             crate::conversations::publish_changed(&state, &current.conversation_id)?;
             publish_follow_ups(&state, &current.conversation_id)?;
@@ -1025,7 +1045,7 @@ impl Workbench {
     /// run of the discussion's turn ([`super::DISCUSSION_TURN`]) in
     /// progress, or the worker of one that has not settled the follow-ups yet. Lock order: the caller holds the writer; the
     /// lifecycle map is taken last and released before reading which worker runs count.
-    fn has_turn(
+    pub(super) fn has_turn(
         &self,
         connection: &Connection,
         conversation_id: &str,
@@ -1052,8 +1072,8 @@ impl Workbench {
                     && !run.worker.is_finished()
                     && run.phase.awaits_settlement()
             })
-            .filter(|(_, run)| !run.side_ask)
-            .map(|(id, run)| (id.clone(), run.editing_worker))
+            .filter(|(_, run)| matches!(run.lane, RunLane::Turn | RunLane::Worker))
+            .map(|(id, run)| (id.clone(), run.lane == RunLane::Worker))
             .collect();
         for (run_id, editing_worker) in unsettled {
             if !editing_worker || super::is_discussion_turn(connection, &run_id)? {
@@ -1083,8 +1103,9 @@ impl Workbench {
                     && !run.worker.is_finished()
                     && run.phase.awaits_settlement()
                     && run.answer
+                    && run.lane != RunLane::Companion
             })
-            .map(|(id, run)| (id.clone(), run.side_ask || !run.editing_worker))
+            .map(|(id, run)| (id.clone(), run.lane != RunLane::Worker))
             .collect();
         for (run_id, own) in unsettled {
             if own || super::is_discussion_turn(connection, &run_id)? {
@@ -1111,6 +1132,17 @@ impl Workbench {
         valid_id(follow_up_id)?;
         let submission_id = uuid::Uuid::new_v4().to_string();
         let _in_flight = self.agents.begin_submission(&submission_id);
+        self.before_automatic_runs(|| {
+            self.ask_follow_up_once(follow_up_id, expected_version, &submission_id)
+        })
+    }
+
+    fn ask_follow_up_once(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+        submission_id: &str,
+    ) -> Result<FollowUpAsked, WorkbenchError> {
         let (follow_up, owner) = {
             let reads = self.core.reads()?;
             let follow_up = load_one(&reads, follow_up_id)?;
@@ -1130,6 +1162,7 @@ impl Workbench {
         let mut current = load_one(&transaction, follow_up_id)?;
         require_current(&current, expected_version)?;
         let conversation_id = current.conversation_id.clone();
+        self.require_no_automatic_run(&transaction, |run| run.is_turn_of(&conversation_id))?;
         if self.has_ask(&transaction, &conversation_id, None)? {
             transaction.execute(
                 "UPDATE discussion_follow_ups SET mode='Ask',hold_reason=NULL,hold_detail=NULL,
@@ -1144,7 +1177,7 @@ impl Workbench {
         }
         current.mode = FollowUpMode::Ask;
         let (delivery, effect) =
-            self.post_and_act(&state, &transaction, &current, &submission_id, turn, None)?;
+            self.post_and_act(&state, &transaction, &current, submission_id, turn, None)?;
         transaction.commit()?;
         crate::conversations::publish_changed(&state, &conversation_id)?;
         publish_follow_ups(&state, &conversation_id)?;
@@ -1586,6 +1619,14 @@ fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, Wor
     follow_up.viewer_contexts =
         crate::plugins::ask_context::labels(connection, Holder::FollowUp(&follow_up.id))?;
     Ok(follow_up)
+}
+
+/// Whether a follow-up waits for the discussion's turn.
+pub(super) fn any_waiting(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(first_waiting(connection, conversation_id, None)?.is_some())
 }
 
 /// The first waiting follow-up, of mode `only` when given.

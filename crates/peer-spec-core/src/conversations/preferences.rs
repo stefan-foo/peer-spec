@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 /// Who the next message of a discussion goes to (SPEC-020 D1, the composer's To chip). Restoring
 /// it never starts an agent; it is kept per discussion until the person changes it (REQ-128.3).
 ///
-/// Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, or `person_agent` with its
-/// `person_id`). A value naming no known person is refused when saved; the interface judges
+/// Stored and sent as `{"kind": ...}` (`chat`, `own_agent`, `second_agent`, or
+/// `person_agent` with its `person_id`). A value naming no known person is refused when saved; the interface judges
 /// whether another person's agent can be reached now (owner present, agent brought in).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -24,6 +24,9 @@ pub enum ComposerRecipient {
     /// Another person's agent (SPEC-018 REQ-115.2): the message is posted for that agent and
     /// runs nothing on this device.
     PersonAgent { person_id: String },
+    /// The discussion's second agent (`agent::companion`), which answers in the discussion beside
+    /// your own agent.
+    SecondAgent,
 }
 
 /// Durable discussion choices (SPEC-035 D2). Changing the model also updates the seed for new
@@ -121,6 +124,23 @@ pub(crate) fn allow_app_screenshots(
         "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
         params![id, preferences.encoded()?],
     )?;
+    Ok(())
+}
+
+/// The second agent leaves discussion `id`: a next message meant for it goes to the person's own
+/// agent. The caller publishes the discussion change after commit.
+pub(crate) fn forget_second_agent(connection: &Connection, id: &str) -> Result<(), WorkbenchError> {
+    let preferences = for_conversation(connection, id)?;
+    if preferences.to == ComposerRecipient::SecondAgent {
+        let preferences = ComposerPreferences {
+            to: ComposerRecipient::OwnAgent,
+            ..preferences
+        };
+        connection.execute(
+            "UPDATE conversations SET composer_preferences=?2 WHERE id=?1",
+            params![id, preferences.encoded()?],
+        )?;
+    }
     Ok(())
 }
 

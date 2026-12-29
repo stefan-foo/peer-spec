@@ -7,7 +7,7 @@ pub(crate) mod preview;
 mod reply;
 pub(super) mod segments;
 use super::workspace::{DerivedProposal, PlannedPublication, WorkspaceNote};
-use super::{AgentRun, AgentRunStatus, continuity, persistence, unavailable};
+use super::{AgentRun, AgentRunStatus, companion, continuity, persistence, unavailable};
 use crate::{CoreState, WorkbenchError, files};
 pub(crate) use reply::{Reply, ReplyError};
 use rusqlite::{OptionalExtension, params};
@@ -524,6 +524,9 @@ pub(super) fn commit(
                 &identity.action.trigger_message_id,
                 output.suggested_replies(),
             )?;
+            if identity.purpose.is_companion() {
+                companion::posted(&transaction, run)?;
+            }
         }
         let retitled = adopt_title(&transaction, run, output.reply())?;
         // The turn completed, so its change was published; without a reply it then fails.
@@ -1595,6 +1598,7 @@ mod tests {
                 folder: std::path::PathBuf::new(),
                 viewport: None,
                 plugin_sessions: Vec::new(),
+                purpose: crate::agent::companion::Purpose::Ordinary,
                 cancellation: crate::Cancellation::new(),
             };
             super::super::reply_metadata::set(

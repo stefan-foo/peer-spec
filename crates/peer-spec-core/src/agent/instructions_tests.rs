@@ -11,6 +11,7 @@ fn facts(intent: AgentActionIntent, means: EditingMeans) -> TurnFacts<'static> {
         },
         intent,
         full_access: false,
+        reads_only: false,
         auto_accept: None,
         copy: Some(Path::new("/copy")),
         project_directory: None,
@@ -45,6 +46,14 @@ fn a_turn_context_states_only_the_flags_of_its_turn() {
         edit.starts_with("From Anna to you. People who wrote here: Anna.\nCopy: /copy\n"),
         "{edit}"
     );
+    let reads = turn_context(&TurnFacts {
+        reads_only: true,
+        ..facts(AgentActionIntent::Answer, EditingMeans::ConfinedCommands)
+    });
+    assert!(reads.contains("This turn only reads"), "{reads}");
+    for absent in ["/ask", "approval mechanism", "discarded"] {
+        assert!(!reads.contains(absent), "{absent}: {reads}");
+    }
     let ask = turn_context(&facts(AgentActionIntent::Answer, EditingMeans::EditTools));
     assert!(
         ask.contains("/ask: answer only. Leave the copy unchanged"),

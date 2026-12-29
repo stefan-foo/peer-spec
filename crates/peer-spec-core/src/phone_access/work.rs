@@ -5,11 +5,10 @@ use super::api::{VISIBLE_SPEC, pending_question, require_path};
 use crate::agent::submission::SubmissionAdmission;
 use crate::agent::{self, AgentRun, AgentRunStatus};
 use crate::review::{self, EntryKind, ProposalStatus, ProposalSummary};
-use crate::source_diff::{self, ProposalDiffLineEnding, ProposalDiffRowKind};
+use crate::source_diff;
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::fmt::Write;
 
 #[cfg(test)]
 mod tests;
@@ -339,43 +338,7 @@ pub(super) fn diff(
     Ok(json!({ "path": path, "kind": kind, "diff": text, "reason": null }))
 }
 
-/// Use the desktop's line comparison and context, with a tighter mobile rendering budget.
-/// Refuse the entire comparison instead of dropping changes from a partial result.
+/// The desktop's line comparison and context, with a tighter mobile rendering budget.
 fn format_diff(before: &str, after: &str) -> Option<String> {
-    if before.len() + after.len() > MAX_DIFF_BYTES
-        || before.lines().chain(after.lines()).take(10_001).count() > 10_000
-    {
-        return None;
-    }
-    let mut text = String::new();
-    for hunk in source_diff::proposal_diff(before, after).hunks? {
-        let old = hunk
-            .rows
-            .iter()
-            .find_map(|row| row.before_line_number)
-            .unwrap_or(0);
-        let new = hunk
-            .rows
-            .iter()
-            .find_map(|row| row.after_line_number)
-            .unwrap_or(0);
-        writeln!(text, "@@ -{old} +{new} @@").ok()?;
-        for row in hunk.rows {
-            text.push(match row.kind {
-                ProposalDiffRowKind::Added => '+',
-                ProposalDiffRowKind::Removed => '-',
-                ProposalDiffRowKind::Context => ' ',
-            });
-            text.push_str(&row.source);
-            match row.line_ending {
-                ProposalDiffLineEnding::Lf => text.push('\n'),
-                ProposalDiffLineEnding::Crlf => text.push_str("\r\n"),
-                ProposalDiffLineEnding::None => text.push_str("\n\\ No newline at end of file\n"),
-            }
-        }
-        if text.len() > MAX_DIFF_BYTES {
-            return None;
-        }
-    }
-    Some(text)
+    source_diff::unified(before, after, MAX_DIFF_BYTES)
 }

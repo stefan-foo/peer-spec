@@ -3,8 +3,8 @@
 //! A context's binding is a provider context reference: the provider that owns it and its thread
 //! identifier, with the provider's boundary record stored opaquely (Codex: `codex::boundary`). A
 //! context bound to one provider is never resumed by another (D22). Its owner is the discussion
-//! (`agent_contexts`), the Single worker (`editing_specs`) or an ask beside the discussion's turn
-//! (`agent_asks`).
+//! (`agent_contexts`), the Single worker (`editing_specs`), an ask beside the discussion's turn
+//! (`agent_asks`) or a discussion's second agent (`discussion_companions`).
 use super::{AgentRun, ModelRef, capture::Capture, policy};
 use crate::WorkbenchError;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -104,6 +104,9 @@ pub(super) struct Delivered {
     /// in a specification discussion, which has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_digest: Option<String>,
+    /// The note about the discussion's second agent. Left out of the record without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_digest: Option<String>,
 }
 
 /// The stable instructions of every context under containment policy version 3 (SPEC-016
@@ -254,7 +257,7 @@ pub(super) const NATIVE_EXECUTION: &str = "native_execution";
 /// Records `access` in a requested `boundary`: the [`FULL_ACCESS`] key under full access, nothing
 /// otherwise, so the other modes and either specification changes share one context.
 pub(super) fn mark_access(boundary: &mut Value, access: super::Access) {
-    if access.is_full() {
+    if access.mode() == super::AgentMode::FullAccess {
         boundary[FULL_ACCESS] = json!(true);
         boundary[NATIVE_EXECUTION] = json!(true);
     }
@@ -291,8 +294,11 @@ pub(super) fn load(
         [&run.run_id],
         |r| r.get(0),
     )?;
-    let ask = super::asks::provider_thread(connection, &run.run_id)?;
-    let owner: Option<String> = if let Some(thread) = ask {
+    let own = match super::asks::provider_thread(connection, &run.run_id)? {
+        None => super::companion::provider_thread(connection, run)?,
+        ask => ask,
+    };
+    let owner: Option<String> = if let Some(thread) = own {
         thread
     } else if worker {
         connection.query_row("SELECT worker_provider_thread_id FROM editing_specs WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id],|r|r.get(0))?
@@ -446,6 +452,8 @@ pub(super) fn bind(
     )?;
     let changed = if super::asks::is_ask(&transaction, &run.run_id)? {
         super::asks::bind(&transaction, &run.run_id, id)?
+    } else if super::companion::purpose(&transaction, &run.run_id)?.is_companion() {
+        super::companion::bind(&transaction, run, id)?
     } else if worker {
         transaction.execute("UPDATE editing_specs SET worker_provider_thread_id=?3 WHERE specification_id=?1 AND worker_context_id=?2",params![run.specification_id,run.context_id,id])?
     } else {
@@ -591,13 +599,14 @@ pub(super) fn clear_pending(connection: &Connection, run: &AgentRun) -> Result<(
     Ok(())
 }
 
-/// Worker names never rename the originating private discussion.
+/// The name a worker's or a second agent's session gets never renames the discussion.
 pub(super) fn owns_discussion(
     connection: &Connection,
     run: &AgentRun,
 ) -> Result<bool, WorkbenchError> {
     Ok(!connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')",
+        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND mode='SingleWorker')
+             OR EXISTS(SELECT 1 FROM companion_runs WHERE run_id=?1)",
         [&run.run_id],
         |r| r.get::<_, bool>(0),
     )?)

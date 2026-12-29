@@ -211,6 +211,8 @@ function typingSession(): ComposerSession {
     resetAgentContext: never,
     compactAgentContext: never,
     stopAgent: never,
+    setSecondAgent: never,
+    removeSecondAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locateExtensionCommands: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),

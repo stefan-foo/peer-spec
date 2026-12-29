@@ -21,6 +21,7 @@
 //! | the stage holds only journal-owned partial or unverified entries | remove the stage, `abandoned` |
 //! | neither stage nor own destination exists | `abandoned` |
 //! | anything else, or the project cannot be observed | `failed`, Discard offered |
+use crate::agent::companion;
 use crate::journal::{Observation, StepKind, Steps, Writer};
 use crate::platform::{self, AccessMode};
 use crate::spec_path::SpecPath;
@@ -346,13 +347,19 @@ pub(crate) fn create(
                 ));
             }
             let reserved: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1)",
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM agent_reservations r WHERE conversation_id=?1 AND NOT {})",
+                    companion::automatic_run("r.run_id")
+                ),
                 [&proposal.summary.conversation_id],
                 |r| r.get(0),
             )?;
             if reserved {
                 return Err(WorkbenchError::Conflict("An agent run owns this discussion. Finish or stop it before creating the specification.".into()));
             }
+            companion::require_none(&transaction, |run| {
+                run.conversation_id == proposal.summary.conversation_id
+            })?;
         }
         transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest,creation_proposal_id) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7,?8)",params![record.id,record.project_id,record.target,record.stage,serde_json::to_string(&record.parents)?,record.title,serde_json::to_string(&record.manifest)?,record.creation_proposal_id])?;
         crate::journal::record(

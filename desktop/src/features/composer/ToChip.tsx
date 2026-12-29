@@ -1,12 +1,12 @@
 import { type CSSProperties, type ReactElement, useCallback, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup } from "../../components";
-import { type ComposerRecipient, type RecipientChoice, sameRecipient } from "./recipient";
+import { type ComposerRecipient, type RecipientChoice, offersAnswerOnly, sameRecipient } from "./recipient";
 
 /**
  * The composer's To chip (SPEC-020 D1, REQ-128.1): who the next message goes to, as a compact text
  * chip with a menu, the only control that decides whether an agent runs. The menu lists Chat (or
- * Note), your agent and every other person's agent, an unavailable one disabled with its reason,
+ * Note), your agent, the discussion's second agent and every other person's agent, an unavailable one disabled with its reason,
  * then "Answer only", the menu form of `/ask`. The chip is tinted by whose agent it is (`tint`, a
  * person colour index) in shared discussions; solo discussions and Chat are neutral.
  * Agents are named in text only. Answer only is not written on the chip: the composer's Send turns
@@ -56,7 +56,7 @@ export function ToChip({
     { kind: "header", label: "Send to" },
     ...choices.filter((choice) => choice.owner === undefined).map((choice) => entry(choice)),
     ...agents.map((choice, index) => entry(choice, index === 0)),
-    ...(to.kind === "chat"
+    ...(!offersAnswerOnly(to)
       ? []
       : [
           {
@@ -81,6 +81,7 @@ export function ToChip({
         type="button"
         className="composer-chip composer-to-chip"
         data-tinted={tint === null ? undefined : true}
+        data-second={to.kind === "second_agent" || undefined}
         style={style}
         aria-haspopup="menu"
         aria-expanded={open}

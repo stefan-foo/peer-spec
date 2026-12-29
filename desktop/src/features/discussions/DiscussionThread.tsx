@@ -29,9 +29,10 @@ import {
   setConversationResolved,
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
-import { forkDiscussion, sendOptionChoice } from "../../ipc/composer";
+import { continueAgentExchange, forkDiscussion, sendOptionChoice } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 
+import type { RunFailureAction } from "../agent/runPresentation";
 import { RunInput } from "../agent/RunInput";
 import { ContentSurface } from "../reader/ContentSurface";
 import { useFileReference } from "../reader/useFileReference";
@@ -76,12 +77,14 @@ import { type SideChatBar, ThreadBar, type ThreadPanelControls } from "./ThreadB
 import { AgentRequestActions } from "./AgentRequestActions";
 import { useRequestCardSlots } from "./AgentRequestCard";
 import { type AgentRequestOutcome, ownerCheckout } from "./agentRequestModel";
+import { PausedExchange } from "./PausedExchange";
 import { PeerActivityLines } from "./PeerActivityLines";
 import { type PeerAgentTurn, peerAgentTurns, peopleNames } from "./peerActivityModel";
 import { ThreadComposer } from "./ThreadComposer";
-import { ThreadParticipants } from "./ThreadParticipants";
+import { SecondAgentAvatar, ThreadParticipants } from "./ThreadParticipants";
 import {
   advertisedModelNames,
+  type SecondAgentActivity,
   transcriptMarkup,
   transcriptWorkUpdates,
   unsentMessages,
@@ -242,6 +245,20 @@ export function DiscussionThread({
     transcript?.messages,
     transcript?.snapshot.active_run_id ?? null,
     transcript?.snapshot.latest_run_id ?? null,
+    transcript?.snapshot.companion ?? null,
+  );
+  const secondAgent = transcript?.snapshot.companion ?? null;
+  const secondWorking = work?.secondWorking ?? null;
+  const answering = secondAgent?.answering === true;
+  const secondDoing = useMemo(
+    (): SecondAgentActivity | null =>
+      secondWorking === null
+        ? null
+        : {
+            doing: secondWorking.work.waiting ? "waiting for you" : answering ? "answering" : "reading",
+            model: secondWorking.model,
+          },
+    [secondWorking, answering],
   );
   const conversation = transcript?.snapshot.conversation ?? null;
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
@@ -430,6 +447,18 @@ export function DiscussionThread({
     reportReadingFailure,
   );
   const working = failure.working;
+  const secondFailure = useTranscriptFailure(
+    specificationId,
+    selectedId,
+    work?.secondFailed ?? null,
+    transcript?.snapshot ?? null,
+    reportReadingFailure,
+  );
+  // Each acts on its own run alone.
+  const actOnFailure = (runId: string, action: RunFailureAction) => {
+    failure.act(runId, action);
+    secondFailure.act(runId, action);
+  };
   const { canComment } = useDiscussionScope();
   // A side chat belongs to its parent message, so it is not forked.
   const canFork = canComment && sideChat === undefined && transcript?.snapshot.side_chat_parent === null;
@@ -438,6 +467,10 @@ export function DiscussionThread({
       ? null
       : transcriptMarkup(messages, workLines, messageSpans, shared, {
           working,
+          second: secondAgent?.companion?.model ?? null,
+          secondDoing,
+          secondFailed: secondFailure.working,
+          secondFailedReading: secondAgent?.failed_run?.can_retry === false,
           reasoning,
           steeredMessages,
           questionAnswers: work?.questionAnswers,
@@ -877,23 +910,28 @@ export function DiscussionThread({
         panel={panel}
         sideChat={sideChatParts.bar}
         participants={
-          showPeople ? (
-            <>
-              {participants.length > 0 && (
-                <ThreadParticipants
-                  participants={participants}
-                  specificationId={shared ? specificationId : null}
-                />
-              )}
-              {shared && (
-                <WorkspaceContextIndicator
-                  specificationId={specificationId}
-                  context={codeContext}
-                  allowMatch={presentation === "pane"}
-                />
-              )}
-            </>
-          ) : undefined
+          <>
+            {secondAgent?.may_add === true && secondAgent.companion !== null && (
+              <SecondAgentAvatar model={secondAgent.companion.model} names={modelNames} ownPin={ownPin} />
+            )}
+            {showPeople && (
+              <>
+                {participants.length > 0 && (
+                  <ThreadParticipants
+                    participants={participants}
+                    specificationId={shared ? specificationId : null}
+                  />
+                )}
+                {shared && (
+                  <WorkspaceContextIndicator
+                    specificationId={specificationId}
+                    context={codeContext}
+                    allowMatch={presentation === "pane"}
+                  />
+                )}
+              </>
+            )}
+          </>
         }
         title={
           renaming !== null ? (
@@ -1103,7 +1141,7 @@ export function DiscussionThread({
           onForkFromMessage={forkFromMessage}
           onOpenForkSource={openForkSource}
           onOpenAttachment={openMessageAttachment}
-          onRunFailureAction={failure.act}
+          onRunFailureAction={actOnFailure}
           onChooseOptions={chooseOptions}
           onChooseOtherOption={chooseOtherOption}
           onEscape={sideChat === undefined ? panel?.onBack : sideChatParts.onEscape}
@@ -1160,6 +1198,17 @@ export function DiscussionThread({
       )}
       {shared && (
         <PeerActivityLines specificationId={specificationId} conversationId={selectedId} sharing={sharing} />
+      )}
+      {transcript?.snapshot.companion.can_continue === true && canComment && (
+        <PausedExchange
+          onContinue={() => {
+            setActionFailure(null);
+            return continueAgentExchange(selectedId).then(posted, (error: unknown) => {
+              setActionFailure(`The agents could not continue: ${describeFailure(error)}`);
+              reloadTranscript();
+            });
+          }}
+        />
       )}
       {requests.unplaced}
       {transcript !== null && (

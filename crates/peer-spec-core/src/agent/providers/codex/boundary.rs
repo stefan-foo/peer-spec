@@ -54,7 +54,16 @@ pub(in crate::agent) fn requested(
     // Construct policy with symbolic per-action locations rather than rewriting arbitrary strings.
     let mut stable = overrides.to_vec();
     stable.retain(|(key, _)| key != "permissions" && !PER_TURN_OVERRIDES.contains(&key.as_str()));
-    if !place.access.is_full() {
+    // A turn that only reads keeps its context's boundary: its own limits are the run's.
+    let full = place.access.mode() == crate::agent::AgentMode::FullAccess;
+    let bound = policy::Permissions::for_turn(crate::agent::Access::new(place.access.mode()));
+    for (_, value) in stable
+        .iter_mut()
+        .filter(|(key, _)| key == "default_permissions")
+    {
+        *value = serde_json::to_string(bound.profile())?;
+    }
+    if !full {
         let profile = policy::sandbox_profile(
             Path::new("/peer-capture"),
             &place.repository.root,
@@ -100,11 +109,15 @@ pub(in crate::agent) fn requested(
 }
 
 impl Boundary {
-    /// The effective boundary the provider reported: the model provider, the permission profile
+    /// Whether `other` has the effective boundary the provider reported: the model provider, the permission profile
     /// and the environment. The approval policy is not part of it: it follows each turn's access,
-    /// which [`policy::verify_thread`] checks.
-    pub fn effective_boundary(&self) -> &Value {
-        &self.effective
+    /// which [`policy::verify_thread`] checks. A turn that only reads records no permission
+    /// profile, since it ran under another than its context's; none differs from any.
+    pub fn same_effective(&self, other: &Self) -> bool {
+        let profiles = [&self.effective, &other.effective].map(|value| &value["permissionProfile"]);
+        self.effective["modelProvider"] == other.effective["modelProvider"]
+            && self.effective["environmentId"] == other.effective["environmentId"]
+            && (profiles[0] == profiles[1] || profiles.iter().any(|profile| profile.is_null()))
     }
 
     /// Requires that `requested` keeps the recorded security boundary.
@@ -183,7 +196,8 @@ impl Boundary {
         Ok(Self {
             requested,
             input_version: 1,
-            effective: json!({"modelProvider":response["modelProvider"],"permissionProfile":response["activePermissionProfile"],
+            effective: json!({"modelProvider":response["modelProvider"],
+                "permissionProfile":(!place.access.reads_only()).then_some(&response["activePermissionProfile"]),
                 "environmentId":thread["environments"][0]["environmentId"]}),
             instruction_sources: sources,
         })
@@ -504,6 +518,33 @@ mod project_write_tests {
             effective: Value::Null,
             instruction_sources: vec![],
         };
+        // A turn that only reads runs under limits of its own and keeps its context's boundary.
+        for access in [crate::agent::Access::ASK, crate::agent::Access::FULL] {
+            let bound = |access| {
+                let overrides = policy::run_overrides(
+                    policy::Permissions::for_turn(access),
+                    policy::base_overrides(policy::Approvals::for_turn(access)),
+                    &capture,
+                    &repository.root,
+                    None,
+                    None,
+                    Some(&project),
+                    &scratch,
+                    &configuration,
+                    &policy,
+                    false,
+                )
+                .unwrap();
+                requested(
+                    &configuration,
+                    &SessionPlace { access, ..direct },
+                    &overrides,
+                    &policy,
+                )
+                .unwrap()
+            };
+            assert_eq!(bound(access), bound(access.reading_only()));
+        }
         let current = requested(&configuration, &direct, &[], &policy).unwrap();
         assert_eq!(current["project_write_directory"], json!(project));
         assert!(matches!(

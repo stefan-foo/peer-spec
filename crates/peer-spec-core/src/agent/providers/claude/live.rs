@@ -26,6 +26,8 @@ use crate::json_process::JsonProcess;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 /// Each Claude context retains its own verified stream between turns.
 pub(crate) type ClaudeProcesses = ContextProcesses<LiveProcess>;
@@ -40,6 +42,10 @@ pub(in crate::agent) struct LaunchIdentity {
     pub program: ProgramIdentity,
     pub working_directory: PathBuf,
     pub arguments: Vec<OsString>,
+    /// The process was started with the hook that keeps the main agent's automatic turns reading
+    /// only, which a discussion with a second agent needs. Every turn of such a discussion is
+    /// started with it, so they share one process and the session's cached beginning.
+    pub keeps_automatic_turns_reading: bool,
 }
 
 /// What a context's Claude Code session at a [`SessionPlace`] is started with: the invocation
@@ -126,6 +132,7 @@ impl<'a> SessionLaunch<'a> {
             program: models.program(executable)?,
             working_directory: place.working_directory().to_owned(),
             arguments: invocation.launch_arguments(),
+            keeps_automatic_turns_reading: false,
         };
         Ok(Self {
             invocation,
@@ -145,6 +152,10 @@ pub(crate) struct LiveProcess {
     /// Whether Claude Code has not refused the question hook registered at start. The hook is
     /// registered once per process (probe 3), so a refusal holds for every later turn.
     pub(super) hook_registered: bool,
+    /// Whether a tool call is refused when the hook of
+    /// [`LaunchIdentity::keeps_automatic_turns_reading`] fails; `None` until Claude Code answered
+    /// the registration.
+    pub(super) reading_enforced: Option<bool>,
     /// What its turns showed about the models' reasoning; a turn can open with a progress update.
     pub(super) hidden_reasoning: super::stream::HiddenReasoning,
 }
@@ -163,6 +174,7 @@ impl ContextProcess for LiveProcess {
         for _ in 0..1024 {
             match self.process.receiver.try_recv() {
                 Ok(Ok(line)) => {
+                    self.note_hooks(&line);
                     if !matches!(
                         line["type"].as_str(),
                         Some("command_lifecycle" | "control_response" | "rate_limit_event")
@@ -216,16 +228,19 @@ impl Lease<'_, LiveProcess> {
                     invocation.scratch,
                     "Claude Code",
                 )?;
-                process.send(
-                    &super::turn::hook_registration(invocation.uses_project_write_hook()),
-                    stop.cancellation(),
-                )?;
+                let mut hooks =
+                    super::turn::hook_registration(invocation.uses_project_write_hook());
+                if identity.keeps_automatic_turns_reading {
+                    super::turn::add_reading_hook(&mut hooks);
+                }
+                process.send(&hooks, stop.cancellation())?;
                 self.live.insert(LiveProcess {
                     process,
                     launch: identity,
                     session_id: invocation.session.id().to_owned(),
                     model: model.to_owned(),
                     hook_registered: true,
+                    reading_enforced: None,
                     hidden_reasoning: Default::default(),
                 })
             }
@@ -244,12 +259,54 @@ impl Lease<'_, LiveProcess> {
     }
 }
 
+impl LiveProcess {
+    /// Notes in `line` the answer to the hook registration, which may arrive at any time.
+    pub(super) fn note_hooks(&mut self, line: &Value) {
+        let response = &line["response"];
+        if line["type"] == "control_response"
+            && response["request_id"] == super::turn::HOOK_REQUEST_ID
+        {
+            // Without a second agent, only the turn itself takes note of a refusal.
+            if self.launch.keeps_automatic_turns_reading && response["subtype"] == "error" {
+                self.hook_registered = false;
+            }
+            self.reading_enforced = Some(
+                response["subtype"] == "success"
+                    && response["response"]["hook_on_failure_supported"] == true,
+            );
+        }
+    }
+
+    /// Whether Claude Code confirmed that a turn sent now can be kept reading only, waiting for its
+    /// answer to the hook registration if need be. Only an automatic turn needs it.
+    ///
+    /// Errors: a stop.
+    pub(super) fn keeps_reading(&mut self, stop: &StopCheckpoint) -> Result<bool, WorkbenchError> {
+        let deadline = Instant::now() + super::turn::INIT_TIMEOUT;
+        while self.launch.keeps_automatic_turns_reading
+            && self.reading_enforced.is_none()
+            && Instant::now() < deadline
+        {
+            stop.check()?;
+            match self
+                .process
+                .receiver
+                .recv_timeout(Duration::from_millis(100))
+            {
+                Ok(Ok(line)) => self.note_hooks(&line),
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Ok(self.reading_enforced == Some(true))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent::providers::context_process::CAPACITY;
     use crate::test_support::fake_provider;
-    use std::time::{Duration, Instant};
 
     /// A live `fake-claude` turn process for `context`, which exits when its stdin closes.
     fn started(folder: &Path) -> LiveProcess {
@@ -265,10 +322,12 @@ mod tests {
                     .unwrap(),
                 working_directory: folder.to_owned(),
                 arguments: Vec::new(),
+                keeps_automatic_turns_reading: false,
             },
             session_id: "session".into(),
             model: "m".into(),
             hook_registered: true,
+            reading_enforced: None,
             hidden_reasoning: Default::default(),
         }
     }

@@ -24,6 +24,7 @@ const message = (id: string, ordinal: number, html: string, human = false): Mess
   recorded_at: "2026-10-13T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  second_agent: false,
   excerpt_replies: [],
   viewer_contexts: [],
   side_chats: [],

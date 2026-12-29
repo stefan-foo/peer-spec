@@ -126,7 +126,7 @@ export function hasDiscussionTurn(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
- * The run Stop ends: the discussion’s turn as the core names it, or its own run until the core has
+ * The discussion’s turn in progress as the core names it, or its own run until the core has
  * answered. Resume of a paused One session queue starts the worker’s run, which is not the
  * discussion’s own (`activeRunId`) but is its turn.
  */
@@ -134,6 +134,30 @@ export function discussionTurnRunId(
   snapshot: Pick<ComposerSnapshot, "activeRunId" | "state">,
 ): string | null {
   return snapshot.state?.turn_run_id ?? snapshot.activeRunId;
+}
+
+/**
+ * The run Stop ends: the discussion’s turn, or the second agent's run. While both work, it is the
+ * one of the agent the message goes to.
+ */
+export function stoppableRunId(
+  snapshot: Pick<ComposerSnapshot, "activeRunId" | "state" | "secondAgent" | "to">,
+): string | null {
+  const turn = discussionTurnRunId(snapshot);
+  const second = snapshot.secondAgent?.working_run_id ?? null;
+  return snapshot.to.kind === "second_agent" ? (second ?? turn) : (turn ?? second);
+}
+
+/** Whether `runId` is stopping: requested here, or already asked of the discussion’s turn. */
+export function isStopping(
+  snapshot: Pick<ComposerSnapshot, "stoppingRunId" | "state">,
+  runId: string | null,
+): boolean {
+  if (runId === null) return false;
+  return (
+    snapshot.stoppingRunId === runId ||
+    (snapshot.state?.stop_requested === true && snapshot.state.turn_run_id === runId)
+  );
 }
 
 /**
@@ -240,6 +264,8 @@ function recipientHelp(to: ComposerRecipient, snapshot: ComposerSnapshot): strin
       return answersOnly(snapshot) ? "Send to your agent for an answer" : "Send to your agent";
     case "person_agent":
       return "Send to this person's agent; it runs on their computer";
+    case "second_agent":
+      return "Send to the second agent";
   }
 }
 

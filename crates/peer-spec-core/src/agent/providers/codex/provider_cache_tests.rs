@@ -354,6 +354,7 @@ fn a_warm_codex_connection_rechecks_settings_and_replaces_changed_launches() {
             approvals: Approvals::Never,
             permissions: Permissions::FullAccess,
             mcp_servers: &[],
+            subagents: true,
         };
         open_session(
             &cache,

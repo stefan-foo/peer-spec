@@ -13,11 +13,17 @@
 //! a test can run a parent turn between the side chat's admission and its fork request: a planned
 //! fork follows the parent thread's [`ForkMode`], then the turn context and the effective input
 //! are written as a real provider writes them. Other turns bind no context.
+//!
+//! A discussion with [`Lines`] ([`rehearse`]) asks nothing: each turn of its main agent and of its
+//! companion takes the next line, in a bound context that receives what a real one would.
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
     AgentRun, AgentRunStatus, InputSupport, ProviderKind,
     capture::Capture,
-    continuity, fork_start, instructions,
+    companion::Purpose,
+    continuity,
+    extensions::{McpServer, McpTransport},
+    fork_start, instructions,
     output::FinalOutput,
     persistence,
     providers::EditingMeans,
@@ -26,14 +32,14 @@ use crate::agent::{
     runner::persist,
     side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
-    unavailable,
+    tools, unavailable,
     work_steps::FileEdits,
     workspace,
 };
 use crate::spec_path::SpecPath;
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -106,6 +112,175 @@ fn start_side_chat_context(
     instructions::record_effective_input(capture, &capture.turn_prompt()?, &context)
 }
 
+/// What a rehearsed turn does.
+#[derive(Clone, Debug)]
+pub(in crate::agent) enum Line {
+    /// Answers with the text; a reading contributes it through its tool.
+    Say(String),
+    /// A reading that ends without its tool.
+    Silence,
+    Fail,
+    /// The provider no longer has the session.
+    Lost,
+    /// Edits its folder as the JSON script says, then gives the script's answer.
+    Edit(Value),
+    /// Runs until [`release`]d or stopped, then does what the line says.
+    Hold(Box<Line>),
+}
+
+/// The next lines of a rehearsed discussion. An agent without a line left says [`MAIN_LINE`], is
+/// silent about an answer it reads, and answers the person with [`COMPANION_LINE`].
+#[derive(Default)]
+pub(in crate::agent) struct Lines {
+    main: VecDeque<Line>,
+    companion: VecDeque<Line>,
+    released: usize,
+}
+
+pub(in crate::agent) const MAIN_LINE: &str = "Main answer.";
+pub(in crate::agent) const COMPANION_LINE: &str = "Second agent's answer.";
+
+/// The rehearsed discussions, by discussion so tests running at once never share lines.
+static LINES: Mutex<Option<HashMap<String, Lines>>> = Mutex::new(None);
+
+fn with_lines<T>(conversation_id: &str, act: impl FnOnce(&mut Lines) -> T) -> Option<T> {
+    crate::execution::recover_lock(&LINES)
+        .as_mut()
+        .and_then(|lines| lines.get_mut(conversation_id))
+        .map(act)
+}
+
+/// Adds lines for the main agent and the companion of `conversation_id`, rehearsed from now on.
+pub(in crate::agent) fn rehearse(
+    conversation_id: &str,
+    main: impl IntoIterator<Item = Line>,
+    companion: impl IntoIterator<Item = Line>,
+) {
+    let mut lines = crate::execution::recover_lock(&LINES);
+    let lines = lines
+        .get_or_insert_with(HashMap::new)
+        .entry(conversation_id.to_owned())
+        .or_default();
+    lines.main.extend(main);
+    lines.companion.extend(companion);
+}
+
+/// Lets one held turn of `conversation_id` go on.
+pub(in crate::agent) fn release(conversation_id: &str) {
+    with_lines(conversation_id, |lines| lines.released += 1);
+}
+
+/// Runs a rehearsed turn; `None` in a discussion without lines.
+fn rehearsed(
+    state: &Arc<CoreState>,
+    run: &mut AgentRun,
+    capture: &Capture,
+    stop: &StopCheckpoint,
+) -> Result<Option<FinalOutput>, WorkbenchError> {
+    let companion = capture.purpose.is_companion();
+    let reading = capture.purpose == Purpose::Reading;
+    let Some(line) = with_lines(&run.conversation_id, |lines| {
+        let line = if companion {
+            lines.companion.pop_front()
+        } else {
+            lines.main.pop_front()
+        };
+        line.unwrap_or_else(|| match (companion, reading) {
+            (_, true) => Line::Silence,
+            (true, false) => Line::Say(COMPANION_LINE.into()),
+            (false, _) => Line::Say(MAIN_LINE.into()),
+        })
+    }) else {
+        return Ok(None);
+    };
+    if matches!(line, Line::Lost) {
+        return Err(continuity::refused());
+    }
+    if capture.planned_fork().is_some() {
+        start_side_chat_context(state, run, capture)?;
+    } else {
+        let continuation = continuity::load(&*state.reads()?, run)?;
+        let resumed = continuation.thread_id.is_some();
+        capture.write_turn_context(&continuation, resumed, false, &[])?;
+        let context = capture.additional_context(EditingMeans::EditTools, None)?;
+        instructions::record_effective_input(capture, &capture.turn_prompt()?, &context)?;
+    }
+    {
+        let guard = state.writer()?;
+        let connection = &guard.store.connection;
+        let unbound = continuity::load(connection, run)?.thread_id.is_none();
+        continuity::pending(connection, run)?;
+        if unbound {
+            let thread = format!("fake-{}", uuid::Uuid::new_v4());
+            continuity::bind(connection, run, &thread, &json!({"provider":"fake"}))?;
+            continuity::pending(connection, run)?;
+        }
+        continuity::acknowledged(connection, run, capture)?;
+    }
+    // Running once its message was received, which is what a test that holds it waits for.
+    run.status = AgentRunStatus::Running;
+    run.effective_model = Some(run.requested_model.clone());
+    if !reading {
+        run.provisional_text = STREAMED.into();
+    }
+    persist(state, run)?;
+    let line = match line {
+        Line::Hold(line) => {
+            let go = || {
+                with_lines(&run.conversation_id, |lines| {
+                    let go = lines.released > 0;
+                    lines.released -= usize::from(go);
+                    go
+                }) == Some(true)
+            };
+            while !go() {
+                stop.check()?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            *line
+        }
+        line => line,
+    };
+    let text = match line {
+        Line::Say(text) => text,
+        Line::Silence => String::new(),
+        Line::Fail => return Err(unavailable("The fake provider failed.")),
+        Line::Edit(script) => {
+            let folder = match &capture.workspace {
+                Some(_) => workspace::working_directory(state.directory(), &run.context_id)?,
+                None => capture.working_directory().to_owned(),
+            };
+            edit_folder(state, run, &folder, &script.to_string(), Value::Null)?;
+            script["answer"].as_str().unwrap_or("Edited.").to_owned()
+        }
+        Line::Lost | Line::Hold(_) => unreachable!("a held line holds no other"),
+    };
+    if reading && !text.is_empty() {
+        contribute(state, capture, &text)?;
+        // What a reading ends with is never posted.
+        return FinalOutput::parse("I have contributed.").map(Some);
+    }
+    FinalOutput::parse(&text).map(Some)
+}
+
+/// Calls the tool `contribute` as a provider does, with the token of the run's context.
+fn contribute(state: &CoreState, capture: &Capture, text: &str) -> Result<(), WorkbenchError> {
+    let Some(McpServer {
+        transport: McpTransport::Http { token, .. },
+        ..
+    }) = &capture.peer_spec_tools
+    else {
+        return Err(unavailable("The reading was offered no tool."));
+    };
+    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"contribute","arguments":{"text":text}}});
+    let reply = tools::dispatch(state, token, &call).unwrap_or_default();
+    if reply["result"]["isError"] == true || reply["result"].is_null() {
+        return Err(unavailable(&reply.to_string()));
+    }
+    Ok(())
+}
+
 /// The fake's only model.
 pub(in crate::agent) const MODEL: &str = "fake-model";
 /// The fake question's identity; the request identity is per run.
@@ -141,6 +316,9 @@ pub(in crate::agent) fn turn(
     commands: &mpsc::Receiver<Command>,
 ) -> Result<FinalOutput, WorkbenchError> {
     stop.check()?;
+    if let Some(output) = rehearsed(state, run, capture, stop)? {
+        return Ok(output);
+    }
     run.status = AgentRunStatus::Running;
     run.effective_model = Some(run.requested_model.clone());
     run.effective_reasoning_effort = Some(run.requested_reasoning_effort.clone());

@@ -56,6 +56,7 @@ pub(in crate::agent) fn execute(
             approvals: super::policy::Approvals::Never,
             permissions: super::policy::Permissions::Sandboxed,
             mcp_servers: &[],
+            subagents: true,
         },
         &stop,
     )?;

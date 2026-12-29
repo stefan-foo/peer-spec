@@ -37,6 +37,7 @@ impl Provider {
                         "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}"}]}});
             match mode {
                 "write" => result["activePermissionProfile"]["id"] = json!("peer-iterate"),
+                "reads" => result["sandbox"] = json!({"type": "readOnly"}),
                 "wrong-cwd" => result["thread"]["cwd"] = json!("/wrong"),
                 "named" => result["thread"]["name"] = json!("Codex review title"),
                 _ => {}
@@ -192,6 +193,7 @@ fn establish_with(
         &capture.place(),
         &[],
         &settings.boundary,
+        Some(&[]),
         policy,
         web,
         approvals,
@@ -750,6 +752,7 @@ fn stopped_during_thread_setup(
         &capture.place(),
         &[],
         &settings.boundary,
+        Some(&[]),
         &context_policy(app, run),
         true,
         policy::Approvals::Person,
@@ -1130,4 +1133,47 @@ fn replacing_extension_tools_replays_the_discussion_and_clears_old_receipts() {
         .filter(|method| method.starts_with("thread/"))
         .collect();
     assert_eq!(methods, ["thread/start", "thread/start"]);
+}
+
+/// A context's turns that only read (the main agent's answers to the second one) and the second
+/// agent's own runs resume the thread they have; none opens another.
+#[test]
+fn a_turn_that_only_reads_resumes_the_thread_and_leaves_it_resumable() {
+    for reads_only in [[false, true, false], [true, true, true]] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        bind_context(&app, &run);
+        let ordinary = Provider::new(&fixture.root, "ok");
+        let reading = Provider::with_approvals(&fixture.root, "reads", PERSON, PERSON);
+        for (turn, reads_only) in reads_only.into_iter().enumerate() {
+            if turn > 0 {
+                run = next(&app, &run);
+            }
+            let mut capture = captured(&app, &run);
+            let provider = if reads_only {
+                capture.access = capture.access.reading_only();
+                &reading
+            } else {
+                &ordinary
+            };
+            establish_with(
+                &app,
+                &run,
+                &capture,
+                provider,
+                true,
+                policy::Approvals::for_turn(capture.access),
+            )
+            .unwrap();
+            let state = app.writer().unwrap();
+            continuity::pending(&state.store.connection, &run).unwrap();
+            continuity::acknowledged(&state.store.connection, &run, &capture).unwrap();
+        }
+        let calls: String = [&ordinary, &reading]
+            .map(|provider| std::fs::read_to_string(&provider.log).unwrap_or_default())
+            .concat();
+        assert_eq!(calls.matches("thread/start").count(), 1);
+        assert_eq!(calls.matches("thread/resume").count(), 2);
+    }
 }

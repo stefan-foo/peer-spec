@@ -48,7 +48,7 @@ impl Workbench {
                 "The worktree changed after confirmation. Refresh and review it again.".into(),
             ));
         }
-        let (affected, specifications, reservation) = {
+        let (affected, specifications, reservation) = self.before_automatic_runs(|| {
             let mut state = self.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
@@ -78,6 +78,10 @@ impl Workbench {
             for (id, _) in &affected {
                 crate::creation::require_no_creation_in_progress(&state.store, id)?;
             }
+            let projects: Vec<&String> = affected.iter().map(|(id, _)| id).collect();
+            self.require_no_automatic_run(&transaction, |run| {
+                run.works_for(&specifications, &projects)
+            })?;
             cancellation.check()?;
             // Even an interrupted filesystem mutation invalidates in-flight catalog scans.
             for (id, generation) in &affected {
@@ -93,8 +97,8 @@ impl Workbench {
             state.publish_catalog()?;
             // Still under the same writer section, so the path checked above is free.
             let reservation = state.reserve_checkout(&location)?;
-            (affected, specifications, reservation)
-        };
+            Ok((affected, specifications, reservation))
+        })?;
         // Scans under the removed worktree can no longer publish; stop them now.
         self.core.operations().cancel_scans_under(&location);
         let result = git

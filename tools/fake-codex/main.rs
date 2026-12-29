@@ -35,7 +35,8 @@
 //!   notifications; `reply: true` matches responses to the fake's own server requests, optionally
 //!   by `id`. `when` holds `{"pointer": "/params/x", "equals": <json>}`,
 //!   `{"pointer": ..., "contains": "<text>"}` or `{"pointer": ..., "absent": true}` conditions, and
-//!   `{"exists": "<path>"}`, which holds once that file exists (a state an earlier step `touch`ed).
+//!   `{"exists": "<path>"}`, which holds once that file exists (a state an earlier step `touch`ed),
+//!   and `{"argument": "<text>"}`, which holds when a command line argument contains the text.
 //! - `default`: steps for an unmatched request (default `[{"respond": {}}]`). Unmatched
 //!   notifications and replies are ignored.
 //! - `eof`: steps run when stdin closes (default: exit 0).
@@ -178,6 +179,9 @@ fn holds(condition: &Value, frame: &Value) -> bool {
     if let Some(path) = condition["exists"].as_str() {
         return Path::new(path).exists();
     }
+    if let Some(text) = condition["argument"].as_str() {
+        return std::env::args().any(|argument| argument.contains(text));
+    }
     let pointer = condition["pointer"].as_str().unwrap_or("");
     let value = frame.pointer(pointer);
     if let Some(expected) = condition.get("equals") {
@@ -191,7 +195,7 @@ fn holds(condition: &Value, frame: &Value) -> bool {
     if condition["absent"].as_bool() == Some(true) {
         return value.is_none();
     }
-    fail("a rule condition needs equals, contains, absent or exists")
+    fail("a rule condition needs equals, contains, absent, exists or argument")
 }
 
 struct Server {

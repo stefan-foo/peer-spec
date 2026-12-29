@@ -226,6 +226,15 @@
   background: var(--color-borderless-hover);
 }
 
+.composer-send-pill[data-joined] .composer-to-chip[data-second] {
+  background: color-mix(in srgb, var(--to-tint) 14%, transparent);
+}
+
+.composer-send-pill[data-joined] .composer-to-chip[data-second]:hover,
+.composer-send-pill[data-joined] .composer-to-chip[data-second][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--to-tint) 22%, transparent);
+}
+
 .composer-controls
   .composer-send-pill[data-joined]
   .ps-button[data-variant="prominent"][data-icon-only="true"] {

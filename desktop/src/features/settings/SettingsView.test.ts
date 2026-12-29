@@ -128,7 +128,7 @@ describe("full-window Settings", () => {
     for (const models of ["Default models", "Discussions", "Diagram repair", "Refresh models"]) {
       expect(found(models)).toEqual(["Models"]);
     }
-    for (const agent of ["Instructions", "Let others talk to my agent"]) {
+    for (const agent of ["Instructions", "Second agent", "Let others talk to my agent"]) {
       expect(found(agent)).toEqual(["Agent"]);
     }
     expect(found("Specification changes")).toEqual([]);

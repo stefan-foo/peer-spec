@@ -18,6 +18,7 @@ use peer_spec_core::conversations::{
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::extension_commands::{self, ExtensionCommand, LocatedExtensionCommand};
 use peer_spec_core::peer_tokens::{EncodedPeerToken, LocatedPeerToken};
+use peer_spec_core::preferences::InlineChatDefaults;
 use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
 use peer_spec_core::spec_references::{self, LocatedSpecReference, ReferenceCandidate};
 use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
@@ -86,6 +87,49 @@ pub async fn fork_discussion(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.fork_discussion(&conversation_id, &message_id)
+    })
+    .await
+}
+
+/// Brings a second agent into the discussion, or gives its part to another model or level. Refused
+/// for a provider that cannot take the part (`invalid_input`) and where the discussion cannot have
+/// one (`conflict`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_second_agent(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    choice: InlineChatDefaults,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_companion(&conversation_id, choice)
+    })
+    .await
+}
+
+/// Takes the second agent out of the discussion at once; its messages stay.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_second_agent(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.remove_companion(&conversation_id)
+    })
+    .await
+}
+
+/// Lets the discussion's two agents go on after their exchange stopped or paused. Refused when it
+/// does not wait for the person (`conflict`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn continue_agent_exchange(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.continue_exchange(&conversation_id)
     })
     .await
 }

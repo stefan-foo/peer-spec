@@ -9,6 +9,11 @@ export interface SelectedModel {
   advertised: AgentModel | undefined;
 }
 
+/** A model's name as the picker shows it, else its identifier. */
+export function modelName(model: ModelRef, models: Pick<AgentModelsState, "pickable">): string {
+  return advertisedModel(models.pickable?.models, model)?.display_name ?? model.model_id;
+}
+
 /**
  * The selected model as the core's answer or the choices name it, in that order: the core's selection for the
  * choices shown, the discussion's own choice, then the Settings default. Both the model chip and what a send says

@@ -1130,6 +1130,46 @@ fn follow_ups_carry_excerpt_replies_through_edit_and_steering() {
     assert_eq!(posted.excerpt_replies, draft.excerpt_replies);
 }
 
+/// A steered message names the second agent as the author of what it quotes from it, as a turn's
+/// request does.
+#[test]
+fn a_steer_names_the_second_agent_it_quotes() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let source = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE messages SET actor='codex:m',companion_id='second' WHERE id=?1",
+            [&source],
+        )
+        .unwrap();
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .add_draft_excerpt_reply(&draft.id, draft.revision, &source, "exact changes", "Why?")
+        .unwrap();
+    let id = queue_draft(&app, &draft);
+    steer(&app, &fixture, &id);
+    let claimed = steering::claim(&app.writer().unwrap().store.connection, &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        claimed.body.contains(&format!(
+            "Replying to an excerpt of {}:\n> exact changes\n\nWhy?",
+            crate::agent::companion::name("codex:m")
+        )),
+        "{}",
+        claimed.body
+    );
+}
+
 fn queue_draft(app: &Workbench, draft: &Draft) -> String {
     queued_id(
         &app.queue_follow_up(request(

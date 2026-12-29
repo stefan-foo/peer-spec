@@ -17,6 +17,7 @@ use super::approvals::{self as codex_approvals, ApprovalMethod};
 use super::output_items::OutputStream;
 use super::skill_steering;
 use super::transport::{self, Frame, LATE_FRAME_BOUND, Transport};
+use crate::agent::companion::Purpose;
 use crate::agent::runner::{Command, persist};
 use crate::agent::work_steps::{PositionedStep, observed_at};
 use crate::agent::{capture::Capture, stop::StopCheckpoint, unavailable, *};
@@ -58,6 +59,7 @@ pub(in crate::agent) fn drive_turn(
     let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
     let mut result = session.drive(state, run, capture, stop, commands);
     while result.is_err()
+        && capture.purpose.is_ordinary()
         && session.failure_confirmed
         && let Some(message) = session.passing_failure.clone()
     {
@@ -84,7 +86,7 @@ pub(in crate::agent) fn drive_turn(
         session = TurnSession::new(session.transport, session.thread_id, start_id, work_steps);
         result = session.drive(state, run, capture, stop, commands);
     }
-    if result.is_err() {
+    if result.is_err() && capture.purpose != Purpose::Reading {
         // Completed commentary is in the work steps; the partial answer is the rest (SPEC-034 D5).
         run.provisional_text = session.output.partial();
         run.provisional_step = session.provisional_step();
@@ -151,6 +153,7 @@ struct PendingRequest {
 /// records remain in their owning modules; this type only retains correlations needed while the
 /// transport is alive. An observed `turn/started` event may precede the `turn/start` response.
 struct TurnSession {
+    purpose: Purpose,
     transport: Transport,
     thread_id: String,
     start_id: u64,
@@ -224,6 +227,7 @@ impl TurnSession {
         work_steps: crate::agent::work_steps::TurnWorkSteps,
     ) -> Self {
         Self {
+            purpose: Purpose::Ordinary,
             transport,
             thread_id,
             start_id,
@@ -265,6 +269,7 @@ impl TurnSession {
         stop: &StopCheckpoint,
         commands: &mpsc::Receiver<Command>,
     ) -> Result<output::FinalOutput, WorkbenchError> {
+        self.purpose = capture.purpose;
         loop {
             self.stop_if_cancelled(stop)?;
             self.work_steps.flush_due(state, &run.run_id)?;
@@ -365,6 +370,9 @@ impl TurnSession {
             return;
         }
         self.live.preview_stale = false;
+        if self.purpose == Purpose::Reading {
+            return;
+        }
         let preview = self.output.provisional();
         let step = self.provisional_step();
         if run.provisional_text != preview || run.provisional_step != step {
@@ -700,7 +708,7 @@ impl TurnSession {
         persistence::save_published(&guard, run)?;
         drop(guard);
         self.persisted();
-        let completed = self.output.finish()?;
+        let completed = self.final_output()?;
         Ok(Some(completed))
     }
 
@@ -777,6 +785,14 @@ impl TurnSession {
         Ok(())
     }
 
+    /// A reading may end without a final answer; any other turn needs one.
+    fn final_output(&self) -> Result<output::FinalOutput, WorkbenchError> {
+        match self.purpose {
+            Purpose::Reading => Ok(output::FinalOutput::EmptyReply),
+            _ => self.output.finish(),
+        }
+    }
+
     fn finish_after_terminal_disconnect(
         &mut self,
         state: &Arc<CoreState>,
@@ -796,7 +812,7 @@ impl TurnSession {
         run.status = AgentRunStatus::Running;
         persistence::save_published(&guard, run)?;
         drop(guard);
-        let completed = self.output.finish()?;
+        let completed = self.final_output()?;
         self.transport.terminate();
         Ok(completed)
     }
@@ -921,8 +937,15 @@ impl TurnSession {
             // PeerSpec shows no MCP form; declining lets the turn continue without it.
             if method == codex_approvals::ELICITATION
                 || (method != "item/tool/requestUserInput" && !approves)
+                || !self.purpose.is_ordinary()
             {
-                self.transport.send(&codex_approvals::refusal(id, method))?;
+                let refusal = match codex_approvals::parse(method, params) {
+                    Some((method, _)) => {
+                        json!({"id":id,"result":method.response(approvals::ApprovalDecision::Deny)})
+                    }
+                    None => codex_approvals::refusal(id, method),
+                };
+                self.transport.send(&refusal)?;
                 return Ok(());
             }
         }
@@ -1293,9 +1316,7 @@ impl TurnSession {
         if item["type"] == "contextCompaction" {
             let guard = state.writer()?;
             continuity::compacted(&guard.store.connection, &run.context_id)?;
-            if !continuity::owns_discussion(&guard.store.connection, run)? {
-                guard.store.connection.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Provider compacted context')",rusqlite::params![run.specification_id,run.run_id])?;
-            }
+            scheduling::worker_context_compacted(&guard.store.connection, run)?;
         }
         if item["type"] != "agentMessage" {
             return Ok(());
@@ -1305,7 +1326,8 @@ impl TurnSession {
                 .as_str()
                 .is_some_and(|id| self.async_items.contains(id))
         {
-            if item["questions"].is_null()
+            if !self.purpose.is_ordinary()
+                || item["questions"].is_null()
                 || item["questions"].as_array().is_some_and(Vec::is_empty)
             {
                 self.decode_preview(run);
@@ -1504,6 +1526,46 @@ mod tests {
             .collect();
         assert_eq!(ids, ["before", "m", "after"]);
         assert_eq!(steps[1].started_at, place.started_at);
+    }
+
+    /// Nobody answers during a turn that has to do with the second agent: its requests are refused
+    /// and none waits. A reading may end without a final answer.
+    #[test]
+    fn a_reading_asks_nobody_and_needs_no_answer() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "reading-provider",
+            &json!({"rules":[{"method":"initialize","steps":[{"respond":{}}]}],"default":[]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        assert!(session.final_output().is_err(), "an ordinary turn answers");
+        session.purpose = Purpose::Reading;
+        for (id, method) in [
+            (5, "item/tool/requestUserInput"),
+            (6, "item/commandExecution/requestApproval"),
+            (7, "item/fileChange/requestApproval"),
+        ] {
+            let frame = json!({"id":id,"method":method,"params":{"threadId":"thread",
+                "turnId":"turn","itemId":"i","command":"touch x","cwd":"/repo",
+                "questions":[{"id":"q","header":"H","question":"Q?"}]}});
+            session
+                .handle_provider_frame(&app.core, &mut run, serde_json::from_value(frame).unwrap())
+                .unwrap();
+        }
+        assert!(session.pending_questions.is_empty());
+        assert!(run.question_request.is_none());
+        assert!(matches!(
+            session.final_output().unwrap(),
+            output::FinalOutput::EmptyReply
+        ));
     }
 
     /// The order Codex 0.180 reports a subagent in, on the parent's connection.

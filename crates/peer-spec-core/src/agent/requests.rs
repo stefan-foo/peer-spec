@@ -141,6 +141,8 @@ pub(super) fn unfinished_request(
 pub enum RecipientUnavailable {
     /// The person is not one of this discussion's people, or only you read it.
     NotInDiscussion,
+    /// The discussion has no second agent now (`agent::companion`).
+    NoSecondAgent,
     /// The owner is not present now.
     Offline { person: PersonRef },
     /// The owner has not brought their agent into this discussion (SPEC-018 REQ-115.1).

@@ -33,7 +33,7 @@ const snapshot = {
   stopFailure: null,
   runFailureActionFailure: null,
   compactionOperation: null,
-  stopping: false,
+  stoppingRunId: null,
 } as ComposerSnapshot;
 
 function area(
@@ -183,6 +183,14 @@ describe("retained questions above the composer", () => {
     await settle();
     expect(view.container.textContent).toContain("Which scope?");
     expect(view.container.querySelector(".agent-run-status")).toBeNull();
+  });
+
+  it("stops the run that asks, whichever agent the message goes to", async () => {
+    stored.request.is_blocking = true;
+    view = mount(area("WaitingForAnswers"));
+    await settle();
+    click(query(view.container, 'button[title="Stop the active agent turn"]'));
+    expect(stopRun).toHaveBeenCalledExactlyOnceWith("run");
   });
 
   it.each<AgentRunStatus>(["Completed", "Failed", "Stopped", "Interrupted"])(

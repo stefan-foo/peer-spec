@@ -79,7 +79,7 @@ pub(in crate::agent) const CONTRACT_VERSION: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::agent) enum PermissionMode {
     /// `dontAsk`: anything no rule allows is refused without asking. Model discovery, which runs
-    /// no turn.
+    /// no turn, and a turn that only reads.
     DontAsk,
     /// `default`: anything no rule allows is asked through the permission prompt tool, and the
     /// person answers it. A discussion turn in Ask.
@@ -95,6 +95,7 @@ impl PermissionMode {
     /// The permission mode of a discussion turn with `access`'s mode.
     pub(in crate::agent) fn for_turn(access: crate::agent::Access) -> Self {
         match access.mode() {
+            _ if access.reads_only() => Self::DontAsk,
             crate::agent::AgentMode::AutoReview => Self::Auto,
             crate::agent::AgentMode::Ask => Self::Default,
             crate::agent::AgentMode::FullAccess => Self::Bypass,
@@ -123,12 +124,14 @@ pub(in crate::agent) const SUBAGENT_CALL: &str = "Agent";
 const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 
 /// The exact tools a turn names in `--tools` and `system/init` must report: `grant`'s, the
-/// question tool, the subagent tool unless the grant only reads, and the web tools when `web` is
-/// on.
+/// question tool and the subagent tool unless the grant only reads (a compaction keeps the first),
+/// and the web tools when `web` is on.
 pub(in crate::agent) fn turn_tools(grant: Grant<'_>, web: bool) -> Vec<&'static str> {
     let mut tools = grant.tools().to_vec();
-    tools.push(ASK_USER_QUESTION);
-    if !matches!(grant, Grant::ReadOnly) {
+    if grant != Grant::Reader {
+        tools.push(ASK_USER_QUESTION);
+    }
+    if !matches!(grant, Grant::ReadOnly | Grant::Reader) {
         tools.push(SUBAGENT_TOOL);
     }
     if web {
@@ -174,6 +177,9 @@ const READ_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
 pub(in crate::agent) enum Grant<'a> {
     /// A Full access session's compaction helper reads but has no edit tools or commands.
     ReadOnly,
+    /// A turn that only reads ([`crate::agent::Access::reading_only`]): the read tools, nobody to
+    /// ask and no subagents.
+    Reader,
     /// A run without a writable folder: Edit and Write confined to scratch.
     ScratchOnly { scratch: &'a Path },
     /// Edit and Write confined to the writable folder and scratch; no command can delete or
@@ -205,6 +211,9 @@ impl<'a> Grant<'a> {
         readable: [&Path; 2],
         access: crate::agent::Access,
     ) -> Self {
+        if access.reads_only() {
+            return Self::Reader;
+        }
         if access.is_full() {
             return Self::Unrestricted;
         }
@@ -240,7 +249,7 @@ impl<'a> Grant<'a> {
     /// The exact tools `--tools` names and `system/init` must report.
     pub(in crate::agent) fn tools(self) -> &'static [&'static str] {
         match self {
-            Self::ReadOnly => READ_TOOLS,
+            Self::ReadOnly | Self::Reader => READ_TOOLS,
             Self::ScratchOnly { .. } | Self::EditTools { .. } => {
                 &["Read", "Grep", "Glob", "Edit", "Write"]
             }
@@ -254,7 +263,7 @@ impl<'a> Grant<'a> {
     /// its means are never stated; it reports the narrowest.
     pub(in crate::agent) fn editing_means(self) -> EditingMeans {
         match self {
-            Self::ReadOnly | Self::ScratchOnly { .. } | Self::EditTools { .. } => {
+            Self::ReadOnly | Self::Reader | Self::ScratchOnly { .. } | Self::EditTools { .. } => {
                 EditingMeans::EditTools
             }
             Self::Commands {
@@ -269,7 +278,7 @@ impl<'a> Grant<'a> {
     /// The explicit edit grants under a scoped policy: the workspace, if any, and scratch.
     pub(in crate::agent) fn writable(self) -> Vec<&'a Path> {
         match self {
-            Self::ReadOnly | Self::Unrestricted => Vec::new(),
+            Self::ReadOnly | Self::Reader | Self::Unrestricted => Vec::new(),
             Self::ScratchOnly { scratch } => vec![scratch],
             Self::EditTools { workspace, scratch }
             | Self::Commands {
@@ -427,7 +436,10 @@ impl Invocation<'_> {
     /// Direct project file writes use the canonical path hook only in the restricted modes.
     pub(super) fn uses_project_write_hook(&self) -> bool {
         self.project_directory.is_some()
-            && !matches!(self.grant, Grant::ReadOnly | Grant::Unrestricted)
+            && !matches!(
+                self.grant,
+                Grant::ReadOnly | Grant::Reader | Grant::Unrestricted
+            )
     }
 
     /// A project turn edits its selected directory directly. Only its stable context stays
@@ -932,6 +944,28 @@ mod tests {
             );
         }
         assert!(launch.iter().any(|argument| argument == "--effort"));
+    }
+
+    /// A turn that only reads gets the read tools whatever its discussion allows: nothing to edit
+    /// or run with, no question, no subagent, and nobody to ask for more.
+    #[test]
+    fn a_turn_that_only_reads_has_nothing_to_change_a_file_with() {
+        use crate::agent::Access;
+        let (folder, scratch) = (Path::new("/w"), Path::new(SCRATCH));
+        let readable = [Path::new("/repo"), Path::new("/data/c/claude-turn/context")];
+        for access in [Access::ASK, Access::FULL] {
+            let access = access.reading_only();
+            let grant = Grant::for_turn(Some(folder), scratch, readable, access);
+            let argv = argv_web(grant);
+            assert_eq!(after(&argv, "--tools"), "Read,Grep,Glob,WebSearch,WebFetch");
+            let settings = settings(&argv);
+            assert_eq!(
+                settings["permissions"]["allow"],
+                json!(["WebSearch", "WebFetch"])
+            );
+            assert!(settings.get("sandbox").is_none());
+            assert_eq!(PermissionMode::for_turn(access), PermissionMode::DontAsk);
+        }
     }
 
     /// SPEC-026 D2: a project discussion's `new-specification` folder is added besides the

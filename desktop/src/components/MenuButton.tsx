@@ -41,6 +41,8 @@ interface MenuEntry {
   description?: string;
   /** The entry's tooltip: why a disabled entry is unavailable, or a caution about an enabled one. */
   title?: string | undefined;
+  /** A secondary value at the end of the entry, for example the current zoom of a "Zoom" row. */
+  detail?: string | undefined;
 }
 
 /** An entry that does something when chosen. */
@@ -52,8 +54,6 @@ export interface MenuItemAction extends MenuEntry {
   checkKind?: "radio" | "checkbox";
   /** The shortcut as the platform spells it, shown at the end of the entry. */
   shortcut?: string | undefined;
-  /** A secondary value shown before the shortcut, for example the current zoom of a "Zoom" row. */
-  detail?: string | undefined;
   /** A small status glyph shown after the detail (for example a specification's state mark). */
   trailing?: ReactNode;
   /** The menu stays open after the entry is chosen (a step that is repeated, like Zoom in). */
@@ -74,7 +74,7 @@ export interface MenuControl extends MenuEntry {
 
 /** An entry that opens a submenu beside it, for example "Sort projects" with its orders. */
 export interface MenuSubmenu extends MenuEntry {
-  submenu: readonly MenuItemAction[];
+  submenu: readonly MenuAction[];
 }
 
 /**
@@ -547,13 +547,13 @@ function MenuPanel({
               <small id={`${submenuId}-description-${position}`}>{action.description}</small>
             )}
           </span>
+          {action.detail === undefined ? null : <span className="ps-menu-detail">{action.detail}</span>}
           {submenu ? (
             <span className="ps-menu-submenu-indicator" aria-hidden="true">
               <Icon name="disclosure" size={10} />
             </span>
           ) : (
             <>
-              {action.detail === undefined ? null : <span className="ps-menu-detail">{action.detail}</span>}
               {action.trailing}
               {action.shortcut === undefined ? null : (
                 <span className="ps-menu-shortcut">{action.shortcut}</span>

@@ -74,9 +74,11 @@ describe("row details", () => {
     const fromAgent = {
       author: { Provider: { provider: "codex", model: "m" } },
       person: { id: "self", label: "", is_self: true, pin: null },
+      second_agent: false,
       text: "Done",
     } as const;
     expect(previewLine(fromAgent)).toBe("Agent: Done");
+    expect(previewLine({ ...fromAgent, second_agent: true })).toBe("Second agent: Done");
   });
 
   it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
@@ -181,10 +183,19 @@ describe("who a message is from", () => {
   });
 
   it("shows another person's message in a preview with their name and the own message as written", () => {
-    expect(previewLine({ author: "LocalHuman", person: me, text: "Thanks" })).toBe("Thanks");
-    expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
+    expect(previewLine({ author: "LocalHuman", person: me, second_agent: false, text: "Thanks" })).toBe(
+      "Thanks",
+    );
+    expect(previewLine({ author: "LocalHuman", person: anna, second_agent: false, text: "Thanks" })).toBe(
+      "Anna: Thanks",
+    );
     expect(
-      previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
+      previewLine({
+        author: { Provider: { provider: "codex", model: "gpt" } },
+        person: anna,
+        second_agent: false,
+        text: "Done",
+      }),
     ).toBe("Anna's agent: Done");
   });
 });

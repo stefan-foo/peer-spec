@@ -422,6 +422,7 @@ fn request_snapshots_are_private_immutable_and_delivered_only_by_the_authorized_
         folder: fixture.root.join("project/specs/model"),
         viewport: None,
         plugin_sessions: Vec::new(),
+        purpose: crate::agent::companion::Purpose::Ordinary,
         cancellation: Cancellation::new(),
     };
     assert!(

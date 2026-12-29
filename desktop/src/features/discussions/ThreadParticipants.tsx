@@ -6,7 +6,36 @@ import { avatarName, initials, inRowOrder, personRefAvatar } from "../collaborat
 import { PersonCard } from "../collaboration/PersonCard";
 import { presentPerson } from "../collaboration/presenceModel";
 import { usePresence } from "../collaboration/usePresence";
+import { secondAgentColor } from "../collaboration/personColor";
 import { useOwnKeyPin, useSavedDisplayName } from "../collaboration/useSharing";
+import { modelName, type NamedModel } from "./transcriptMarkup";
+
+/** The discussion's second agent in the thread's bar, in the colour of its messages; it is there also when it says nothing. */
+export function SecondAgentAvatar({
+  model,
+  names,
+  ownPin,
+}: {
+  model: NamedModel;
+  names: ReadonlyMap<string, string>;
+  ownPin: string | null;
+}): ReactElement {
+  const name = modelName(model, names);
+  const label = `${name} · second agent`;
+  return (
+    <span className="thread-participants">
+      <span
+        className="thread-participant"
+        role="img"
+        aria-label={label}
+        title={label}
+        style={personStyle(secondAgentColor(ownPin))}
+      >
+        <span aria-hidden="true">{initials(name).slice(0, 1)}</span>
+      </span>
+    </span>
+  );
+}
 
 /**
  * The people who have written in a shared discussion, as overlapping avatars in the thread's bar

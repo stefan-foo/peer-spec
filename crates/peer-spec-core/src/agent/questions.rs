@@ -381,6 +381,7 @@ fn pending_continuation(
             JOIN messages trigger ON trigger.id=json_extract(captured.input,'$.manifest.action.trigger_message_id'),
             json_each(captured.input,'$.manifest.messages') input_message
             WHERE r.conversation_id=m.conversation_id AND trigger.actor='local-human'
+            AND NOT EXISTS(SELECT 1 FROM companion_runs q WHERE q.run_id=r.id)
             AND json_extract(captured.input,'$.manifest.correction') IS NULL
             AND json_extract(input_message.value,'$.id')=m.id
             AND json_extract(input_message.value,'$.version')>=m.version)
@@ -690,6 +691,25 @@ impl Workbench {
     }
 
     fn answer_agent_questions_with_admission(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        expected_draft_revision: i64,
+        admission: Option<&dyn SubmissionAdmission>,
+        phone_answers: Option<Vec<AgentAnswer>>,
+    ) -> Result<i64, WorkbenchError> {
+        self.before_automatic_runs(|| {
+            self.answer_agent_questions_once(
+                run_id,
+                request_id,
+                expected_draft_revision,
+                admission,
+                phone_answers.clone(),
+            )
+        })
+    }
+
+    fn answer_agent_questions_once(
         &self,
         run_id: &str,
         request_id: &str,

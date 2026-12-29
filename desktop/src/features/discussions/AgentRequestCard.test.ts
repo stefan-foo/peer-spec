@@ -59,6 +59,7 @@ function request(
     suggested_replies: [],
     attachments: [],
     design_pictures: [],
+    second_agent: false,
     excerpt_replies: [],
     viewer_contexts: [],
     side_chats: [],
