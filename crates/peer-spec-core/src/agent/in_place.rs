@@ -121,6 +121,11 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 pub(crate) struct InPlaceTurns {
     held: Mutex<HashMap<String, Held>>,
+    /// By specification, for as long as the process runs: a write can wait for its gate while the
+    /// last turn ends and a new one starts. A gate serializes PeerSpec's own writes, which update
+    /// every running turn's snapshot, the naming of new baselines and the recording of turn
+    /// changes, each of which needs what the other turns recorded.
+    gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     released: Condvar,
 }
 
@@ -130,10 +135,6 @@ struct Held {
     exclusive: bool,
     /// In the order they were registered.
     turns: Vec<HeldTurn>,
-    /// Serializes PeerSpec's own writes, which update every running turn's snapshot, the naming of
-    /// new baselines and the recording of turn changes, each of which needs what the other turns
-    /// recorded.
-    gate: Arc<Mutex<()>>,
 }
 
 #[derive(Clone)]
@@ -170,6 +171,8 @@ type Recorded = BTreeMap<String, Option<String>>;
 /// edit all the same.
 #[derive(Clone)]
 struct OtherTurn {
+    /// Whether it records its changes: an answer-only turn never does.
+    edits: bool,
     reported: BTreeSet<String>,
     /// `None` while an edit turn runs; empty when nothing was or will be recorded.
     recorded: Option<Recorded>,
@@ -193,6 +196,11 @@ fn verdict(own: &BTreeSet<String>, others: &[OtherTurn], key: &str, entry: &Entr
         let recorded = other.recorded.as_ref()?;
         recorded.get(&entry.relative_path).cloned()
     };
+    // In no other change, whatever the other turns say of the file.
+    let unrecorded = |other: &OtherTurn| !other.edits && names(&other.reported, key);
+    if others.iter().any(unrecorded) {
+        return Verdict::Uncertain;
+    }
     if names(own, key) {
         let touched = |other: &OtherTurn| names(&other.reported, key) || recorded(other).is_some();
         return if others.iter().any(touched) {
@@ -331,7 +339,7 @@ impl InPlaceHold<'_> {
             files: Vec::new(),
         };
         let gate = self.turns.gate(&self.specification_id);
-        let gate = gate.as_deref().map(crate::execution::recover_lock);
+        let gate = crate::execution::recover_lock(&gate);
         let baseline = Arc::new(TurnBaseline::new(root, empty, outside, Evidence::default()));
         let mut snapshot = crate::execution::recover_lock(&baseline.snapshot);
         if let Some(held) =
@@ -436,6 +444,7 @@ impl InPlaceTurns {
         let turn = held.turns.remove(index);
         if let Some(baseline) = &turn.baseline {
             let ended = OtherTurn {
+                edits: turn.edits,
                 reported: baseline.reported(),
                 recorded: Some(recorded),
             };
@@ -467,10 +476,11 @@ impl InPlaceTurns {
             .collect()
     }
 
-    fn gate(&self, specification_id: &str) -> Option<Arc<Mutex<()>>> {
-        crate::execution::recover_lock(&self.held)
-            .get(specification_id)
-            .map(|held| held.gate.clone())
+    fn gate(&self, specification_id: &str) -> Arc<Mutex<()>> {
+        crate::execution::recover_lock(&self.gates)
+            .entry(specification_id.to_owned())
+            .or_default()
+            .clone()
     }
 
     /// The turns of `specification_id` whose snapshot exists or is being taken, in their order.
@@ -548,9 +558,7 @@ impl InPlaceTurns {
         write: impl FnOnce() -> Result<T, WorkbenchError>,
         wrote: impl FnOnce(&Result<T, WorkbenchError>) -> bool,
     ) -> Result<T, WorkbenchError> {
-        let Some(gate) = self.gate(specification_id) else {
-            return write();
-        };
+        let gate = self.gate(specification_id);
         let _gate = crate::execution::recover_lock(&gate);
         let turns = self.tracked(specification_id);
         let mut snapshots: Vec<_> = turns
@@ -1077,6 +1085,8 @@ pub(crate) struct TurnDiff {
     pub entries: Vec<Entry>,
     /// The snapshot entries of the `Modified` and `Deleted` targets, sorted by path.
     pub inventory: Vec<SourceEntry>,
+    /// Every file the folder holds after the turn.
+    pub files: Vec<String>,
     /// Changed entries outside the source or safety bounds, with an explicit reason.
     pub excluded: Vec<ExcludedFile>,
     /// More than 2,000 entries: nothing can be recorded.
@@ -1234,6 +1244,10 @@ pub(crate) fn compare(
     diff.excluded
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     diff.too_large = diff.entries.len() > PROPOSAL_ENTRY_LIMIT;
+    diff.files = after_files
+        .into_iter()
+        .map(|file| file.relative_path)
+        .collect();
     Ok(diff)
 }
 
@@ -1338,17 +1352,34 @@ fn attribute(
     };
     let key = below(&baseline.root.path);
     let mut certain = HashSet::new();
+    // The text of a file that is gone may live on in a file this turn created, a move: also when
+    // another turn recorded the deletion, which may only have found the file gone, and when that
+    // turn wrote the file after this turn's snapshot, so that no entry names it.
+    let present: BTreeSet<String> = diff.files.iter().map(|path| key(path)).collect();
+    let folder = key("");
+    // A report may name a folder, which is there while it holds files.
+    let gone = |path: &String| {
+        let within = format!("{path}/");
+        let below = present.range(within.clone()..).next();
+        path.starts_with(&folder)
+            && !present.contains(path)
+            && !below.is_some_and(|file| file.starts_with(&within))
+    };
+    let mut moved = others.iter().any(|other| {
+        let mut recorded = other.recorded.iter().flatten();
+        other.reported.iter().any(gone)
+            || recorded.any(|(path, after)| after.is_some() && !present.contains(&key(path)))
+    });
     diff.entries.retain(|entry| {
         let verdict = verdict(&own, others, &key(&entry.relative_path), entry);
         if verdict == Verdict::Certain {
             certain.insert(entry.relative_path.clone());
+        } else {
+            moved |= entry.kind == EntryKind::Deleted;
         }
         verdict != Verdict::Leave
     });
     let is_certain = |entry: &Entry| certain.contains(&entry.relative_path);
-    // The text of an uncertain deleted file may live on in a file this turn created: a move.
-    let moved = |entry: &Entry| entry.kind == EntryKind::Deleted && !is_certain(entry);
-    let moved = diff.entries.iter().any(moved);
     let uncertain = diff
         .entries
         .iter()
@@ -1410,7 +1441,7 @@ pub(super) fn record(
     let mut outside = baseline.outside.changed(core.directory());
     let mut diff = compare(root, &taken, core.objects())?;
     let gate = turns.gate(&root.specification_id);
-    let _gate = gate.as_deref().map(crate::execution::recover_lock);
+    let _gate = crate::execution::recover_lock(&gate);
     let snapshot = crate::execution::recover_lock(&baseline.snapshot);
     if baseline.generation.load(Ordering::SeqCst) != generation {
         diff = compare(root, &snapshot, core.objects())?;
@@ -1422,6 +1453,7 @@ pub(super) fn record(
     others.extend(running.iter().filter_map(|(turn, other)| {
         let reported = other.reported();
         (turn.edits || !reported.is_empty()).then(|| OtherTurn {
+            edits: turn.edits,
             reported,
             recorded: (!turn.edits).then(Recorded::new),
         })
@@ -1652,6 +1684,7 @@ fn interrupted_turn(
     // The capture does not hold what PeerSpec itself wrote during the turn, and anyone may have
     // written since: only what the turn reported can be certain.
     ended.push(OtherTurn {
+        edits: true,
         reported: BTreeSet::new(),
         recorded: Some(Recorded::new()),
     });
@@ -1708,6 +1741,7 @@ fn ended_beside(
     let mut others = Vec::new();
     for ended in ended {
         others.push(OtherTurn {
+            edits: edit_output(connection, &ended)?.0,
             reported: kept_edits(connection, &ended)?
                 .into_values()
                 .flatten()

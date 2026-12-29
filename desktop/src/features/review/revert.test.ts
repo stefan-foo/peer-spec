@@ -251,21 +251,21 @@ describe("an applied change's card", () => {
 
 describe("Undo of a change the agent made in place", () => {
   it("says what restoring does to one file, to several and to new ones", () => {
-    expect(undoQuestionText(["a.md"], new Set())).toEqual({
+    expect(undoQuestionText(["a.md"], [])).toEqual({
       title: "Restore this file too?",
       explanation: "You or another agent may have edited it since. Restoring removes those edits.",
       keep: "Keep it",
       restore: "Restore it",
     });
-    expect(undoQuestionText(["a.md", "b.md"], new Set(["b.md", "c.md"]))).toEqual({
+    expect(undoQuestionText(["a.md", "b.md"], ["b.md"])).toEqual({
       title: "Restore these files too?",
       explanation:
-        "You or another agent may have edited them since. Restoring removes those edits and deletes files the agent added: b.md.",
+        "You or another agent may have edited them since. Restoring removes those edits and deletes b.md.",
       keep: "Keep them",
       restore: "Restore them",
     });
-    expect(undoQuestionText(["b.md"], new Set(["b.md"])).explanation).toBe(
-      "You or another agent may have edited it since. Restoring removes those edits and deletes the file, because the agent added it.",
+    expect(undoQuestionText(["b.md"], ["b.md"]).explanation).toBe(
+      "You or another agent may have edited it since. Restoring removes those edits and deletes the file.",
     );
   });
 
@@ -274,7 +274,7 @@ describe("Undo of a change the agent made in place", () => {
     const undo = vi.fn<ReviewApi["undo"]>((_id, _paths, choices) =>
       Promise.resolve(
         choices.keep_mine.length === 0 && choices.restore.length === 0
-          ? { kind: "Changed" as const, files: ["design.md"] }
+          ? { kind: "Changed" as const, files: ["design.md"], added: [] }
           : { kind: "Undone" as const, undo: presentation.detail },
       ),
     );

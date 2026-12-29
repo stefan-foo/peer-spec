@@ -23,9 +23,7 @@ export function UndoQuestionDialog({
   const question = view.undoQuestion;
   if (question?.asker !== asker) return null;
   const busy = view.deciding !== null;
-  const presented = view.presentations.get(question.proposalId)?.detail.files ?? [];
-  const added = new Set(presented.filter((file) => file.kind === "Added").map((file) => file.relative_path));
-  const text = undoQuestionText(question.files, added);
+  const text = undoQuestionText(question.files, question.added);
   const dismiss = () => {
     review.dismissUndoQuestion();
   };

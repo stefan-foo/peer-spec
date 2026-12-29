@@ -6897,9 +6897,9 @@ export type TurnUndo =
 /**
  *  Nothing was undone: these files changed after the agent's turn, or another agent may have
  *  changed them during it. Ask to keep or restore each, then Undo again with the
- *  choices.
+ *  choices. Restoring one of `added`, which did not exist before the turn, deletes it.
  */
-{ kind: "Changed"; files: string[] } | 
+{ kind: "Changed"; files: string[]; added: string[] } | 
 /**
  *  The choices left nothing to change: every file was kept, or already holds its text from
  *  before the turn.

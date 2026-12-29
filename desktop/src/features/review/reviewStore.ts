@@ -104,6 +104,8 @@ export interface UndoQuestion {
   paths: readonly string[];
   /** The files changed after the turn, or perhaps by another agent during it. */
   files: readonly string[];
+  /** Those of `files` that did not exist before the turn: restoring deletes them. */
+  added: readonly string[];
   /** The view that asked, so only it shows the question. */
   asker: symbol;
 }
@@ -510,7 +512,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     try {
       const outcome = await this.api.undo(proposalId, paths, choices);
       if (outcome.kind === "Changed")
-        this.set({ undoQuestion: { proposalId, paths, files: outcome.files, asker } });
+        this.set({ undoQuestion: { proposalId, paths, files: outcome.files, added: outcome.added, asker } });
       else undone = true;
     } catch (error: unknown) {
       this.set({ failure: { proposalId, message: describeFailure(error) } });

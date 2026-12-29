@@ -392,7 +392,7 @@ fn git_binary_changes_survive_restart_and_undo_preserves_exact_bytes() {
         .undo_turn_change(&id, &paths, &UndoChoices::default())
         .unwrap()
     {
-        TurnUndo::Changed { files } => assert_eq!(files, paths),
+        TurnUndo::Changed { files, .. } => assert_eq!(files, paths),
         other => panic!("expected a question about the newer bytes: {other:?}"),
     }
     assert_eq!(std::fs::read(&image).unwrap(), [0, 77, 255]);
@@ -496,7 +496,7 @@ fn an_in_place_turn_writes_the_folder_and_undo_restores_it_file_by_file() {
         .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
         .unwrap();
     match asked {
-        TurnUndo::Changed { files } => assert_eq!(files, ["README.md"]),
+        TurnUndo::Changed { files, .. } => assert_eq!(files, ["README.md"]),
         other => panic!("expected a question, got {other:?}"),
     }
     assert_eq!(read(&fixture, "README.md"), "# Mine\n");
@@ -624,7 +624,7 @@ fn restoring_a_file_that_grew_too_large_to_read_asks_again_instead_of_failing() 
         .undo_turn_change(&change.proposal_id, &[], &restore)
         .unwrap()
     {
-        TurnUndo::Changed { files } => assert_eq!(files, ["README.md"]),
+        TurnUndo::Changed { files, .. } => assert_eq!(files, ["README.md"]),
         other => panic!("expected the question, got {other:?}"),
     }
     assert_eq!(
@@ -798,10 +798,8 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
         let (_hold, baseline) = taking.join().unwrap();
         assert_eq!(baseline.generation.load(Ordering::SeqCst), 1);
         let snapshot = crate::execution::recover_lock(&baseline.snapshot);
-        assert_eq!(
-            compare(&root, &snapshot, objects).unwrap(),
-            TurnDiff::default()
-        );
+        let diff = compare(&root, &snapshot, objects).unwrap();
+        assert!(diff.entries.is_empty() && diff.excluded.is_empty());
     });
 }
 
@@ -1162,7 +1160,7 @@ fn undo(app: &Workbench, run: &AgentRun) -> Vec<String> {
 
 fn asked(outcome: Result<TurnUndo, WorkbenchError>) -> Vec<String> {
     match outcome.unwrap() {
-        TurnUndo::Changed { files } => files,
+        TurnUndo::Changed { files, .. } => files,
         TurnUndo::Undone { .. } | TurnUndo::Unchanged => Vec::new(),
     }
 }
@@ -1219,10 +1217,12 @@ fn a_verdict_is_certain_only_when_no_other_turn_can_have_changed_the_file() {
         paths.iter().map(|path| (*path).to_owned()).collect()
     };
     let running = |paths: &[&str]| OtherTurn {
+        edits: true,
         reported: set(paths),
         recorded: None,
     };
     let ended = |paths: &[&str], recorded: Option<&str>| OtherTurn {
+        edits: true,
         reported: set(paths),
         recorded: Some(
             recorded
@@ -1230,6 +1230,10 @@ fn a_verdict_is_certain_only_when_no_other_turn_can_have_changed_the_file() {
                 .into_iter()
                 .collect(),
         ),
+    };
+    let answer = |paths: &[&str]| OtherTurn {
+        edits: false,
+        ..ended(paths, None)
     };
     let (mine, none): (&[&str], &[&str]) = (&["/spec/a.md"], &[]);
     let other_file = &["/spec/b.md"];
@@ -1256,6 +1260,17 @@ fn a_verdict_is_certain_only_when_no_other_turn_can_have_changed_the_file() {
         // The other turn did not record what it reported.
         (none, vec![ended(mine, None)], Uncertain),
         (none, vec![ended(mine, None), running(mine)], Leave),
+        // An answer turn's edit is in no change, also of a file a third turn recorded.
+        (
+            none,
+            vec![ended(mine, Some("then")), answer(mine)],
+            Uncertain,
+        ),
+        (
+            none,
+            vec![ended(mine, Some("then")), answer(other_file)],
+            Leave,
+        ),
     ] {
         let found = verdict(&set(own), &others, "/spec/a.md", &entry);
         assert_eq!(found, expected, "{own:?} beside {}", others.len());
@@ -1375,7 +1390,8 @@ fn an_unreported_write_is_uncertain_and_recorded_once() {
 }
 
 /// An answer-only turn that edits all the same records nothing: its file is in the edit turn's
-/// change, as uncertain, whether the answer still runs or has ended.
+/// change, as uncertain, whether the answer still runs or has ended, also when a third turn
+/// recorded the file.
 #[test]
 fn a_file_an_answer_turn_edited_is_uncertain_in_the_edit_turn() {
     for answer_ends_first in [false, true] {
@@ -1385,6 +1401,10 @@ fn a_file_an_answer_turn_edited_is_uncertain_in_the_edit_turn() {
         let answering = start_turn_in(&app, &other, AgentActionIntent::Answer);
         edit_meanwhile(&app, &fixture, &answering, "notes.md", "# Answer\n");
         edit_meanwhile(&app, &fixture, &answering, "rules.yaml", "enabled: true\n");
+        reports(&app, &answering, "shared.md");
+        let third = discussion(&app, &fixture);
+        let third = start_turn_in(&app, &third, AgentActionIntent::RequestEdit);
+        finish_turn(&app, third, &[("shared.md", "# Shared\n")]);
         let writes = [
             ("README.md", "# Edit\n"),
             ("rules.yaml", "enabled: maybe\n"),
@@ -1399,9 +1419,14 @@ fn a_file_an_answer_turn_edited_is_uncertain_in_the_edit_turn() {
         };
         assert_eq!(
             paths_of(&app, &editing),
-            ["README.md", "notes.md", "rules.yaml"]
+            ["README.md", "notes.md", "rules.yaml", "shared.md"]
         );
-        assert_eq!(undo(&app, &editing), ["notes.md", "rules.yaml"]);
+        let asked = undo_with(&app, &editing, &[], &UndoChoices::default()).unwrap();
+        let TurnUndo::Changed { files, added } = asked else {
+            panic!("Undo asks about the answer's files")
+        };
+        assert_eq!(files, ["notes.md", "rules.yaml", "shared.md"]);
+        assert_eq!(added, ["notes.md", "shared.md"]);
         assert_eq!(read(&fixture, "notes.md"), "# Answer\n");
     }
 }
@@ -1509,6 +1534,75 @@ fn a_shell_move_of_a_file_the_other_turn_edited_keeps_its_text() {
     assert_eq!(read(&fixture, "README.md"), original);
     assert_eq!(undo(&app, &second), ["moved.md"]);
     assert_eq!(read(&fixture, "moved.md"), "# First\n");
+}
+
+/// The same with the new file written by a reported edit, whichever turn ends first: it holds the
+/// only copy of the other's text.
+#[test]
+fn a_reported_copy_of_a_file_deleted_by_a_command_is_uncertain() {
+    for other_ends_first in [false, true] {
+        let (fixture, app) = in_place_setup();
+        let (first, second) = two_turns(&app, &fixture);
+        edit_meanwhile(&app, &fixture, &first, "README.md", "# First\n");
+        std::fs::remove_file(fixture.root.join("spec/README.md")).unwrap();
+        let copy = [("moved.md", "# First\n")];
+        let second = if other_ends_first {
+            edit_meanwhile(&app, &fixture, &second, copy[0].0, copy[0].1);
+            finish_turn(&app, first, &[]);
+            finish_turn(&app, second, &copy)
+        } else {
+            let second = finish_turn(&app, second, &copy);
+            finish_turn(&app, first, &[]);
+            second
+        };
+        assert_eq!(paths_of(&app, &second), ["moved.md"]);
+        let asked = undo_with(&app, &second, &[], &UndoChoices::default()).unwrap();
+        let TurnUndo::Changed { files, added } = asked else {
+            panic!("Undo asks about the copy")
+        };
+        assert_eq!((&files, &added), (&vec!["moved.md".to_owned()], &files));
+    }
+}
+
+/// The same for a file the other turn created after this turn's snapshot, reported or recorded: no
+/// entry of this turn's change names it.
+#[test]
+fn a_moved_file_the_other_turn_created_meanwhile_is_uncertain() {
+    for recorded in [false, true] {
+        let (fixture, app) = in_place_setup();
+        let (first, second) = two_turns(&app, &fixture);
+        let first = if recorded {
+            let script = json!({"unreported": [{"path": "draft.md", "text": "# First\n"}]});
+            let first = finish_turn_with(&app, first, script);
+            assert_eq!(paths_of(&app, &first), ["draft.md"]);
+            None
+        } else {
+            edit_meanwhile(&app, &fixture, &first, "draft.md", "# First\n");
+            Some(first)
+        };
+        let spec = fixture.root.join("spec");
+        std::fs::rename(spec.join("draft.md"), spec.join("design.md")).unwrap();
+        reports(&app, &second, "draft.md");
+        reports(&app, &second, "design.md");
+        let second = finish_turn(&app, second, &[("README.md", "# Second\n")]);
+        if let Some(first) = first {
+            finish_turn(&app, first, &[]);
+        }
+        assert_eq!(paths_of(&app, &second), ["README.md", "design.md"]);
+        assert_eq!(undo(&app, &second), ["design.md"]);
+        assert_eq!(read(&fixture, "design.md"), "# First\n");
+    }
+}
+
+/// A write that waited for its turn's end is still seen by a turn that starts before it runs.
+#[test]
+fn a_waiting_write_and_a_new_turn_share_the_gate() {
+    let turns = InPlaceTurns::default();
+    let hold = acquire(&turns, "specification", "first");
+    let waited_for = turns.gate("specification");
+    drop(hold);
+    let _hold = acquire(&turns, "specification", "second");
+    assert!(Arc::ptr_eq(&waited_for, &turns.gate("specification")));
 }
 
 /// Puts the ended `run` back among the running turns, with `outside` stamped now.
@@ -1708,7 +1802,8 @@ fn overlapping_interrupted_turns_are_recovered_by_their_kept_reports() {
     assert_eq!(paths_of(&app, &second), ["notes.md", "second.md"]);
     turns.require_free(&fixture.specification_id).unwrap();
     assert_eq!(undo(&app, &first), ["later.md"]);
-    assert!(undo(&app, &second).is_empty());
+    // The kept reports do not say that the first turn moved `rules.yaml`, only that it touched it.
+    assert_eq!(undo(&app, &second), ["notes.md", "second.md"]);
     assert_eq!(read(&fixture, "README.md"), "# Ended\n");
 }
 

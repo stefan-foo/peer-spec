@@ -131,7 +131,14 @@ impl Workbench {
         let (records, plan) = plan(&self.core, proposal_id, &selection)?;
         let inverse = match plan {
             Ok(inverse) => inverse,
-            Err(Revertibility::Changed { files }) => return Ok(TurnUndo::Changed { files }),
+            Err(Revertibility::Changed { files }) => {
+                let new = |entry: &&Entry| {
+                    entry.before_digest.is_none() && files.contains(&entry.relative_path)
+                };
+                let entries = records.proposal.entries.iter().filter(new);
+                let added = entries.map(|entry| entry.relative_path.clone()).collect();
+                return Ok(TurnUndo::Changed { files, added });
+            }
             Err(Revertibility::NotApplied) if *choices != UndoChoices::default() => {
                 return Ok(TurnUndo::Unchanged);
             }
@@ -176,7 +183,7 @@ impl Workbench {
                 TurnUndo::Undone { undo } => Ok(undo),
                 // Only choices lead here, and none were given.
                 TurnUndo::Unchanged => self.preview_proposal(proposal_id),
-                TurnUndo::Changed { files } => Err(WorkbenchError::Conflict(format!(
+                TurnUndo::Changed { files, .. } => Err(WorkbenchError::Conflict(format!(
                     "Can't revert: {} may hold edits that are not from this turn. Undo asks what to keep.",
                     files.join(", ")
                 ))),
@@ -225,8 +232,11 @@ pub enum TurnUndo {
     Undone { undo: ProposalDetail },
     /// Nothing was undone: these files changed after the agent's turn, or another agent may have
     /// changed them during it. Ask to keep or restore each, then Undo again with the
-    /// choices.
-    Changed { files: Vec<String> },
+    /// choices. Restoring one of `added`, which did not exist before the turn, deletes it.
+    Changed {
+        files: Vec<String>,
+        added: Vec<String>,
+    },
     /// The choices left nothing to change: every file was kept, or already holds its text from
     /// before the turn.
     Unchanged,

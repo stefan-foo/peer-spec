@@ -490,7 +490,10 @@ impl Stream {
                         match block.kind {
                             Some(kind) => vec![thinking_step(&block.id, kind, None, false, true)],
                             None => {
-                                self.hidden_reasoning.insert(self.message_model.clone());
+                                learn_hidden(
+                                    &mut self.hidden_reasoning,
+                                    self.message_model.clone(),
+                                );
                                 Vec::new()
                             }
                         }
@@ -647,6 +650,13 @@ fn message_model(message: &Value) -> String {
     message["model"].as_str().unwrap_or_default().to_owned()
 }
 
+/// Remembers that `model` hides its reasoning; an unnamed model says nothing about another one.
+fn learn_hidden(hidden_reasoning: &mut HiddenReasoning, model: String) {
+    if !model.is_empty() {
+        hidden_reasoning.insert(model);
+    }
+}
+
 /// A thinking block's text as a step of its `kind`, a reasoning summary or commentary: it appends
 /// as it arrives, bounded by the kind's detail limit. Redacted thinking has no such block.
 fn thinking_step(
@@ -690,7 +700,7 @@ fn subagent_steps(value: &Value, hidden_reasoning: &mut HiddenReasoning) -> Vec<
                     let model = message_model(&value["message"]);
                     let text = block["thinking"].as_str()?;
                     if text.trim().is_empty() {
-                        hidden_reasoning.insert(model);
+                        learn_hidden(hidden_reasoning, model);
                         None
                     } else if hidden_reasoning.contains(&model) {
                         commentary_step(own(index), text)
@@ -1746,14 +1756,17 @@ mod tests {
         ];
         let mut lines = message("summarized", &summaries);
         lines.extend(message("summarized", &summaries[..1]));
-        // Another model's empty block says nothing about this one's text.
+        // Another model's empty block says nothing about this one's text, nor does an unnamed one's.
         lines.extend(message("current", &[("thinking", &[""])]));
+        lines.extend(message("", &[("thinking", &[""])]));
+        lines.extend(message("", &summaries[..1]));
         lines.extend(message("summarized", &summaries[..1]));
         assert_eq!(
             recorded(&mut Stream::default(), &lines),
             [
                 (Kind::ReasoningSummary, "Compare both.".into()),
                 (Kind::FileRead, "a.md".into()),
+                (Kind::ReasoningSummary, "Compare both.".into()),
                 (Kind::ReasoningSummary, "Compare both.".into()),
                 (Kind::ReasoningSummary, "Compare both.".into()),
             ]
