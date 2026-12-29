@@ -19,9 +19,11 @@ use crate::agent::{
     ProviderStatus, SignInState,
     capture::{Capture, SessionPlace},
     compaction::{CompactionOutcome, CompactionTarget},
+    fork_start,
     output::FinalOutput,
     persistence,
     runner::Command,
+    side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
     unavailable, workspace,
 };
@@ -294,6 +296,12 @@ pub(in crate::agent) fn turn(
         stop.cancellation(),
     )?;
     if transport == Transport::Server {
+        // How OpenCode 2 copies a session up to a message is not verified.
+        if capture.planned_fork().is_some() {
+            capture.settle_side_chat_start(SideChatStart::Transcript {
+                reason: TranscriptReason::NotSupported,
+            })?;
+        }
         if capture.extensions.requires_command_tools() {
             return Err(unavailable(
                 "This extension needs agent tools, which PeerSpec cannot provide to OpenCode 2 yet. Choose ChatGPT, Claude Code or OpenCode 1 for this message. No prompt was sent.",
@@ -320,6 +328,7 @@ pub(in crate::agent) fn turn(
         return server::turn::turn(state, run, configuration, capture, stop, commands, agent);
     }
     let mcp_servers = capture.place().mcp_servers()?;
+    let forked = fork_session(state, run, capture, &executable, stop.cancellation())?;
     let stable_scratch =
         workspace::context_directory(state.directory(), &run.context_id)?.join("opencode-turn");
     std::fs::create_dir_all(&stable_scratch)?;
@@ -332,6 +341,7 @@ pub(in crate::agent) fn turn(
             program: state.opencode_servers().program(&executable)?,
             scratch: stable_scratch,
             processes: state.opencode_processes(),
+            forked,
         },
         web: settings.opencode_web,
     };
@@ -362,6 +372,60 @@ pub(in crate::agent) fn compact_context(
     }
     let lease = checkout(state, &executable, stop.cancellation())?;
     server::compaction::compact(state, target, place, lease, stop)
+}
+
+/// The copy of the session a fork's first turn continues, when admission planned one; the turn
+/// settles the fork once it loaded the copy. A copy that cannot be made is a transcript start in
+/// the same turn.
+fn fork_session(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    capture: &Capture,
+    executable: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<String>, WorkbenchError> {
+    let Some(fork) = capture.planned_fork() else {
+        return Ok(None);
+    };
+    let copied = match &fork.after_run {
+        None => None,
+        Some(run_id) => {
+            let password = format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            );
+            let mut command = invocation::serve_command(executable, &capture.scratch, &password)?;
+            command.current_dir(capture.working_directory());
+            let copied = server::session_fork::copy(
+                command,
+                &password,
+                &fork.parent_thread_id,
+                run_id,
+                || fork_start::later_runs(&*state.reads()?, run_id),
+                cancellation,
+            );
+            cancellation.check()?;
+            copied
+                .inspect_err(|error| {
+                    crate::diagnostics_log::warning(
+                        "agent.fork",
+                        format_args!(
+                            "run {} starts from the transcript ({}).",
+                            run.run_id,
+                            error.code()
+                        ),
+                    );
+                })
+                .ok()
+        }
+    };
+    if copied.is_none() {
+        capture.settle_side_chat_start(SideChatStart::Transcript {
+            reason: TranscriptReason::Rejected,
+        })?;
+    }
+    Ok(copied)
 }
 
 #[cfg(test)]

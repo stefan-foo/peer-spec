@@ -48,6 +48,9 @@ pub struct ConversationSnapshot {
     /// with the parent's current title and message author; `None` for any other discussion. A
     /// rename or deletion of the parent announces the side chat, so this stays current.
     pub side_chat_parent: Option<side_chats::SideChatParent>,
+    /// Where the discussion came from when it is a fork; `None` for any other discussion. Kept
+    /// current like `side_chat_parent`.
+    pub forked_from: Option<super::ForkOrigin>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
@@ -82,6 +85,7 @@ impl Workbench {
         let steerable_after_ordinal =
             crate::agent::steerable_after_ordinal(&transaction, conversation_id)?;
         let side_chat_parent = side_chats::of_conversation(&transaction, conversation_id)?;
+        let forked_from = super::forks::origin(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
@@ -91,6 +95,7 @@ impl Workbench {
             introduced_agents,
             steerable_after_ordinal,
             side_chat_parent,
+            forked_from,
         })
     }
 
@@ -225,6 +230,7 @@ fn editable_message_id(
         "SELECT m.id FROM messages m
          WHERE m.conversation_id=?1 AND m.actor=?3 AND m.person_id=?4
            AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1)
+           AND NOT EXISTS(SELECT 1 FROM forked_messages WHERE message_id=m.id)
            AND NOT EXISTS (
                SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
                  AND {active} AND NOT {worker})

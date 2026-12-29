@@ -23,8 +23,8 @@ use peer_spec_core::agent::{
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
     BellPage, ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
-    DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    Draft, Message, MessagePage, ReadTarget, ResolutionTarget, SpecificationMark,
+    DiscussionDeletionPreview, DiscussionFilter, DiscussionFork, DiscussionPage, DiscussionScope,
+    DiscussionSort, Draft, Message, MessagePage, ReadTarget, ResolutionTarget, SpecificationMark,
     SpecificationMarks,
 };
 use peer_spec_core::conversations::{
@@ -201,6 +201,7 @@ fn types() -> Types {
         .register::<RenderedSelection>()
         .register::<DocumentSelection>()
         .register::<Draft>()
+        .register::<DiscussionFork>()
         .register::<ComposerPreferences>()
         .register::<ComposerState>()
         .register::<SubmitRequest>()

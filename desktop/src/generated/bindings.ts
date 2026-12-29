@@ -1758,6 +1758,11 @@ export type ConversationSnapshot = {
 	 *  rename or deletion of the parent announces the side chat, so this stays current.
 	 */
 	side_chat_parent: SideChatParent | null,
+	/**
+	 *  Where the discussion came from when it is a fork; `None` for any other discussion. Kept
+	 *  current like `side_chat_parent`.
+	 */
+	forked_from: ForkOrigin | null,
 };
 
 /**  A design request on this screen whose agent is cooking (D66). */
@@ -2730,6 +2735,12 @@ export type DiscussionFilter = "All" |
 /**  Inline discussions without a verified current location for their passage. */
 "Unattached" | "Resolved";
 
+/**  A discussion [`Workbench::fork_discussion`] just created, with its message box. */
+export type DiscussionFork = {
+	conversation_id: string,
+	draft: Draft,
+};
+
 /**
  *  Exclusive placement of an open discussion in the inbox, in priority order (REQ-077.2).
  *  Resolved discussions have no group. Derived from committed state, never persisted or timed.
@@ -2894,6 +2905,8 @@ export type DiscussionSummary = {
 	 *  other discussion.
 	 */
 	side_chat_parent: SideChatParent | null,
+	/**  The discussion is a fork of another one ([`super::forks`]). */
+	is_fork: boolean,
 };
 
 /**  Who can read a discussion. */
@@ -3424,6 +3437,15 @@ export type FollowUpState = "Waiting" |
 	/**  The refusal, for [`FollowUpHoldReason::DeliveryRefused`]. */
 	detail: string | null,
 } };
+
+/**  Where a fork came from, as its transcript shows it after the copied messages. */
+export type ForkOrigin = {
+	conversation_id: string,
+	/**  The source's current title; `None` when it was deleted. */
+	title: string | null,
+	/**  The fork's own copy of the last message it took from the source. */
+	last_message_id: string,
+};
 
 /**
  *  What a host makes of one envelope its sandboxed renderer frame posted (S-10).

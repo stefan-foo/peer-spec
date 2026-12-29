@@ -2,10 +2,11 @@
 use super::{
     Access, AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
     extensions::{AgentExtensions, McpServer},
+    fork_start,
     providers::EditingMeans,
     repository::RepositoryContext,
     review_comments,
-    side_chat_start::{self, SideChatStart},
+    side_chat_start::{self, SessionFork, SideChatStart},
 };
 use crate::conversations::DiscussionOwner;
 use crate::platform::{self, AccessMode, FileCreation};
@@ -84,11 +85,15 @@ pub(super) struct Capture {
     /// The provider compacted the context during this turn
     /// ([`super::continuity::compacted_in_turn`]), so its acknowledgement records nothing as held.
     compacted: std::sync::atomic::AtomicBool,
-    /// A side chat's parent's private workspace, which this turn's agent may not write (SPEC-033
-    /// REQ-255.6); `None` outside a side chat or when the parent has no open context.
+    /// The private workspace of a side chat's parent, or of the context a fork's first turn
+    /// continues, which this turn's agent may not write (SPEC-033 REQ-255.6); `None` in any other
+    /// turn or when that context is gone.
     pub parent_workspace: Option<PathBuf>,
-    /// How the side chat's context starts as admission planned it, on a turn that starts one.
+    /// How the context of a side chat or a fork starts as admission planned it, on a turn that
+    /// starts one.
     planned_side_chat_start: Option<SideChatStart>,
+    /// The copied messages the session of a planned fork holds.
+    held_by_fork: HashSet<String>,
     /// How the side chat's context started in this turn ([`Self::settle_side_chat_start`], or the
     /// planned transcript start when [`Self::write_turn_context`] ran without one).
     side_chat_start: std::sync::OnceLock<SideChatStart>,
@@ -170,6 +175,20 @@ struct SideChatCapture {
     /// Set on a turn that starts a context of the side chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start: Option<SideChatContextStart>,
+}
+
+/// A fork's part of the turn that starts its context ([`fork_start::admit`]).
+#[derive(Clone, Serialize, Deserialize)]
+struct ForkCapture {
+    start: SideChatStart,
+    /// The copied messages a forked session holds already, by the fork's own identities.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    held: HashSet<String>,
+    /// How many copied messages neither the forked session holds nor this turn sends.
+    #[serde(default)]
+    omitted: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_workspace: Option<PathBuf>,
 }
 
 /// What a turn that starts a side chat's context gives the agent besides the side chat itself.
@@ -1003,6 +1022,9 @@ pub(super) struct Manifest {
     /// A side chat's part of the turn (SPEC-033 REQ-255); absent in any other discussion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     side_chat: Option<SideChatCapture>,
+    /// Set on the turn that starts a forked discussion's context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fork: Option<ForkCapture>,
 }
 /// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
 #[derive(Clone, Serialize, Deserialize)]
@@ -1664,7 +1686,9 @@ impl FrozenInput {
                     CaptureRoom::TURN.after(&self.manifest.messages)?,
                 )?;
                 let parent_delivered = match &start {
-                    SideChatStart::Fork { parent_thread_id } => connection
+                    SideChatStart::Fork(SessionFork {
+                        parent_thread_id, ..
+                    }) => connection
                         .query_row(
                             "SELECT c.delivered FROM agent_contexts a
                              JOIN agent_continuity c ON c.context_id=a.context_id
@@ -1719,6 +1743,32 @@ impl FrozenInput {
             start,
         });
         Ok(())
+    }
+
+    /// Adds a fork's part to the input of the turn that starts its context: the copies a forked
+    /// session holds, and those it is `missing`.
+    pub(super) fn attach_fork(
+        &mut self,
+        start: SideChatStart,
+        held: HashSet<String>,
+        missing: &HashSet<String>,
+        source_workspace: Option<PathBuf>,
+    ) {
+        let messages = &self.manifest.messages;
+        let sent = messages.iter().filter(|m| missing.contains(&m.id)).count();
+        // Never more than what did not fit: a copy the agent may not read is not counted.
+        let omitted = (missing.len() - sent).min(self.manifest.omitted_messages.total);
+        self.manifest.fork = Some(ForkCapture {
+            start,
+            held,
+            omitted,
+            source_workspace,
+        });
+    }
+
+    /// Removes the plan of a fork and returns whether there was one.
+    pub(super) fn detach_fork(&mut self) -> bool {
+        self.manifest.fork.take().is_some()
     }
 
     pub fn identity(&self) -> CaptureIdentity {
@@ -2410,6 +2460,7 @@ pub(super) fn freeze_prepared(
             delivery: None,
             turn_files: Vec::new(),
             side_chat: None,
+            fork: None,
         },
     })
 }
@@ -2687,12 +2738,19 @@ pub(super) fn build(
     let parent_workspace = manifest
         .side_chat
         .as_ref()
-        .and_then(|side_chat| side_chat.parent_workspace.clone());
+        .and_then(|side_chat| side_chat.parent_workspace.clone())
+        .or_else(|| manifest.fork.as_ref()?.source_workspace.clone());
     let planned_side_chat_start = manifest
         .side_chat
         .as_ref()
         .and_then(|side_chat| side_chat.start.as_ref())
-        .map(|start| start.start.clone());
+        .map(|start| &start.start)
+        .or_else(|| manifest.fork.as_ref().map(|fork| &fork.start))
+        .cloned();
+    let held_by_fork = manifest
+        .fork
+        .as_ref()
+        .map_or_else(HashSet::new, |fork| fork.held.clone());
     // The messages' text stays once, in the run's admission input; the record names versions.
     let message_text = MessageText::of(&manifest);
     let bytes = serde_json::to_vec_pretty(&manifest.record())?;
@@ -2729,6 +2787,7 @@ pub(super) fn build(
         compacted: std::sync::atomic::AtomicBool::new(false),
         parent_workspace,
         planned_side_chat_start,
+        held_by_fork,
         side_chat_start: std::sync::OnceLock::new(),
     })
 }
@@ -2896,17 +2955,23 @@ impl Capture {
         self.place().working_directory()
     }
 
-    /// The parent session this turn forks, when admission planned a fork for the side chat's
-    /// context (SPEC-033 REQ-255.1); the provider then settles the outcome
+    /// The session this turn forks, when admission planned it for the context of a side chat
+    /// (SPEC-033 REQ-255.1) or a fork; the provider then settles the outcome
     /// ([`Self::settle_side_chat_start`]) before it writes the turn context.
-    pub(super) fn planned_fork(&self) -> Option<&str> {
+    pub(super) fn planned_fork(&self) -> Option<&SessionFork> {
         match &self.planned_side_chat_start {
-            Some(SideChatStart::Fork { parent_thread_id }) => Some(parent_thread_id),
+            Some(SideChatStart::Fork(fork)) => Some(fork),
             _ => None,
         }
     }
 
-    /// Settles how the side chat's context starts in this turn, once, before
+    /// The copied messages a planned fork's session holds, as the posted versions a context
+    /// receives: a copy only has its first.
+    pub(super) fn held_by_fork(&self) -> Vec<(String, i64)> {
+        self.held_by_fork.iter().map(|id| (id.clone(), 1)).collect()
+    }
+
+    /// Settles how the planned context of a side chat or a fork starts in this turn, once, before
     /// [`Self::write_turn_context`]: forked, or a transcript start when the provider rejected the
     /// fork before any response or does not list it.
     ///
@@ -3138,7 +3203,16 @@ impl Capture {
                 serde_json::json!({"kind":"application","value":commands}),
             );
         }
-        if delivery.side_chat_start.is_some() {
+        if manifest.fork.is_some() {
+            if matches!(delivery.side_chat_start, Some(SideChatStart::Fork(_))) {
+                context.insert(
+                    "peerspec_fork".into(),
+                    serde_json::json!({"kind":"application","value":fork_start::preamble(
+                        self.working_directory(),
+                    )}),
+                );
+            }
+        } else if delivery.side_chat_start.is_some() {
             let start = side_chat_context_start(&manifest)?;
             context.insert(
                 "peerspec_side_chat".into(),
@@ -3193,7 +3267,8 @@ impl Capture {
     /// A side chat's settled fork starts from what the parent's context had received, which the
     /// forked session holds ([`forked_delivered`]). The turn states how many earlier messages did
     /// not fit its limits: all of them on a context's first turn, otherwise those the context had
-    /// not received at admission.
+    /// not received at admission. A discussion's settled fork states everything but the copied
+    /// messages again.
     pub fn write_turn_context(
         &self,
         continuation: &super::continuity::Continuation,
@@ -3214,12 +3289,35 @@ impl Capture {
             &manifest.messages,
             manifest.correction.is_some(),
         ));
+        // A planned fork is sent only once the provider settled it; a planned transcript start is
+        // what the turn sends.
+        let side_chat_start = match (&self.planned_side_chat_start, self.side_chat_start.get()) {
+            (None, _) => None,
+            (Some(_), Some(settled)) => Some(settled.clone()),
+            (Some(SideChatStart::Fork(_)), None) => {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The side chat's fork has no outcome yet.".into(),
+                ));
+            }
+            (Some(planned), None) => {
+                self.settle_side_chat_start(planned.clone())?;
+                Some(planned.clone())
+            }
+        };
+        // What the copied session of a settled fork holds is not sent again.
+        let copied = match (&manifest.fork, &side_chat_start) {
+            (Some(fork), Some(SideChatStart::Fork(_))) => Some((fork.held.clone(), fork.omitted)),
+            _ => None,
+        };
         let receipts: Vec<(String, i64)> =
             serde_json::from_value(continuation.sent_messages.clone())?;
         let repeated = manifest
             .repeats_request
             .then(|| manifest.action.trigger_message_id.clone());
         manifest.messages.retain(|message| {
+            if let Some((copied, _)) = &copied {
+                return !copied.contains(&message.id);
+            }
             !continuing
                 || repeated.as_ref() == Some(&message.id)
                 || ((manifest.queued_session_context
@@ -3233,26 +3331,11 @@ impl Capture {
             &manifest.action.trigger_message_id,
             &manifest.messages,
         )?;
-        // A planned fork is sent only once the provider settled it; a planned transcript start is
-        // what the turn sends.
-        let side_chat_start = match (&self.planned_side_chat_start, self.side_chat_start.get()) {
-            (None, _) => None,
-            (Some(_), Some(settled)) => Some(settled.clone()),
-            (Some(SideChatStart::Fork { .. }), None) => {
-                return Err(WorkbenchError::RecoveryRequired(
-                    "The side chat's fork has no outcome yet.".into(),
-                ));
-            }
-            (Some(planned), None) => {
-                self.settle_side_chat_start(planned.clone())?;
-                Some(planned.clone())
-            }
-        };
         let instructions_digest =
             files::digest(super::continuity::DEVELOPER_INSTRUCTIONS.as_bytes());
         let held = match &side_chat_start {
             _ if continuing => continuation.delivered.clone(),
-            Some(SideChatStart::Fork { .. }) => forked_delivered(
+            Some(SideChatStart::Fork(_)) if manifest.fork.is_none() => forked_delivered(
                 side_chat_context_start(&manifest)?
                     .parent_delivered
                     .as_ref(),
@@ -3261,13 +3344,15 @@ impl Capture {
             _ => super::continuity::Delivered::default(),
         };
         let parent_omitted = match &side_chat_start {
-            Some(SideChatStart::Transcript { .. }) => {
+            Some(SideChatStart::Transcript { .. }) if manifest.fork.is_none() => {
                 side_chat_context_start(&manifest)?.parent_messages_omitted
             }
             _ => 0,
         };
         let omitted_messages = parent_omitted
-            + if continuing {
+            + if let Some((_, omitted)) = copied {
+                omitted
+            } else if continuing {
                 manifest.omitted_messages.unreceived
             } else {
                 manifest.omitted_messages.total
@@ -3579,7 +3664,9 @@ fn untrusted_entries(
     };
     // A side chat's context start (SPEC-033 REQ-255): the parent's title and the excerpt, and on
     // a transcript start the parent's messages, before the side chat's own.
-    if let Some(start) = &delivery.side_chat_start {
+    if manifest.fork.is_none()
+        && let Some(start) = &delivery.side_chat_start
+    {
         let side_chat = side_chat_context_start(manifest)?;
         entries.push((
             "peerspec_side_chat_excerpt",
@@ -6436,9 +6523,10 @@ Later.
                 .unwrap()
                 .contains("Root rules.")
         );
-        let fork = SideChatStart::Fork {
+        let fork = SideChatStart::Fork(SessionFork {
             parent_thread_id: "parent-thread".into(),
-        };
+            after_run: None,
+        });
         {
             let state = app.writer().unwrap();
             let connection = &state.store.connection;

@@ -563,6 +563,14 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "forkFromMessage",
+        purpose: "The person chose Fork from here beside Copy on an agent's transcript message. The host starts a new discussion with a copy of every message up to that one, and opens it.",
+        fields: &[
+            GENERATION,
+            Field::new("messageID", Kind::String).limited("maximumIdentifierBytes"),
+        ],
+    },
+    Message {
         name: "inlineSlots",
         purpose: "Rectangles of the native-owned inline slots the renderer laid out.",
         fields: &[
@@ -631,6 +639,11 @@ const MESSAGES: &[Message] = &[
             Field::new("path", Kind::String).limited("maximumReferencePathBytes"),
             Field::new("line", Kind::Integer).limited("maximumCitationLine"),
         ],
+    },
+    Message {
+        name: "openForkSource",
+        purpose: "The person chose the link to the discussion the shown one was forked from, after the copied messages. The host knows that discussion.",
+        fields: &[GENERATION],
     },
     Message {
         name: "openSideChat",
@@ -1340,7 +1353,9 @@ fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String>
             }
             Ok(())
         }
-        "showInstructions" if payload["messageID"].as_str().unwrap_or_default().is_empty() => {
+        "showInstructions" | "forkFromMessage"
+            if payload["messageID"].as_str().unwrap_or_default().is_empty() =>
+        {
             Err("messageID is empty".into())
         }
         "openAttachment" => {
@@ -2167,12 +2182,14 @@ mod tests {
                 "documentHeight",
                 "escape",
                 "focusedDiscussionPlacement",
+                "forkFromMessage",
                 "inlineSlots",
                 "linkMenu",
                 "messageSelection",
                 "openDocumentLink",
                 "openExternalLink",
                 "openFileCitation",
+                "openForkSource",
                 "openSideChat",
                 "pointerModeRequest",
                 "repairDiagram",
@@ -2246,10 +2263,16 @@ mod tests {
     }
 
     #[test]
-    fn instructions_open_only_for_a_current_bounded_message_identity() {
+    fn message_controls_name_a_current_bounded_message() {
+        for name in ["showInstructions", "forkFromMessage"] {
+            message_control_names_a_current_bounded_message(name);
+        }
+    }
+
+    fn message_control_names_a_current_bounded_message(name: &str) {
         let check = |payload: Value| {
             check_frame_message(
-                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "showInstructions", "payload": payload }),
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": name, "payload": payload }),
                 "3",
             )
         };

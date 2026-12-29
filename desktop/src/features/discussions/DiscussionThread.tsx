@@ -1,6 +1,14 @@
 import { type KeyboardEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InlineNotice,
+  type MenuAction,
+  MenuButton,
+  useFocusAfterBusy,
+} from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import type {
   Attachment as MessageAttachment,
@@ -21,7 +29,7 @@ import {
   setConversationResolved,
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
-import { sendOptionChoice } from "../../ipc/composer";
+import { forkDiscussion, sendOptionChoice } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 
 import { RunInput } from "../agent/RunInput";
@@ -422,6 +430,9 @@ export function DiscussionThread({
     reportReadingFailure,
   );
   const working = failure.working;
+  const { canComment } = useDiscussionScope();
+  // A side chat belongs to its parent message, so it is not forked.
+  const canFork = canComment && sideChat === undefined && transcript?.snapshot.side_chat_parent === null;
   const markup =
     selectedId === null || messages === undefined || (messages.length === 0 && working === null)
       ? null
@@ -434,6 +445,8 @@ export function DiscussionThread({
           checkouts,
           peerTurns,
           modelNames,
+          canFork,
+          forkedFrom: transcript?.snapshot.forked_from ?? null,
         });
   // Active steps and progress travel separately, so their updates keep this document and its slots intact.
   const content = useMemo(
@@ -564,10 +577,18 @@ export function DiscussionThread({
     },
     [selectedId, posted, reloadTranscript],
   );
-  const [composerFocus, setComposerFocus] = useState(0);
-  const chooseOtherOption = useCallback(() => {
-    setComposerFocus((count) => count + 1);
+  // Asks the message box of one discussion for the focus; another discussion shown later keeps its own.
+  const [composerFocus, setComposerFocus] = useState<{ conversationId: string | null; count: number }>({
+    conversationId: null,
+    count: 0,
+  });
+  const focusComposer = useCallback((conversationId: string | null) => {
+    setComposerFocus(({ count }) => ({ conversationId, count: count + 1 }));
   }, []);
+  const forking = useRef(false);
+  const chooseOtherOption = useCallback(() => {
+    focusComposer(selectedId);
+  }, [focusComposer, selectedId]);
   // Copy on a message copies its text as its author wrote it; the surface writes the clipboard.
   const [instructionsFor, setInstructionsFor] = useState<{ conversationId: string; runId: string } | null>(
     null,
@@ -613,7 +634,6 @@ export function DiscussionThread({
     [messages],
   );
   // The thread's reply draft is where Reply puts its chips; it is the composer's own draft.
-  const { canComment } = useDiscussionScope();
   const ownerDrafts = useOwnerDrafts();
   const { loaded: draftsLoaded, replyDraft } = ownerDrafts;
   const [reply, setReply] = useState<{ conversationId: string; draft: Draft } | null>(null);
@@ -648,6 +668,39 @@ export function DiscussionThread({
     },
     [startSideChat],
   );
+  // In the detached window, whose one page is this discussion, another discussion opens in a window of its own.
+  const inWindow = presentation === "page";
+  const openInWindow = (conversationId: string) => {
+    setActionFailure(null);
+    openDiscussionWindow(conversationId).catch((error: unknown) => {
+      setActionFailure(`The discussion could not be opened in a window: ${describeFailure(error)}`);
+    });
+  };
+  const forkFromMessage = (messageId: string) => {
+    if (selectedId === null || forking.current) return;
+    forking.current = true;
+    setActionFailure(null);
+    forkDiscussion(selectedId, messageId)
+      .then(
+        (fork) => {
+          if (inWindow) openInWindow(fork.conversation_id);
+          else if (discussions.openFork(selectedId, fork)) focusComposer(fork.conversation_id);
+        },
+        (error: unknown) => {
+          setActionFailure(`The discussion could not be forked: ${describeFailure(error)}`);
+        },
+      )
+      .finally(() => {
+        forking.current = false;
+      });
+  };
+  const forkSource = transcript?.snapshot.forked_from?.conversation_id;
+  const forkTitle = transcript?.snapshot.forked_from?.title ?? null;
+  const openForkSource = () => {
+    if (forkSource === undefined) return;
+    if (inWindow) openInWindow(forkSource);
+    else discussions.openDiscussion(forkSource);
+  };
   const openSideChatLink = sideChats?.onOpen;
   const messageReveal = sideChats?.reveal ?? null;
   const onMessageRevealed = sideChats?.onRevealed;
@@ -718,13 +771,6 @@ export function DiscussionThread({
     });
   };
 
-  const openInWindow = () => {
-    setActionFailure(null);
-    openDiscussionWindow(selectedId).catch((error: unknown) => {
-      setActionFailure(`The discussion could not be opened in a window: ${describeFailure(error)}`);
-    });
-  };
-
   const saveTitle = () => {
     if (conversation === null || renaming === null) return;
     const title = renaming.trim();
@@ -762,7 +808,14 @@ export function DiscussionThread({
         ]),
     { label: "Copy as Markdown", onSelect: copyDiscussion },
     ...(presentation === "pane" || floatingSideChat
-      ? [{ label: "Open in window", onSelect: openInWindow }]
+      ? [
+          {
+            label: "Open in window",
+            onSelect: () => {
+              openInWindow(selectedId);
+            },
+          },
+        ]
       : []),
     ...(floatingSideChat && conversation !== null
       ? [
@@ -885,6 +938,14 @@ export function DiscussionThread({
                 <span className="discussion-lock" role="img" aria-label={onlyYouCanSee} title={onlyYouCanSee}>
                   <Icon name="private" size={12} />
                 </span>
+              )}
+              {forkTitle !== null && (
+                <IconButton
+                  size="small"
+                  label={`Forked from ${displayTitle(forkTitle)}`}
+                  icon={<Icon name="branch" size={12} />}
+                  onClick={openForkSource}
+                />
               )}
               <Title
                 ref={titleElement}
@@ -1039,6 +1100,8 @@ export function DiscussionThread({
           onOpenFileCitation={openCitation}
           onCopyMessage={copyMessage}
           onShowInstructions={showInstructions}
+          onForkFromMessage={forkFromMessage}
+          onOpenForkSource={openForkSource}
           onOpenAttachment={openMessageAttachment}
           onRunFailureAction={failure.act}
           onChooseOptions={chooseOptions}
@@ -1138,7 +1201,7 @@ export function DiscussionThread({
         presentation={presentation}
         onPosted={posted}
         suggestedPrompt={working === null ? suggestedPromptFor(messages ?? noMessages) : null}
-        focusRequest={composerFocus}
+        focusRequest={composerFocus.conversationId === selectedId ? composerFocus.count : 0}
       />
       {editing && editable !== undefined && (
         <EditMessageDialog

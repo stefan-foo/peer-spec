@@ -1502,6 +1502,15 @@ other-files`.
     while keeping Peer Spec's exclusion of raw command output. Focused checks are listed under
     [Work display](../docs/features/agent-and-proposals.md#work-display-and-failure-guidance-in-the-desktop-app).
 
+91. **A fork starts at an answer** (2026-12-29). **Fork from here** is a branch button in the hover row of
+    every agent answer, beside Copy, because the answer is the point the person goes back to. The fork
+    opens in place of the thread with its message box focused. A line after the copied messages names the
+    original; since that line scrolls away, the thread's bar has the same branch icon as a button, and
+    lists show it before the title, where source and fork can read alike. Rejected: an action on the whole
+    discussion (it hides which point is meant), a choice of name or point in a dialog (a step before every
+    fork), a tree of forks in the list (side chats already nest there, and a fork is a discussion of its
+    own) and a split view (the panel is too narrow for two threads).
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

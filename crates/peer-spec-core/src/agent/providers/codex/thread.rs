@@ -17,7 +17,7 @@ use crate::agent::{
     instructions,
     providers::{EditingMeans, turn_folder},
     runner::Command,
-    side_chat_start::{SideChatStart, TranscriptReason},
+    side_chat_start::{SessionFork, SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
     unavailable, *,
 };
@@ -360,7 +360,7 @@ fn open_thread(
     // A side chat's first context forks the parent's session when admission planned it; the turn
     // context is written once the outcome is known (SPEC-033 REQ-255.4).
     if continuation.thread_id.is_none()
-        && let Some(parent) = capture.planned_fork()
+        && let Some(fork) = capture.planned_fork()
         && let Some(response) = fork_thread(
             state,
             run,
@@ -370,7 +370,7 @@ fn open_thread(
             &requested,
             approvals,
             &params,
-            parent,
+            fork,
             transport,
         )?
     {
@@ -481,15 +481,16 @@ fn missing_thread(error: &Value, id: &str) -> bool {
 /// Forks the parent's thread `parent` for a side chat's first context (SPEC-033 REQ-255,
 /// ADR-001) with the side chat's own place, sandbox and approvals (`params`, the thread
 /// parameters of a start) and no `lastTurnId`: the fork copies the whole parent session as it is
-/// now (D15). Settles the side chat's start on `capture` and returns the verified response,
+/// now (D15). A forked discussion's first context copies it up to the turn of `fork.after_run`
+/// ([`turn_of_run`]). Settles the start on `capture` and returns the verified response,
 /// bound to `run`'s own context; the parent's binding is never written.
 ///
 /// Returns `None`, settled as a transcript start, when the installed program's schema does not
-/// list `thread/fork` (`NotSupported`; nothing is sent) or when Codex answers the request with an
-/// error (`Rejected`): the caller then starts a new thread in the same turn. The fence set before
-/// the request is cleared then, and on a stop, a timeout or a disconnect, which end the turn. A
-/// response that fails verification (its boundary, a thread that is the parent's) keeps the
-/// fence and refuses the context; it never falls back.
+/// list what the fork needs (`NotSupported`; nothing is sent), the turn is not in the thread, or
+/// Codex answers a request with an error (`Rejected`): the caller then starts a new thread in the
+/// same turn. The fence set before the request is cleared then, and on a stop, a timeout or a
+/// disconnect, which end the turn. A response that fails verification (its boundary, a thread that
+/// is the parent's) keeps the fence and refuses the context; it never falls back.
 #[allow(clippy::too_many_arguments)]
 fn fork_thread(
     state: &Arc<CoreState>,
@@ -500,22 +501,44 @@ fn fork_thread(
     requested: &Value,
     approvals: policy::Approvals,
     params: &Value,
-    parent: &str,
+    fork: &SessionFork,
     transport: &mut Transport,
 ) -> Result<Option<Value>, WorkbenchError> {
     // Opening the session ran (or reused) the protocol check that records it.
-    if state.provider_cache().advertised_fork(configuration) != Some(true) {
+    let supported = state
+        .provider_cache()
+        .advertised_forks(configuration)
+        .is_some_and(|forks| match fork.after_run {
+            Some(_) => forks.at_turn,
+            None => forks.session,
+        });
+    if !supported {
         capture.settle_side_chat_start(SideChatStart::Transcript {
             reason: TranscriptReason::NotSupported,
         })?;
         return Ok(None);
     }
+    let parent = fork.parent_thread_id.as_str();
+    let last_turn = match &fork.after_run {
+        None => None,
+        Some(run_id) => match turn_of_run(transport, parent, run_id)? {
+            Some(turn) => Some(turn),
+            None => {
+                capture.settle_side_chat_start(SideChatStart::Transcript {
+                    reason: TranscriptReason::Rejected,
+                })?;
+                return Ok(None);
+            }
+        },
+    };
     {
         let guard = state.writer()?;
         continuity::pending(&guard.store.connection, run)?;
     }
-    let response = match transport.request_or_rejection("thread/fork", fork_params(params, parent))
-    {
+    let response = match transport.request_or_rejection(
+        "thread/fork",
+        fork_params(params, parent, last_turn.as_deref()),
+    ) {
         Ok(SetupResponse::Accepted(response)) => response,
         Ok(SetupResponse::Rejected(_)) => {
             let guard = state.writer()?;
@@ -555,22 +578,73 @@ fn fork_thread(
             thread_id,
             &serde_json::to_value(&boundary)?,
         )?;
+        fork_start::bound(&guard.store.connection, run, capture)?;
     }
     // The forked thread keeps the parent's name; the side chat keeps its own title.
-    capture.settle_side_chat_start(SideChatStart::Fork {
-        parent_thread_id: parent.to_owned(),
-    })?;
+    capture.settle_side_chat_start(SideChatStart::Fork(fork.clone()))?;
     Ok(Some(response))
 }
 
+/// The most pages of a thread's turns [`turn_of_run`] reads, newest first.
+const TURN_PAGES: usize = 40;
+
+/// The turn of thread `thread_id` that ran `run_id`, which its user message names (the paths of
+/// the turn's own files). `None` when no turn, or more than one, names it, or Codex refuses to
+/// list them.
+fn turn_of_run(
+    transport: &mut Transport,
+    thread_id: &str,
+    run_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let mut found = None;
+    let mut cursor = Value::Null;
+    for _ in 0..TURN_PAGES {
+        let mut params = json!({"threadId":thread_id,"limit":50,"itemsView":"summary"});
+        if !cursor.is_null() {
+            params["cursor"] = cursor;
+        }
+        let page = match transport.request_or_rejection("thread/turns/list", params)? {
+            SetupResponse::Accepted(page) => page,
+            SetupResponse::Rejected(_) => return Ok(None),
+        };
+        for turn in page["data"].as_array().into_iter().flatten() {
+            if names_run(turn, run_id) {
+                let id = turn["id"].as_str().map(str::to_owned);
+                if id.is_none() || found.is_some() {
+                    return Ok(None);
+                }
+                found = id;
+            }
+        }
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            return Ok(found);
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the user's part of `turn` names `run_id`; the agent's own words may name any run.
+fn names_run(turn: &Value, run_id: &str) -> bool {
+    turn["items"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["type"] == "userMessage" && item.to_string().contains(run_id))
+    })
+}
+
 /// The parameters of `thread/fork` of the parent thread `parent`: the thread parameters of a
-/// start at the side chat's own place (`params`), without the start-only model fallback switch,
-/// and no `lastTurnId`, so the whole parent session is copied. Its turns are not returned.
-fn fork_params(params: &Value, parent: &str) -> Value {
+/// start at the context's own place (`params`), without the start-only model fallback switch,
+/// and the `last_turn` to copy; without one the whole parent session is copied. Its turns are not
+/// returned.
+fn fork_params(params: &Value, parent: &str, last_turn: Option<&str>) -> Value {
     let mut params = params.clone();
     params["threadId"] = json!(parent);
     params["excludeTurns"] = json!(true);
     params["ephemeral"] = json!(false);
+    if let Some(turn) = last_turn {
+        params["lastTurnId"] = json!(turn);
+    }
     params
 }
 
@@ -585,7 +659,7 @@ mod fork_tests {
         let start = json!({"cwd":"/data/agent-workspaces/side/specification","model":"m",
             "permissions":"peer-ask","developerInstructions":"i","runtimeWorkspaceRoots":["/side"],
             "config":{},"approvalPolicy":"on-request"});
-        let fork = fork_params(&start, "parent-thread");
+        let fork = fork_params(&start, "parent-thread", None);
         assert_eq!(fork["threadId"], "parent-thread");
         assert_eq!(fork["cwd"], start["cwd"]);
         assert_eq!(

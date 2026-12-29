@@ -132,6 +132,8 @@ export interface DiscussionLine {
   title: string;
   /** What it needs, in a word: Question, Review, Failed, Paused or (a creation proposal) Proposal. */
   kind: AttentionBadge | null;
+  /** It is a fork, which can have the title of its source. */
+  isFork: boolean;
   /** The specification and project it is in, and when it last moved. */
   caption: string;
   /** The core's attention state; colours the kind. */
@@ -160,9 +162,10 @@ export function discussionLine(item: DiscussionInboxRow, now: Date): DiscussionL
     title,
     kind,
     attention: discussion.attention,
+    isFork: discussion.is_fork,
     caption,
     action: resolvingAction(discussion.attention),
-    spoken: [title, kind?.description, caption]
+    spoken: [title, discussion.is_fork ? "Fork" : undefined, kind?.description, caption]
       .filter((part) => part !== undefined && part !== "")
       .join(", "),
   };

@@ -26,6 +26,7 @@ pub(super) mod compaction;
 mod http;
 mod launch;
 mod permissions;
+pub(super) mod session_fork;
 pub(super) mod turn;
 
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};

@@ -146,6 +146,10 @@ export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDr
 
   const add = useCallback(
     (draft: Draft, anchor?: DiscussionAnchor) => {
+      // Known at once, so a thread shown before the next render starts no second reply composer.
+      if (draft.conversation_id !== null && !registry.isReplaced(draft.id)) {
+        replies.current.set(draft.conversation_id, Promise.resolve(draft));
+      }
       update((drafts, anchors) => {
         if (registry.isReplaced(draft.id)) return { drafts, anchors };
         const known = drafts.find((each) => each.id === draft.id);

@@ -442,12 +442,14 @@ pub(crate) fn clear_posted_draft(
     let conversation_id = draft.conversation_id.as_deref().ok_or_else(|| {
         WorkbenchError::RecoveryRequired("A posted draft has no conversation identity.".into())
     })?;
-    let submitted: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM submissions WHERE draft_id=?1)",
+    // A fork's first message box also holds the discussion's passage.
+    let referenced: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM submissions WHERE draft_id=?1)
+             OR EXISTS(SELECT 1 FROM conversation_anchors WHERE draft_id=?1)",
         [draft.id.as_str()],
         |row| row.get(0),
     )?;
-    if !submitted {
+    if !referenced {
         connection.execute(
             "DELETE FROM draft_versions WHERE draft_id=?1",
             [draft.id.as_str()],

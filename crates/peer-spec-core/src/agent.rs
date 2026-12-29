@@ -18,6 +18,7 @@ mod corrections;
 pub(crate) mod cost;
 mod extensions;
 mod follow_ups;
+mod fork_start;
 pub(crate) mod in_place;
 pub mod instructions;
 mod launch_discovery;
@@ -1510,24 +1511,35 @@ impl Workbench {
         }
         // A side chat's turn names its parent's workspace, and one that starts its context
         // decides how, once (SPEC-033 REQ-255). A queued input is written again with it.
-        let side_chat = side_chat_start::admit(
+        // A fork's first own turn decides the same way (`fork_start`).
+        let turn = if side_ask {
+            side_chat_start::SideChatTurn::Ask
+        } else if editing_worker {
+            side_chat_start::SideChatTurn::Worker
+        } else {
+            side_chat_start::SideChatTurn::Discussion
+        };
+        let context_start = side_chat_start::admit(
             state,
             transaction,
             &self.agents.compactions,
             conversation_id,
             &context_id,
-            if side_ask {
-                side_chat_start::SideChatTurn::Ask
-            } else if editing_worker {
-                side_chat_start::SideChatTurn::Worker
-            } else {
-                side_chat_start::SideChatTurn::Discussion
-            },
+            turn,
+            &configuration,
+            self.core.provider_cache(),
+            &mut frozen,
+        )? || fork_start::admit(
+            state,
+            transaction,
+            conversation_id,
+            &context_id,
+            turn,
             &configuration,
             self.core.provider_cache(),
             &mut frozen,
         )?;
-        if queued_dispatch && side_chat {
+        if queued_dispatch && context_start {
             let input = serde_json::to_string(&frozen)?;
             transaction.execute(
                 "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",

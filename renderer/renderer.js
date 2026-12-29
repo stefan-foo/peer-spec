@@ -621,6 +621,12 @@
   instructionsIcon.setAttribute("aria-hidden", "true");
   instructionsIcon.innerHTML = '<path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z"/>';
 
+  // The same Phosphor GitBranch glyph as the desktop app's branch icon.
+  const forkIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  forkIcon.setAttribute("viewBox", "0 0 256 256");
+  forkIcon.setAttribute("aria-hidden", "true");
+  forkIcon.innerHTML = '<path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/>';
+
   function showCopyState(control, label, copied) {
     clearTimeout(control.peerSpecCopyTimer);
     control.dataset.peerSpecCopy = copied ? "copied" : "failed";
@@ -695,21 +701,40 @@
       if (!actions || messageID === null) return;
       actions.appendChild(copyControl("message-copy-control", "Copy message", copyID =>
         ({ name: "copyMessage", payload: { generation: sourceGeneration, copyID, messageID } })));
-      const instructions = actions.querySelector(":scope > .discussion-instructions");
-      if (instructions) {
+      // The host names what else the message offers as a span, whose text labels the button made of it.
+      const offer = (selector, icon, name) => {
+        const offered = actions.querySelector(`:scope > ${selector}`);
+        if (!offered) return;
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "message-instructions-control";
-        button.setAttribute("aria-label", "Instructions sent");
-        button.title = "Instructions sent";
-        button.appendChild(instructionsIcon.cloneNode(true));
+        button.className = "message-control";
+        button.setAttribute("aria-label", offered.textContent);
+        button.title = offered.textContent;
+        button.appendChild(icon.cloneNode(true));
         button.addEventListener("click", () => {
-          window.peerSpecPostToHost("showInstructions", { generation: sourceGeneration, messageID });
+          window.peerSpecPostToHost(name, { generation: sourceGeneration, messageID });
         });
-        instructions.remove();
+        offered.remove();
         actions.appendChild(button);
-      }
+      };
+      offer(".discussion-fork", forkIcon, "forkFromMessage");
+      offer(".discussion-instructions", instructionsIcon, "showInstructions");
     });
+  }
+
+  // The line after a fork's copied messages ends with the discussion they came from, unless that was deleted.
+  function installForkSource(root) {
+    const source = root.querySelector(":scope > .discussion-transcript > .discussion-fork-origin > span.discussion-fork-source");
+    if (!source) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = source.className;
+    button.title = source.textContent;
+    button.append(...source.childNodes);
+    button.addEventListener("click", () => {
+      window.peerSpecPostToHost("openForkSource", { generation: sourceGeneration });
+    });
+    source.replaceWith(button);
   }
 
   // --- Suggested replies ----------------------------------------------------------------------------------------
@@ -1744,6 +1769,7 @@
     installAttachments(stage);
     installQuoteCards(stage);
     installSideChatLinks(stage);
+    installForkSource(stage);
     installOptions(stage);
     refreshRevealedMessageTime(stage);
     const retainedMessageSelection = captureMessageSelection();

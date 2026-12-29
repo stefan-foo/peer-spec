@@ -746,6 +746,18 @@
       },
       "purpose": "Where the focused discussion's source block is, for the native discussion card. While the host asked for the discussion tether (setDiscussionTether), `pin` is the pin that holds the focused discussion in frame client coordinates, with the right edge of the reading column (`columnRight`); otherwise, and while that pin is not drawn, it is null. Posted again whenever the pins move while the tether is on."
     },
+    "forkFromMessage": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "messageID": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose Fork from here beside Copy on an agent's transcript message. The host starts a new discussion with a copy of every message up to that one, and opens it."
+    },
     "inlineSlots": {
       "fields": {
         "generation": {
@@ -886,6 +898,14 @@
         }
       },
       "purpose": "The user followed a file citation in a message; the host resolves it against the discussion owner before opening or revealing it."
+    },
+    "openForkSource": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "The person chose the link to the discussion the shown one was forked from, after the copied messages. The host knows that discussion."
     },
     "openSideChat": {
       "fields": {

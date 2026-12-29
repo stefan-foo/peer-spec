@@ -34,7 +34,7 @@
 //! Ownership: part of the shared core state. The map lock is a leaf held only to read or insert
 //! entries, never across hashing, file reads or provider processes; two concurrent misses may both
 //! run the same check; model reads retain the newest observation when completions arrive out of order.
-use super::{executable::verify_binary, policy, prompt_protocol};
+use super::{executable::verify_binary, policy, prompt_protocol, prompt_protocol::ForkSupport};
 use crate::WorkbenchError;
 use crate::agent::providers::model_reads::{self, ModelObservation};
 use crate::agent::providers::program_identity::{ProgramDigests, ProgramIdentity};
@@ -65,9 +65,9 @@ pub(crate) struct ProviderCache {
 struct CacheState {
     discoveries: HashMap<DiscoveryKey, ModelObservation<Vec<AgentModel>>>,
     protocols: HashSet<(ProgramIdentity, ProtocolContract)>,
-    /// Whether each checked program's protocol schema lists `thread/fork` (SPEC-033), recorded
+    /// What each checked program's protocol schema lists of `thread/fork` (SPEC-033), recorded
     /// by every passed protocol check.
-    forks: HashMap<ProgramIdentity, bool>,
+    forks: HashMap<ProgramIdentity, ForkSupport>,
     probes: HashMap<ProbeKey, Vec<PropertyRecord>>,
 }
 
@@ -221,14 +221,14 @@ impl ProviderCache {
         Ok(())
     }
 
-    /// Whether the configured program's protocol schema lists `thread/fork`, as its last passed
+    /// What the configured program's protocol schema lists of `thread/fork`, as its last passed
     /// protocol check in this process found (SPEC-033 REQ-255.1); `None` when none ran for it
     /// yet. Reads only memoized identities: it never hashes the executable or starts a process,
     /// so admission may ask it under the writer.
-    pub(in crate::agent) fn advertised_fork(
+    pub(in crate::agent) fn advertised_forks(
         &self,
         configuration: &AgentConfiguration,
-    ) -> Option<bool> {
+    ) -> Option<ForkSupport> {
         let executable = self
             .digests
             .memoized(Path::new(&configuration.executable_path))?;

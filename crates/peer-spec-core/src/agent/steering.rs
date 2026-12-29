@@ -614,7 +614,7 @@ pub(super) fn complete(
         super::continuity::record_sent(
             &transaction,
             &run.context_id,
-            (receipt.message_id.clone(), receipt.message_version),
+            [(receipt.message_id.clone(), receipt.message_version)],
         )?;
     }
     let stored = serde_json::to_value(status)?;

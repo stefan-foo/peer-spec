@@ -27,7 +27,7 @@ pub(in crate::agent) fn verify(
     overrides: &[(String, String)],
     stop: &StopCheckpoint,
     contract: ProtocolContract,
-) -> Result<bool, WorkbenchError> {
+) -> Result<ForkSupport, WorkbenchError> {
     stop.check()?;
     let directory = scratch.join(format!("prompt-protocol-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory)?;
@@ -130,12 +130,24 @@ pub(in crate::agent) fn verify(
     Ok(forks)
 }
 
-/// Whether the generated `ThreadForkParams` schema at `path` exists and requires a string
-/// `threadId`; a missing file means the program has no `thread/fork`.
-fn advertises_fork(path: &Path) -> Result<bool, WorkbenchError> {
+/// What an installed Codex can fork.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::agent) struct ForkSupport {
+    /// `thread/fork` copies a whole thread.
+    pub session: bool,
+    /// It also takes the last turn to copy. A program that does not know the parameter would
+    /// ignore it and copy everything.
+    pub at_turn: bool,
+}
+
+/// The [`ForkSupport`] of the generated `ThreadForkParams` schema at `path`; a missing file means
+/// the program has no `thread/fork`.
+fn advertises_fork(path: &Path) -> Result<ForkSupport, WorkbenchError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ForkSupport::default());
+        }
         Err(error) => return Err(error.into()),
     };
     let mut bytes = Vec::new();
@@ -146,12 +158,17 @@ fn advertises_fork(path: &Path) -> Result<bool, WorkbenchError> {
     Ok(fork_schema(&serde_json::from_slice(&bytes)?))
 }
 
-/// Whether `schema` (`ThreadForkParams`) takes the parent thread as a required string `threadId`.
-fn fork_schema(schema: &Value) -> bool {
-    schema["properties"]["threadId"]["type"] == "string"
+/// Whether `schema` (`ThreadForkParams`) takes the parent thread as a required string `threadId`,
+/// and with it a `lastTurnId`.
+fn fork_schema(schema: &Value) -> ForkSupport {
+    let session = schema["properties"]["threadId"]["type"] == "string"
         && schema["required"]
             .as_array()
-            .is_some_and(|required| required.contains(&Value::from("threadId")))
+            .is_some_and(|required| required.contains(&Value::from("threadId")));
+    ForkSupport {
+        session,
+        at_turn: session && schema["properties"]["lastTurnId"].is_object(),
+    }
 }
 
 fn validate_skill_input(schema: &Value) -> Result<(), WorkbenchError> {
@@ -243,12 +260,19 @@ mod tests {
     fn side_chat_start_fork_schema_requires_the_parent_thread() {
         let mut schema = json!({"properties":{"threadId":{"type":"string"},"cwd":{"type":"string"}},
             "required":["threadId"]});
-        assert!(fork_schema(&schema));
+        let whole = ForkSupport {
+            session: true,
+            at_turn: false,
+        };
+        assert_eq!(fork_schema(&schema), whole);
+        // A discussion's fork also needs the last turn to copy.
+        schema["properties"]["lastTurnId"] = json!({"type":["string","null"]});
+        assert!(fork_schema(&schema).at_turn);
         schema["required"] = json!([]);
-        assert!(!fork_schema(&schema));
-        assert!(!fork_schema(&json!({})));
+        assert_eq!(fork_schema(&schema), ForkSupport::default());
+        assert_eq!(fork_schema(&json!({})), ForkSupport::default());
         let missing = std::env::temp_dir().join(format!("no-fork-{}.json", uuid::Uuid::new_v4()));
-        assert!(!advertises_fork(&missing).unwrap());
+        assert_eq!(advertises_fork(&missing).unwrap(), ForkSupport::default());
     }
 
     #[test]

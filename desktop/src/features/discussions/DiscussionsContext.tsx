@@ -12,6 +12,7 @@ import {
 import { ValueStore, useStoreValue } from "../../app/valueStore";
 import type {
   DiscussionAnchor,
+  DiscussionFork,
   DiscussionOwner,
   Draft,
   ScreenOnCanvas,
@@ -141,6 +142,11 @@ export interface DiscussionActions {
   showDraftInDocument: (draftId: string) => void;
   /** The reader focused the requested marker. */
   revealed: (serial: number) => void;
+  /**
+   * Shows the discussion just forked from `sourceId`, with its empty composer, unless another one was opened
+   * meanwhile: the fork is then only listed. Returns whether it is shown.
+   */
+  openFork: (sourceId: string, fork: DiscussionFork) => boolean;
   /**
    * Starts a side chat of the posted message `messageId` of discussion `parentId`, about `excerpt`
    * (SPEC-033 REQ-253), and shows it beside the parent. Rejects with the core's refusal.
@@ -430,7 +436,8 @@ function DiscussionsStateProvider({
       if (shownKey === null) return;
       leaveDraft(null);
       changeSelection(() => ({ owner: shownKey, kind: "conversation", id, open: true }));
-      showPanel?.();
+      // A project page shows its discussions itself.
+      if (specificationId !== null) showPanel?.();
     };
     const openDiscussionIn = (targetSpecificationId: string, id: string) => {
       leaveDraft(null);
@@ -622,6 +629,13 @@ function DiscussionsStateProvider({
         stores.selection.update((state) =>
           state.reveal?.serial === serial ? { ...state, reveal: null } : state,
         );
+      },
+      openFork: (sourceId, { conversation_id: id, draft }) => {
+        const { threadOpen, selectedId } = stores.selection.get().shown;
+        if (!threadOpen || selectedId !== sourceId) return false;
+        addDraft(draft);
+        openDiscussion(id);
+        return true;
       },
       startSideChat: async (parentId, messageId, excerpt) => {
         const draft = await startSideChatDraft(parentId, messageId, excerpt);

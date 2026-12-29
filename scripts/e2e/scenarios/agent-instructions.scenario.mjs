@@ -117,7 +117,7 @@ async function checkSettingsAgent(window) {
 }
 
 const TRANSCRIPT_FRAME = `${PANEL_THREAD} iframe.content-surface-frame`;
-const INSTRUCTIONS_BUTTON = ".message-instructions-control";
+const INSTRUCTIONS_BUTTON = '.message-control[aria-label="Instructions sent"]';
 const DIALOG = "dialog.agent-input-dialog";
 
 async function checkInstructionsSent(window, specificationId) {

@@ -126,6 +126,11 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
             <Icon name="private" size={11} />
           </span>
         )}
+        {summary.is_fork && (
+          <span className="discussion-fork-mark" title="Fork">
+            <Icon name="branch" size={11} />
+          </span>
+        )}
         <span className="discussion-row-title">{displayTitle(summary.title)}</span>
         {status !== null ? (
           <span className="discussion-row-status" data-tone={status.tone} title={status.description}>
@@ -173,7 +178,7 @@ export const PostedDiscussionRow = memo(function PostedDiscussionRow({
         )}
         {/* Spoken in full: the visible line leaves Open, Unread and the lines to the weight and tooltip. */}
         <span className="ps-visually-hidden">
-          {summary.visibility === "OnlyMe" ? `, ${onlyYouCanSee}` : ""},{" "}
+          {summary.visibility === "OnlyMe" ? `, ${onlyYouCanSee}` : ""}, {summary.is_fork ? "Fork, " : ""}
           {location === null ? kind : `${kind} at ${location}`}, {rowStatus(summary, attachment)}, {preview}
           {sideChatCount > 0 &&
             `, ${pluralize(sideChatCount, "side chat")}${sideChatsCollapsed ? ", collapsed" : ""}`}

@@ -65,6 +65,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   group: "Recent",
   design_request: null,
   side_chat_parent: null,
+  is_fork: false,
   ...overrides,
 });
 

@@ -145,6 +145,10 @@ interface ContentSurfaceProps {
   onCopyMessage?: (messageId: string) => Promise<string>;
   /** Opens the recorded input of the own-agent message the person chose in its hover row. */
   onShowInstructions?: (messageId: string) => void;
+  /** The person chose Fork from here on an agent's message of a transcript. */
+  onForkFromMessage?: ((messageId: string) => void) | undefined;
+  /** The person chose the discussion the shown one was forked from. */
+  onOpenForkSource?: (() => void) | undefined;
   /** Sends suggested reply `index` under the own-agent answer the person chose (`sendSuggestedReply`). */
   onSendSuggestedReply?: (messageId: string, index: number) => void;
   /** Sends the options `indices` the person chose under their own agent's latest answer (`chooseOptions`). */
@@ -315,6 +319,8 @@ export function ContentSurface({
   onOpenLinkExternally,
   onCopyMessage,
   onShowInstructions,
+  onForkFromMessage,
+  onOpenForkSource,
   onSendSuggestedReply,
   onChooseOptions,
   onChooseOtherOption,
@@ -386,6 +392,8 @@ export function ContentSurface({
     onOpenLinkExternally,
     onCopyMessage,
     onShowInstructions,
+    onForkFromMessage,
+    onOpenForkSource,
     onSendSuggestedReply,
     onChooseOptions,
     onChooseOtherOption,
@@ -410,6 +418,8 @@ export function ContentSurface({
       onOpenLinkExternally,
       onCopyMessage,
       onShowInstructions,
+      onForkFromMessage,
+      onOpenForkSource,
       onSendSuggestedReply,
       onChooseOptions,
       onChooseOtherOption,
@@ -734,14 +744,22 @@ export function ContentSurface({
                 ?.call("copyFinished", { copyID, copied: failure === null })
                 .catch(failureOf(report, "The copy button could not be updated"));
             });
-          } else if (name === "showInstructions") {
+          } else if (name === "showInstructions" || name === "forkFromMessage") {
             const messageId = payloadField(payload, "messageID");
             if (
               payloadField(payload, "generation") === channelRef.current?.generation &&
               !latest.current.hidden &&
               typeof messageId === "string"
+            ) {
+              if (name === "showInstructions") latest.current.onShowInstructions?.(messageId);
+              else latest.current.onForkFromMessage?.(messageId);
+            }
+          } else if (name === "openForkSource") {
+            if (
+              payloadField(payload, "generation") === channelRef.current?.generation &&
+              !latest.current.hidden
             )
-              latest.current.onShowInstructions?.(messageId);
+              latest.current.onOpenForkSource?.();
           } else if (name === "sendSuggestedReply") {
             const messageId = payloadField(payload, "messageID");
             const index = payloadField(payload, "index");

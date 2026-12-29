@@ -22,6 +22,27 @@ pub(super) fn command(
     scratch: &Path,
     mcp_servers: &[McpServer],
 ) -> Result<Command, WorkbenchError> {
+    isolated(executable, "acp", scratch, mcp_servers)
+}
+
+/// Starts the program's own HTTP server with the same isolation, behind `password`
+/// ([`super::server::session_fork`]). It gets no prompt, so no tool ever runs in it.
+pub(super) fn serve_command(
+    executable: &Path,
+    scratch: &Path,
+    password: &str,
+) -> Result<Command, WorkbenchError> {
+    let mut command = isolated(executable, "serve", scratch, &[])?;
+    command.env("OPENCODE_SERVER_PASSWORD", password);
+    Ok(command)
+}
+
+fn isolated(
+    executable: &Path,
+    subcommand: &str,
+    scratch: &Path,
+    mcp_servers: &[McpServer],
+) -> Result<Command, WorkbenchError> {
     let config = scratch.join("opencode-config");
     std::fs::create_dir_all(&config)?;
     let mut permissions = json!({"*":"deny", "read":"ask", "glob":"ask", "grep":"ask", "edit":"ask",
@@ -38,7 +59,14 @@ pub(super) fn command(
     std::fs::write(&empty, b"{}")?;
     let mut command = Command::new(executable);
     command
-        .args(["acp", "--pure", "--hostname", "127.0.0.1", "--port", "0"])
+        .args([
+            subcommand,
+            "--pure",
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            "0",
+        ])
         .env("XDG_CONFIG_HOME", &config)
         .env("OPENCODE_CONFIG_DIR", &config)
         .env("OPENCODE_CONFIG", &empty)

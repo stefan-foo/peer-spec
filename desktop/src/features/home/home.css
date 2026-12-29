@@ -266,6 +266,11 @@ button.home-row-line:focus-visible,
   white-space: nowrap;
 }
 
+.home-row-title .discussion-fork-mark {
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
 .home-row-caption {
   flex: 0 0 auto;
   min-width: 0;

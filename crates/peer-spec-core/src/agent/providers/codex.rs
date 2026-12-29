@@ -35,3 +35,4 @@ pub(in crate::agent) mod thread;
 pub(in crate::agent) mod transport;
 mod usage;
 mod work_steps;
+pub(in crate::agent) use prompt_protocol::ForkSupport;

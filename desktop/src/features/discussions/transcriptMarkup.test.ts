@@ -292,6 +292,42 @@ describe("transcriptMarkup", () => {
     ).toBeNull();
   });
 
+  it("offers a fork from every agent's answer, in the threads that can be forked", () => {
+    const agent = { Provider: { provider: "codex" as const, model: "gpt" } };
+    const other = { id: "p2", label: "Ana", is_self: false, pin: null };
+    const messages = [
+      message({ id: "q" }),
+      message({ id: "a", author: agent }),
+      message({ id: "b", author: agent, person: other }),
+      message({ id: "app", author: "PeerSpec" }),
+    ];
+    const offered = (markup: string) =>
+      markup
+        .split("<article ")
+        .filter((article) => article.includes('class="discussion-fork"'))
+        .map((article) => /id="message-(\w+)"/.exec(article)?.[1]);
+    const markers = { working: null, canFork: true };
+    expect(offered(transcriptMarkup(messages, undefined, undefined, false, markers))).toEqual(["a", "b"]);
+    expect(offered(transcriptMarkup(messages))).toEqual([]);
+  });
+
+  it("says where a fork came from, right after the messages copied from there", () => {
+    const messages = [message({ id: "m1" }), message({ id: "m2" }), message({ id: "m3" })];
+    const markup = (title: string | null) =>
+      transcriptMarkup(messages, undefined, undefined, false, {
+        working: null,
+        forkedFrom: { conversation_id: "source", title, last_message_id: "m2" },
+      });
+    const [copied, own] = markup("Ledger <plan>").split('<p class="discussion-fork-origin">');
+    expect(copied).toContain('id="message-m2"');
+    expect(copied).not.toContain('id="message-m3"');
+    expect(own).toContain(
+      '<span class="discussion-fork-source">Ledger &lt;plan&gt;</span></p><article id="message-m3"',
+    );
+    expect(markup(null)).toContain("<span>Forked from a deleted discussion</span>");
+    expect(markup(null)).not.toContain("discussion-fork-source");
+  });
+
   it("offers instructions only beside the own agent's message actions", () => {
     const agent = { Provider: { provider: "codex", model: "gpt" } } as const;
     const own = transcriptMarkup([message({ author: agent })]);
@@ -302,6 +338,17 @@ describe("transcriptMarkup", () => {
         message({ author: agent, person: { id: "anna", label: "Anna", is_self: false, pin: null } }),
       ]),
     ).not.toContain('class="discussion-instructions"');
+    // A fork's copies have no agent run of their own.
+    const fork = transcriptMarkup(
+      [message({ id: "copy", author: agent }), message({ id: "new", author: agent })],
+      undefined,
+      undefined,
+      false,
+      { working: null, forkedFrom: { conversation_id: "source", title: "Ledger", last_message_id: "copy" } },
+    );
+    const [copies, later] = fork.split('<p class="discussion-fork-origin">');
+    expect(copies).not.toContain('class="discussion-instructions"');
+    expect(later).toContain('class="discussion-instructions"');
   });
 
   it("puts every message into one transcript in the given order, with the core's markup as its body", () => {

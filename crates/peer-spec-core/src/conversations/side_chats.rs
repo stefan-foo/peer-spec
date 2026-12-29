@@ -198,19 +198,24 @@ pub(crate) fn for_agent(
 }
 
 /// Records how the first agent context of the side chat `conversation_id` started (REQ-255.7):
-/// `forked`, or `transcript` with its `reason`. Written once; a later context start (Start new
-/// session) leaves the first record. Does nothing for a discussion that is not a side chat.
+/// `forked`, or `transcript` with its `reason`; the same for a fork's first context. Written once;
+/// a later context start (Start new session) leaves the first record. Does nothing for any other
+/// discussion.
 pub(crate) fn record_context_start(
     connection: &Connection,
     conversation_id: &str,
     start: &str,
     reason: Option<&str>,
 ) -> Result<(), WorkbenchError> {
-    connection.execute(
-        "UPDATE side_chats SET context_start=?2,context_start_reason=?3
-         WHERE conversation_id=?1 AND context_start IS NULL",
-        params![conversation_id, start, reason],
-    )?;
+    for table in ["side_chats", "discussion_forks"] {
+        connection.execute(
+            &format!(
+                "UPDATE {table} SET context_start=?2,context_start_reason=?3
+                 WHERE conversation_id=?1 AND context_start IS NULL"
+            ),
+            params![conversation_id, start, reason],
+        )?;
+    }
     Ok(())
 }
 
@@ -284,32 +289,35 @@ pub(super) fn touch_parent(
     Ok(())
 }
 
-/// Advances the change versions of the posted, undeleted side chats of `parent_conversation_id`,
-/// so their next `ConversationChanged` notices are newer and their readers read the parent's new
-/// title. Call inside the transaction that renames or deletes the parent.
+/// Advances the change versions of the posted, undeleted side chats and forks of
+/// `parent_conversation_id`, so their next `ConversationChanged` notices are newer and their
+/// readers read its new title. Call inside the transaction that renames or deletes the parent.
 pub(super) fn touch_side_chats(
     connection: &Connection,
     parent_conversation_id: &str,
 ) -> Result<(), WorkbenchError> {
     connection.execute(
         "UPDATE conversations SET version=version+1
-         WHERE id IN (SELECT conversation_id FROM side_chats WHERE parent_conversation_id=?1)
+         WHERE id IN (SELECT conversation_id FROM side_chats WHERE parent_conversation_id=?1
+                      UNION ALL SELECT conversation_id FROM discussion_forks WHERE source_conversation_id=?1)
            AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id)",
         [parent_conversation_id],
     )?;
     Ok(())
 }
 
-/// The posted, undeleted side chats of `parent_conversation_id` with their change versions, for
-/// announcing them after their parent changed ([`super::publish_changed`]).
+/// The posted, undeleted side chats and forks of `parent_conversation_id` with their change
+/// versions, for announcing them after it changed ([`super::publish_changed`]).
 pub(super) fn posted_of_parent(
     connection: &Connection,
     parent_conversation_id: &str,
 ) -> Result<Vec<(String, i64)>, WorkbenchError> {
     let mut query = connection.prepare_cached(
-        "SELECT c.id,c.version FROM side_chats s JOIN conversations c ON c.id=s.conversation_id
-         WHERE s.parent_conversation_id=?1
-           AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+        "SELECT c.id,c.version FROM (
+             SELECT conversation_id FROM side_chats WHERE parent_conversation_id=?1
+             UNION ALL SELECT conversation_id FROM discussion_forks WHERE source_conversation_id=?1
+         ) s JOIN conversations c ON c.id=s.conversation_id
+         WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
     )?;
     Ok(query
         .query_map([parent_conversation_id], |row| {

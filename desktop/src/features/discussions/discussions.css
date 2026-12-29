@@ -460,8 +460,10 @@
   min-width: 0;
 }
 
-/* A discussion only you can see (SPEC-018 REQ-116.2), before its title in the row and the header. */
-.discussion-lock {
+/* A discussion only you can see (SPEC-018 REQ-116.2), before its title in the row and the header;
+   a fork's branch in the row. */
+.discussion-lock,
+.discussion-fork-mark {
   display: inline-flex;
   flex: 0 0 auto;
   align-self: center;

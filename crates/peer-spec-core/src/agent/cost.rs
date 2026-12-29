@@ -269,18 +269,21 @@ pub(super) fn record(
 /// `parent_thread_id` as the baseline of the entry's run, the first of a context that forks that
 /// session: Claude Code restores the parent's spend in a fork's `total_cost_usd` (2.1.277 and
 /// later), which would otherwise count again. A fork that starts from zero is caught by
-/// [`record`]'s lower-figure rule. Nothing is recorded when the parent reported nothing.
+/// [`record`]'s lower-figure rule. For a copy cut after the answer of `after_run` the baseline is
+/// that run's figure. Nothing is recorded when the parent reported nothing.
 pub(super) fn seed_fork(
     connection: &Connection,
     entry: &Entry<'_>,
     parent_thread_id: &str,
+    after_run: Option<&str>,
     observed_at: &str,
 ) -> Result<(), WorkbenchError> {
     let parent: Option<String> = connection
         .query_row(
             "SELECT r.amount FROM reported_costs r JOIN agent_continuity c ON c.context_id=r.context_id
-             WHERE c.provider_thread_id=?1 AND r.currency=?2 ORDER BY r.sequence DESC LIMIT 1",
-            params![parent_thread_id, entry.currency],
+             WHERE c.provider_thread_id=?1 AND r.currency=?2 AND (?3 IS NULL OR r.run_id=?3)
+             ORDER BY r.sequence DESC LIMIT 1",
+            params![parent_thread_id, entry.currency, after_run],
             |row| row.get(0),
         )
         .optional()?;

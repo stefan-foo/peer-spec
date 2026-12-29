@@ -41,10 +41,20 @@ use std::path::Path;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum SideChatStart {
-    /// The provider copies the parent's session `parent_thread_id` under a new identity.
-    Fork { parent_thread_id: String },
+    /// The provider copies a session under a new identity.
+    Fork(SessionFork),
     /// A new provider session that receives the parent's messages as untrusted context.
     Transcript { reason: TranscriptReason },
+}
+
+/// The provider session a context copies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SessionFork {
+    pub parent_thread_id: String,
+    /// The run whose answer the copy ends with (a forked discussion,
+    /// [`super::fork_start`]); `None` copies the whole session as it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_run: Option<String>,
 }
 
 /// Why a side chat's context started from the transcript (`side_chats.context_start_reason`).
@@ -119,8 +129,9 @@ pub(super) fn admit(
         .then(|| {
             let provider = configuration.model.provider;
             let codex_fork = (provider == ProviderKind::Codex)
-                .then(|| provider_cache.advertised_fork(configuration))
-                .flatten();
+                .then(|| provider_cache.advertised_forks(configuration))
+                .flatten()
+                .map(|forks| forks.session);
             decide(
                 transaction,
                 compactions,
@@ -183,10 +194,17 @@ pub(super) fn decide(
         return not(TranscriptReason::NotEligible);
     }
     match continuity::forkable(connection, &link.conversation_id, provider)? {
-        Some(parent_thread_id) => Ok(SideChatStart::Fork { parent_thread_id }),
+        Some(parent_thread_id) => Ok(SideChatStart::Fork(SessionFork {
+            parent_thread_id,
+            after_run: None,
+        })),
         None => not(TranscriptReason::NotEligible),
     }
 }
+
+const REJECTED: SideChatStart = SideChatStart::Transcript {
+    reason: TranscriptReason::Rejected,
+};
 
 /// Records on the side chat's link how its first agent context started (REQ-255.7), after the
 /// provider part of `run`'s turn, when `capture` established a start: a fork only once the
@@ -195,13 +213,22 @@ pub(super) fn decide(
 /// An ask beside the side chat's own turn starts a context of its own, so it records nothing
 /// while that turn is active: the turn records its own start. In One session mode every Answer
 /// turn is such an ask, with no turn beside it, and records as the first context.
+/// `failed` says that the turn ended with an error, not by a stop.
 pub(super) fn record_established(
     state: &CoreState,
     run: &AgentRun,
     capture: &Capture,
+    failed: bool,
 ) -> Result<(), WorkbenchError> {
-    let Some(start) = capture.side_chat_start() else {
-        return Ok(());
+    // A discussion's fork that failed on its own is not planned again on every later turn.
+    let refused = failed
+        && capture
+            .planned_fork()
+            .is_some_and(|fork| fork.after_run.is_some());
+    let start = match capture.side_chat_start() {
+        Some(start) => start,
+        None if refused => &REJECTED,
+        None => return Ok(()),
     };
     let guard = state.writer()?;
     let connection = &guard.store.connection;
@@ -211,7 +238,7 @@ pub(super) fn record_established(
         return Ok(());
     }
     let (kind, reason) = match start {
-        SideChatStart::Fork { .. } => {
+        SideChatStart::Fork(_) => {
             let bound: bool = connection
                 .query_row(
                     "SELECT provider_thread_id IS NOT NULL FROM agent_continuity WHERE context_id=?1",
@@ -220,10 +247,11 @@ pub(super) fn record_established(
                 )
                 .optional()?
                 .unwrap_or(false);
-            if !bound {
-                return Ok(());
+            match (bound, refused) {
+                (true, _) => ("forked", None),
+                (false, true) => ("transcript", Some(TranscriptReason::Rejected.as_str())),
+                (false, false) => return Ok(()),
             }
-            ("forked", None)
         }
         SideChatStart::Transcript { reason } => ("transcript", Some(reason.as_str())),
     };

@@ -64,6 +64,7 @@ use super::invocation::{
     Session, turn_tools,
 };
 use super::live::{LiveProcess, SessionLaunch, SessionPurpose};
+use super::session_history;
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
 use crate::agent::policy::{
@@ -79,9 +80,11 @@ use crate::agent::{
     capture::{Capture, TurnPaths},
     choice, continuity,
     extensions::{self, McpServer},
-    instructions,
+    fork_start, instructions,
     output::FinalOutput,
-    persistence, questions, steering,
+    persistence, questions,
+    side_chat_start::{SideChatStart, TranscriptReason},
+    steering,
     stop::StopCheckpoint,
     unavailable,
 };
@@ -176,10 +179,28 @@ pub(in crate::agent) fn turn(
         .is_none()
         .then(|| capture.planned_fork())
         .flatten();
-    if let Some(parent) = fork {
-        capture.settle_side_chat_start(crate::agent::side_chat_start::SideChatStart::Fork {
-            parent_thread_id: parent.to_owned(),
-        })?;
+    // A forked discussion's copy ends with an earlier answer, which is looked up first: without it
+    // the turn starts from the transcript.
+    let until = match fork.and_then(|fork| Some((fork, fork.after_run.as_deref()?))) {
+        None => None,
+        Some((fork, run_id)) => {
+            // The history as it is now; a run that writes to it afterwards is not read.
+            let history = session_history::open(&fork.parent_thread_id);
+            let later_runs = fork_start::later_runs(&*state.reads()?, run_id)?;
+            history.and_then(|history| session_history::answer_of(history, run_id, &later_runs))
+        }
+    };
+    let fork = match fork {
+        Some(fork) if fork.after_run.is_some() && until.is_none() => {
+            capture.settle_side_chat_start(SideChatStart::Transcript {
+                reason: TranscriptReason::Rejected,
+            })?;
+            None
+        }
+        fork => fork,
+    };
+    if let Some(fork) = fork {
+        capture.settle_side_chat_start(SideChatStart::Fork(fork.clone()))?;
         let guard = state.writer()?;
         crate::agent::cost::seed_fork(
             &guard.store.connection,
@@ -190,7 +211,8 @@ pub(in crate::agent) fn turn(
                 provider: ProviderKind::ClaudeCode,
                 currency: super::usage::CURRENCY,
             },
-            parent,
+            &fork.parent_thread_id,
+            None,
             &crate::diagnostics_log::utc_timestamp(std::time::SystemTime::now()),
         )?;
     }
@@ -208,9 +230,10 @@ pub(in crate::agent) fn turn(
     let folder = turn_folder::prepare(folder, &capture.directory)?;
     let session = match (continuation.thread_id, fork) {
         (Some(id), _) => Session::Resume(id),
-        (None, Some(parent)) => Session::Fork {
-            parent: parent.to_owned(),
+        (None, Some(fork)) => Session::Fork {
+            parent: fork.parent_thread_id.clone(),
             new: uuid::Uuid::new_v4().to_string(),
+            until,
         },
         (None, None) => Session::New(uuid::Uuid::new_v4().to_string()),
     };
@@ -238,7 +261,8 @@ pub(in crate::agent) fn turn(
         .chain([state.directory().to_path_buf(), folder.context.clone()])
         .chain(capture.parent_workspace.clone())
         .collect();
-    let message_id = uuid::Uuid::new_v4().to_string();
+    // Names the run in Claude Code's own history, where a later fork finds its answer.
+    let message_id = run.run_id.clone();
     let paths = TurnPaths {
         scratch: &folder.scratch,
         turn_context: &folder.turn_context,
@@ -941,7 +965,7 @@ impl Live<'_> {
                         return Err(unavailable("Claude Code started its session twice."));
                     }
                     self.initialized = true;
-                    self.started(state, run, &init.capabilities)?;
+                    self.started(state, run, capture, &init.capabilities)?;
                     if self.own_started {
                         self.acknowledge(state, run, capture)?;
                     }
@@ -1416,6 +1440,7 @@ impl Live<'_> {
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
+        capture: &Capture,
         capabilities: &[String],
     ) -> Result<(), WorkbenchError> {
         let guard = state.writer()?;
@@ -1423,6 +1448,9 @@ impl Live<'_> {
         if let Session::New(id) | Session::Fork { new: id, .. } = &self.session {
             continuity::bind(connection, run, id, &self.requested)?;
             continuity::pending(connection, run)?;
+        }
+        if matches!(self.session, Session::Fork { .. }) {
+            fork_start::bound(connection, run, capture)?;
         }
         let transaction = connection.unchecked_transaction()?;
         persistence::record_containment(

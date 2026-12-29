@@ -21,7 +21,7 @@
 use super::{Draft, drafts, required_draft, stale_draft, valid_id};
 use crate::attachments::{Holder, HolderKind};
 use crate::{Workbench, WorkbenchError};
-use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::Value};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
 use std::collections::HashMap;
 
 /// Schema 44 → 45 (SPEC-033): the excerpt replies of draft revisions, waiting follow-ups and
@@ -308,6 +308,31 @@ pub(crate) fn copy(
         &sql,
         params_from_iter(to_values.into_iter().chain(from_values)),
     )?;
+    Ok(())
+}
+
+/// Makes the excerpt replies of the message `message_id` quote what `copy_of` names for each quoted
+/// message; one without a copy stays as it is. For a fork's copies ([`super::forks`]).
+pub(super) fn quote_copies(
+    connection: &Connection,
+    message_id: &str,
+    copy_of: impl Fn(&str) -> Option<String>,
+) -> Result<(), WorkbenchError> {
+    let quoted: Vec<String> = connection
+        .prepare(
+            "SELECT DISTINCT source_message_id FROM message_excerpt_replies WHERE message_id=?1",
+        )?
+        .query_map([message_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for source in quoted {
+        if let Some(copy) = copy_of(&source) {
+            connection.execute(
+                "UPDATE message_excerpt_replies SET source_message_id=?3
+                 WHERE message_id=?1 AND source_message_id=?2",
+                params![message_id, source, copy],
+            )?;
+        }
+    }
     Ok(())
 }
 

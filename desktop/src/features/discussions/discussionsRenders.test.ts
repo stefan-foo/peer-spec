@@ -42,6 +42,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   group: "NeedsInput",
   design_request: null,
   side_chat_parent: null,
+  is_fork: false,
 });
 
 const replyDraft = (id: string, conversationId: string): Draft => ({

@@ -17,7 +17,7 @@ use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
     AgentRun, AgentRunStatus, InputSupport, ProviderKind,
     capture::Capture,
-    continuity, instructions,
+    continuity, fork_start, instructions,
     output::FinalOutput,
     persistence,
     providers::EditingMeans,
@@ -73,8 +73,8 @@ fn start_side_chat_context(
     run: &AgentRun,
     capture: &Capture,
 ) -> Result<(), WorkbenchError> {
-    if let Some(parent) = capture.planned_fork() {
-        match fork_mode(parent) {
+    if let Some(fork) = capture.planned_fork() {
+        match fork_mode(&fork.parent_thread_id) {
             ForkMode::Succeed => {
                 let guard = state.writer()?;
                 continuity::pending(&guard.store.connection, run)?;
@@ -82,11 +82,10 @@ fn start_side_chat_context(
                     &guard.store.connection,
                     run,
                     &format!("fake-fork-{}", uuid::Uuid::new_v4()),
-                    &json!({"provider":"fake","forked_from":parent}),
+                    &json!({"provider":"fake","forked_from":fork.parent_thread_id,"after_run":fork.after_run}),
                 )?;
-                capture.settle_side_chat_start(SideChatStart::Fork {
-                    parent_thread_id: parent.to_owned(),
-                })?;
+                fork_start::bound(&guard.store.connection, run, capture)?;
+                capture.settle_side_chat_start(SideChatStart::Fork(fork.clone()))?;
             }
             ForkMode::RejectBeforeResponse => {
                 capture.settle_side_chat_start(SideChatStart::Transcript {
@@ -149,7 +148,7 @@ pub(in crate::agent) fn turn(
     }
     let reply = ask(state, run, stop, commands)?;
     let manifest: Value = serde_json::from_str(&capture.manifest)?;
-    if manifest["side_chat"]["start"].is_object() {
+    if manifest["side_chat"]["start"].is_object() || manifest["fork"].is_object() {
         start_side_chat_context(state, run, capture)?;
     }
     let request_edit = manifest["action"]["intent"] == "RequestEdit";

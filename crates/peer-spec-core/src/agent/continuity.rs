@@ -536,18 +536,18 @@ pub(super) fn acknowledge_answer(
         params![run.run_id, request_id], |row| row.get(0),
     )?;
     // Async admission creates a new human comment at version one; later edits are separate input.
-    record_sent(connection, &run.context_id, (message, 1))
+    record_sent(connection, &run.context_id, [(message, 1)])
 }
 
-/// Records that `context_id` holds the posted version `receipt`, delivered during a turn (an
-/// answer, a steered message).
+/// Records that `context_id` holds the posted versions `receipts`, delivered during a turn (an
+/// answer, a steered message) or with the session a fork copied.
 pub(super) fn record_sent(
     connection: &Connection,
     context_id: &str,
-    receipt: (String, i64),
+    receipts: impl IntoIterator<Item = (String, i64)>,
 ) -> Result<(), WorkbenchError> {
-    let sent = sent_with(connection, context_id, [receipt])?
-        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    let sent =
+        sent_with(connection, context_id, receipts)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     connection.execute(
         "UPDATE agent_continuity SET sent_messages=?2 WHERE context_id=?1",
         params![context_id, serde_json::to_string(&sent)?],

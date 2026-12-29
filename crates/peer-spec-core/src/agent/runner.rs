@@ -39,7 +39,8 @@ pub(super) fn execute(
         .and_then(|()| turn(&state, &mut run, &configuration, &capture, &stop, &commands));
     // How a side chat's context started is evidence whatever the turn's outcome (SPEC-033
     // REQ-255.7); a failure to record it fails a turn that otherwise succeeded.
-    let outcome = match super::side_chat_start::record_established(&state, &run, &capture) {
+    let failed = outcome.is_err() && !cancellation.is_cancelled();
+    let outcome = match super::side_chat_start::record_established(&state, &run, &capture, failed) {
         Ok(()) => outcome,
         Err(error) => outcome.and(Err(error)),
     };

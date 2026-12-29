@@ -307,6 +307,13 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_54,
         rebuilds_tables: false,
     },
+    // Forks: where a forked discussion and each of its copied messages came from, and the trigger
+    // that removes a copy's row with it; new tables, an index and a trigger only. A schema 54
+    // build refuses the upgraded store.
+    Upgrade {
+        apply: upgrade_to_55,
+        rebuilds_tables: false,
+    },
 ];
 
 /// Retires mutable review-first preferences and provider sessions rooted in private copies.
@@ -718,6 +725,13 @@ fn upgrade_to_44(connection: &Connection) -> Result<(), WorkbenchError> {
 fn upgrade_to_45(connection: &Connection) -> Result<(), WorkbenchError> {
     connection.execute_batch(crate::conversations::excerpt_replies::SCHEMA)?;
     connection.execute_batch(crate::conversations::side_chats::SCHEMA)?;
+    Ok(())
+}
+
+/// Schema 54 → 55: the origins of forked discussions ([`crate::conversations::forks`]). No existing
+/// row changes.
+fn upgrade_to_55(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(crate::conversations::forks::SCHEMA)?;
     Ok(())
 }
 

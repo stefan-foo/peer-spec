@@ -30,6 +30,7 @@ pub(in crate::agent) mod invocation;
 pub(in crate::agent) mod live;
 pub(in crate::agent) mod model_cache;
 pub(in crate::agent) mod models;
+mod session_history;
 mod stream;
 pub(in crate::agent) mod turn;
 use super::turn_folder;

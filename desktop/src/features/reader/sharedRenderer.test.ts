@@ -529,7 +529,7 @@ describe("Copy controls", () => {
         copyID: 2,
         messageID: "m1",
       });
-      const instructions = renderedElement(".discussion-message-actions > .message-instructions-control");
+      const instructions = renderedElement(".discussion-message-actions > .message-control");
       expect(instructions.previousElementSibling).toBe(message);
       expect(instructions.textContent).toBe("");
       expect(instructions.getAttribute("aria-label")).toBe("Instructions sent");
@@ -541,6 +541,34 @@ describe("Copy controls", () => {
       expect(message.dataset.peerSpecCopy).toBe("failed");
       // An answer to no pending request changes nothing.
       expect(rendererWindow.peerSpecCopyFinished(2, true)).toBe(false);
+    } finally {
+      rendererWindow.peerSpecPostToHost = bridgePost;
+    }
+  });
+});
+
+describe("Forks", () => {
+  it("asks the host to fork from an answer and to open the discussion a fork came from", async () => {
+    const post = vi.fn();
+    const bridgePost = rendererWindow.peerSpecPostToHost;
+    rendererWindow.peerSpecPostToHost = post;
+    try {
+      await render(
+        '<section class="discussion-transcript"><article id="message-m1" class="discussion-message is-agent" tabindex="0">' +
+          '<div class="discussion-bubble"><div class="discussion-message-body"><p class="discussion-fork-origin">' +
+          '<span class="discussion-fork-source">Posed by a message</span></p></div></div>' +
+          '<div class="discussion-message-actions"><span class="discussion-fork">Fork from here</span></div></article>' +
+          '<p class="discussion-fork-origin"><span>Forked from</span><span class="discussion-fork-source">Ledger</span></p></section>',
+      );
+      const fork = renderedElement(".discussion-message-actions > .message-control");
+      expect(fork.getAttribute("aria-label")).toBe("Fork from here");
+      fork.click();
+      expect(post).toHaveBeenCalledWith("forkFromMessage", { generation: "generation", messageID: "m1" });
+      expect(renderedElement(".discussion-message-body").querySelector("button")).toBeNull();
+      const source = renderedElement(".discussion-transcript > .discussion-fork-origin > button");
+      expect(source.textContent).toBe("Ledger");
+      source.click();
+      expect(post).toHaveBeenCalledWith("openForkSource", { generation: "generation" });
     } finally {
       rendererWindow.peerSpecPostToHost = bridgePost;
     }

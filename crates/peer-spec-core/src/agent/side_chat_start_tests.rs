@@ -584,9 +584,10 @@ fn side_chat_start_without_fork_support_is_not_supported() {
             SideChatTurn::Discussion,
             ProviderKind::Fake
         ),
-        SideChatStart::Fork {
-            parent_thread_id: "unsupported-parent-thread".into()
-        }
+        SideChatStart::Fork(SessionFork {
+            parent_thread_id: "unsupported-parent-thread".into(),
+            after_run: None,
+        })
     );
     for turn in [SideChatTurn::Ask, SideChatTurn::Worker] {
         assert_eq!(

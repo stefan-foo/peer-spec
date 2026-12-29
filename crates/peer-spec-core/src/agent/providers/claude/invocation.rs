@@ -145,8 +145,13 @@ pub(in crate::agent) enum Session {
     /// The bound session of the context.
     Resume(String),
     /// A copy of the session `parent` under the new identity `new`, chosen by PeerSpec: a side
-    /// chat's first context (SPEC-033 REQ-255, D18). The parent session is left unchanged.
-    Fork { parent: String, new: String },
+    /// chat's first context (SPEC-033 REQ-255, D18), or a forked discussion's, cut after the
+    /// message `until`. The parent session is left unchanged.
+    Fork {
+        parent: String,
+        new: String,
+        until: Option<String>,
+    },
 }
 
 impl Session {
@@ -355,12 +360,18 @@ impl Invocation<'_> {
         match self.session {
             Session::New(id) => command.arg("--session-id").arg(id),
             Session::Resume(id) => command.arg("--resume").arg(id),
-            Session::Fork { parent, new } => command
-                .arg("--resume")
-                .arg(parent)
-                .arg("--fork-session")
-                .arg("--session-id")
-                .arg(new),
+            Session::Fork { parent, new, until } => {
+                command
+                    .arg("--resume")
+                    .arg(parent)
+                    .arg("--fork-session")
+                    .arg("--session-id")
+                    .arg(new);
+                if let Some(message) = until {
+                    command.arg("--resume-session-at").arg(message);
+                }
+                &mut command
+            }
         };
         opt_out(&mut command);
         command
@@ -380,7 +391,7 @@ impl Invocation<'_> {
             if argument == "--fork-session" {
                 continue;
             }
-            if ["--model", "--session-id", "--resume"]
+            if ["--model", "--session-id", "--resume", "--resume-session-at"]
                 .map(std::ffi::OsStr::new)
                 .contains(&argument)
             {
@@ -772,18 +783,21 @@ mod tests {
         let fork = Session::Fork {
             parent: "parent-session".into(),
             new: "fork-session-id".into(),
+            until: Some("answer-uuid".into()),
         };
         assert_eq!(fork.id(), "fork-session-id");
         let (argv, launch) = invocation(&fork, Some(parent));
         let resume = argv.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(
-            argv[resume..resume + 5],
+            argv[resume..resume + 7],
             [
                 "--resume",
                 "parent-session",
                 "--fork-session",
                 "--session-id",
-                "fork-session-id"
+                "fork-session-id",
+                "--resume-session-at",
+                "answer-uuid"
             ]
         );
         for left_out in [
@@ -792,6 +806,8 @@ mod tests {
             "--fork-session",
             "--session-id",
             "fork-session-id",
+            "--resume-session-at",
+            "answer-uuid",
         ] {
             assert!(!launch.iter().any(|a| a == left_out), "{left_out}");
         }

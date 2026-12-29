@@ -7,6 +7,7 @@ import type {
   ComposerState,
   DiagramPlace,
   DiscussionAnchor,
+  DiscussionFork,
   DiscussionOwner,
   DiscussionVisibility,
   DocumentSelection,
@@ -178,6 +179,14 @@ export function startSideChatDraft(
     parent_message_id: parentMessageId,
     excerpt,
   });
+}
+
+/**
+ * `fork_discussion`: a new discussion with a copy of every message of `conversationId` up to the
+ * agent's answer `messageId`, and its empty reply composer.
+ */
+export function forkDiscussion(conversationId: string, messageId: string): Promise<DiscussionFork> {
+  return call("fork_discussion", { conversation_id: conversationId, message_id: messageId });
 }
 
 /** `save_composer_preferences`: the composer's mode and model choice. */

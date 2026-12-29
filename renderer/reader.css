@@ -601,7 +601,7 @@ code, pre {
 pre[data-peer-spec-copyable] { position: relative; padding: 0; overflow: visible; }
 pre[data-peer-spec-copyable] > code { display: block; padding: 14px; overflow-x: auto; border-radius: inherit; }
 pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
-.copy-control, .message-instructions-control {
+.copy-control, .message-control {
   display: inline-flex;
   flex: none;
   gap: 4px;
@@ -618,13 +618,46 @@ pre[data-peer-spec-copyable] > code.hljs { padding: calc(14px + 1em); }
   font: 500 11px/1 system-ui, sans-serif;
   cursor: default;
 }
-.copy-control svg, .message-instructions-control svg { width: 13px; height: 13px; fill: currentColor; }
-.copy-control:hover, .message-instructions-control:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 9%, transparent); }
-.copy-control:focus-visible, .message-instructions-control:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
+.copy-control svg, .message-control svg { width: 13px; height: 13px; fill: currentColor; }
+.copy-control:hover, .message-control:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 9%, transparent); }
+.copy-control:focus-visible, .message-control:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
 .copy-control .copied-glyph, .copy-control[data-peer-spec-copy] .copy-glyph { display: none; }
 .copy-control[data-peer-spec-copy="copied"] .copied-glyph { display: inline; }
 .copy-control[data-peer-spec-copy="failed"] { color: var(--error-accent); }
-.message-copy-control, .message-instructions-control { min-width: 16px; height: 16px; }
+.message-copy-control, .message-control { min-width: 16px; height: 16px; }
+/* The line between a fork's copied messages and its own: where they came from, between two hairlines. */
+.discussion-fork-origin {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 18px 0 14px;
+  color: color-mix(in srgb, CanvasText 60%, Canvas);
+  font-size: 11.5px;
+}
+.discussion-fork-origin::before, .discussion-fork-origin::after {
+  content: "";
+  flex: 1 1 24px;
+  height: 1px;
+  background: color-mix(in srgb, CanvasText 14%, Canvas);
+}
+.discussion-fork-origin > span:first-child { flex: none; }
+.discussion-fork-origin > .discussion-fork-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0 0 0 -5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: 500 11.5px/1.4 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.discussion-fork-origin > button { color: LinkText; }
+.discussion-fork-origin > button:hover { background: color-mix(in srgb, CanvasText 9%, transparent); }
+.discussion-fork-origin > button:focus-visible { outline: 2px solid LinkText; outline-offset: 1px; }
 .copy-control[data-peer-spec-copy="failed"]::after { content: "Couldn’t copy"; }
 .code-copy-control {
   position: absolute;

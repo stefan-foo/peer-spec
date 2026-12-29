@@ -317,6 +317,8 @@ pub struct DiscussionSummary {
     /// Where the discussion came from when it is a side chat (SPEC-033 REQ-257); `None` for any
     /// other discussion.
     pub side_chat_parent: Option<super::SideChatParent>,
+    /// The discussion is a fork of another one ([`super::forks`]).
+    pub is_fork: bool,
 }
 
 impl DiscussionSummary {
@@ -547,7 +549,10 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
     format!(
         "SELECT c.id,c.specification_id,c.project_id AS owner_project_id,c.title,c.ordinal,c.message_version,
                 c.resolution_version,c.resolved,c.scope,c.read_message_version,
-                m.ordinal AS latest,origin.recorded_at AS activity_at,
+                m.ordinal AS latest,
+                -- A fork whose newest message is a copy was last active when it was made.
+                COALESCE((SELECT f.created_at FROM forked_messages k JOIN discussion_forks f
+                    ON f.conversation_id=c.id WHERE k.message_id=m.id),origin.recorded_at) AS activity_at,
                 substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
                 head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
                 COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
@@ -566,7 +571,8 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                      THEN NULL ELSE pc.title END AS side_chat_parent_title,
                 pv.actor AS side_chat_parent_author,pp.id AS side_chat_parent_person_id,
                 pp.label AS side_chat_parent_person_label,pp.is_self AS side_chat_parent_person_is_self,
-                pp.pin AS side_chat_parent_person_pin
+                pp.pin AS side_chat_parent_person_pin,
+                EXISTS(SELECT 1 FROM discussion_forks WHERE conversation_id=c.id) AS is_fork
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN side_chats sc ON sc.conversation_id=c.id
          LEFT JOIN conversations pc ON pc.id=sc.parent_conversation_id
@@ -625,6 +631,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
         row.get("has_unread_agent_reply")?,
         crate::design::requests::listing(row)?,
         side_chat_parent(row)?,
+        row.get("is_fork")?,
     ))
 }
 
@@ -762,10 +769,12 @@ fn summary(
     has_unread_agent_reply: bool,
     design_request: Option<crate::design::requests::DesignRequestListing>,
     side_chat_parent: Option<super::SideChatParent>,
+    is_fork: bool,
 ) -> DiscussionSummary {
     DiscussionSummary {
         design_request,
         side_chat_parent,
+        is_fork,
         last_activity_at,
         preview,
         starter,

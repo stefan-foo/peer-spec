@@ -306,7 +306,7 @@ impl ProviderKind {
     ///
     /// - Codex: when its app-server's protocol schema lists `thread/fork`. `codex_fork` is what
     ///   this process learned about the installed program from its last protocol check
-    ///   ([`codex::provider_cache::ProviderCache::advertised_fork`]); `None` when no turn checked
+    ///   ([`codex::provider_cache::ProviderCache::advertised_forks`]); `None` when no turn checked
     ///   it yet. An unchecked program is not known to lack it, so a fork is planned, and the turn
     ///   that opens the session checks the schema again and starts from the transcript when
     ///   `thread/fork` is not listed.
@@ -318,6 +318,24 @@ impl ProviderKind {
             Self::Codex if codex_fork == Some(false) => Capability::Unavailable,
             Self::Codex | Self::ClaudeCode => Capability::Available,
             Self::OpenCode | Self::Antigravity => Capability::Unavailable,
+            #[cfg(test)]
+            Self::Fake => Capability::Available,
+        }
+    }
+
+    /// Whether this provider can copy a session up to an earlier answer, for the first turn of a
+    /// forked discussion ([`super::fork_start`]).
+    ///
+    /// - Codex: `thread/fork` with `lastTurnId`, when the installed program's schema lists it (an
+    ///   unchecked program is planned like in [`Self::fork_session`]).
+    /// - Claude Code: `--resume <id> --fork-session --resume-session-at <answer>`.
+    /// - OpenCode 1.x: its server's `POST /session/{id}/fork`; a 2.x turn starts from the
+    ///   transcript.
+    pub(super) fn fork_at_answer(self, codex: Option<codex::ForkSupport>) -> Capability {
+        match self {
+            Self::Codex if codex.is_some_and(|support| !support.at_turn) => Capability::Unavailable,
+            Self::Codex | Self::ClaudeCode | Self::OpenCode => Capability::Available,
+            Self::Antigravity => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Available,
         }

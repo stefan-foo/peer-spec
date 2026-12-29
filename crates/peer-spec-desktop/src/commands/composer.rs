@@ -13,7 +13,7 @@ use peer_spec_core::agent::{
 };
 use peer_spec_core::anchors::{AnchorKind, DiagramPlace, Utf16Range};
 use peer_spec_core::conversations::{
-    ComposerPreferences, DiscussionOwner, DiscussionVisibility, Draft,
+    ComposerPreferences, DiscussionFork, DiscussionOwner, DiscussionVisibility, Draft,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::extension_commands::{self, ExtensionCommand, LocatedExtensionCommand};
@@ -70,6 +70,22 @@ pub async fn start_side_chat_draft(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.start_side_chat_draft(&parent_conversation_id, &parent_message_id, &excerpt)
+    })
+    .await
+}
+
+/// Starts a new discussion from the agent's answer `message_id` of `conversation_id`, with a copy of
+/// every message up to it, and returns it with its empty reply composer. Refused for any other
+/// message and in a side chat (`invalid_input`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fork_discussion(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    message_id: String,
+) -> Result<DiscussionFork, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.fork_discussion(&conversation_id, &message_id)
     })
     .await
 }

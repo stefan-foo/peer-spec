@@ -5,6 +5,7 @@ import type {
   Attachment,
   LookedPicture,
   ExcerptReply,
+  ForkOrigin,
   Message,
   MessageSync,
   PersonRef,
@@ -17,7 +18,13 @@ import { providerNames } from "../settings/providerState";
 import { initials } from "../collaboration/collaborationModel";
 import { personColorOf } from "../collaboration/personColor";
 import { requestStatusText } from "./agentRequestModel";
-import { agentLabel, authorLabel, hasOtherParticipants, personAgentLabel } from "./discussionModel";
+import {
+  agentLabel,
+  authorLabel,
+  displayTitle,
+  hasOtherParticipants,
+  personAgentLabel,
+} from "./discussionModel";
 import type { RunFailureAction } from "../agent/runPresentation";
 import { isImageAttachment } from "./attachmentModel";
 import { pluralize } from "../../components/pluralize";
@@ -475,6 +482,10 @@ export interface TranscriptMarkers {
    * a model the provider no longer advertises keeps its stored id.
    */
   modelNames?: ReadonlyMap<string, string> | undefined;
+  /** An agent's messages offer Fork from here. */
+  canFork?: boolean;
+  /** Where the discussion was forked from, shown after the messages copied from there. */
+  forkedFrom?: ForkOrigin | null;
 }
 
 /** The key of a model in `TranscriptMarkers.modelNames`: the author's provider and stored model id. */
@@ -734,6 +745,14 @@ export function sideChatsMarkup(messageId: string, links: ReadonlyArray<SideChat
   return `<div class="discussion-side-chats">${links.slice(0, shownSideChatLinks).map(sideChatLinkMarkup).join("")}${more}</div>`;
 }
 
+/** The line after a fork's copied messages. The renderer makes a button of the source's title (`openForkSource`). */
+function forkOriginMarkup(origin: ForkOrigin): string {
+  return origin.title === null
+    ? `<p class="discussion-fork-origin"><span>Forked from a deleted discussion</span></p>`
+    : `<p class="discussion-fork-origin"><span>Forked from</span>` +
+        `<span class="discussion-fork-source">${escapeText(displayTitle(origin.title))}</span></p>`;
+}
+
 function messageMarkup(
   message: Message,
   previous: Message | undefined,
@@ -747,6 +766,9 @@ function messageMarkup(
   modelNames: ReadonlyMap<string, string> | undefined,
   questionAnswers: readonly AgentQuestionAnswer[] | undefined,
   remainingWork: WorkLineModel | undefined,
+  canFork: boolean,
+  /** A fork's copy of a message: its agent run, with its instructions, stays with the original. */
+  copied: boolean,
 ): string {
   // PeerSpec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
@@ -816,8 +838,10 @@ function messageMarkup(
     instant === null
       ? ""
       : `<time class="discussion-message-time" datetime="${instant.datetime}" title="${escapeText(instant.full)}"></time>`;
-  const instructions = agent && own ? '<span class="discussion-instructions">Instructions sent</span>' : "";
-  const actions = `<div class="discussion-message-actions">${time}${instructions}</div>`;
+  const instructions =
+    agent && own && !copied ? '<span class="discussion-instructions">Instructions sent</span>' : "";
+  const fork = agent && canFork ? '<span class="discussion-fork">Fork from here</span>' : "";
+  const actions = `<div class="discussion-message-actions">${time}${fork}${instructions}</div>`;
   const messageBody =
     questionAnswers === undefined ? message.html : questionAnswersMarkup(message.id, questionAnswers);
   // The quote cards follow an agent's work (which the renderer expects first) and lead the text; the links to
@@ -921,6 +945,7 @@ export function transcriptMarkup(
       visible: live !== null || tail.length > 0,
     });
   }
+  const lastCopied = messages.findIndex((message) => message.id === markers.forkedFrom?.last_message_id);
   const articles = messages
     .map(
       (message, index) =>
@@ -938,7 +963,10 @@ export function transcriptMarkup(
           markers.modelNames,
           markers.questionAnswers?.get(message.id),
           remainingWork.get(message.id),
-        ),
+          markers.canFork ?? false,
+          index <= lastCopied,
+        ) +
+        (markers.forkedFrom?.last_message_id === message.id ? forkOriginMarkup(markers.forkedFrom) : ""),
     )
     .join("");
   const peers = (markers.peerTurns ?? []).map(peerTurnMarkup).join("");

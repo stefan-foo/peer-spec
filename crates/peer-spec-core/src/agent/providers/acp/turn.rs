@@ -19,7 +19,7 @@ use crate::agent::{
     Access, AgentApprovalKind, AgentApprovalRequest, AgentConfiguration, AgentRun, AgentRunStatus,
     AgentSteeringStatus, Capability, InputSupport, ProviderKind, approvals,
     capture::{Capture, attachments::ImageInput},
-    choice, continuity, extensions, images_unreadable, instructions,
+    choice, continuity, extensions, fork_start, images_unreadable, instructions,
     output::{FinalOutput, preview::text as preview_text, segments::TextSegments},
     persistence,
     policy::{
@@ -33,6 +33,7 @@ use crate::agent::{
     },
     questions,
     runner::{Command, persist},
+    side_chat_start::{SideChatStart, TranscriptReason},
     steering,
     stop::StopCheckpoint,
     unavailable,
@@ -90,6 +91,8 @@ pub(in crate::agent) enum Session<'a> {
         program: ProgramIdentity,
         scratch: std::path::PathBuf,
         processes: &'a WorkspaceProcesses,
+        /// The provider session copied for this turn, which starts a fork's context.
+        forked: Option<String>,
     },
     /// A provider-native text/image agent with no tools, running outside the repository.
     Answers {
@@ -200,7 +203,11 @@ pub(in crate::agent) fn turn(
         }
         client
     };
-    if !attached && let Some(id) = &continuation.thread_id {
+    let mut forked = match &session {
+        Session::Workspace { forked, .. } => forked.clone(),
+        Session::Answers { .. } => None,
+    };
+    if !attached && let Some(id) = continuation.thread_id.as_ref().or(forked.as_ref()) {
         let resumed = client.request(
             "session/load",
             json!({"sessionId":id,"cwd":directory,"mcpServers":client::session_servers(&mcp_servers)}),
@@ -212,6 +219,12 @@ pub(in crate::agent) fn turn(
             Err(WorkbenchError::ContextRefused(_)) if answers_only => {
                 continuation = continuity::Continuation::new_context();
             }
+            Err(WorkbenchError::ContextRefused(_)) if forked.is_some() => {
+                forked = None;
+                capture.settle_side_chat_start(SideChatStart::Transcript {
+                    reason: TranscriptReason::Rejected,
+                })?;
+            }
             other => {
                 other?;
             }
@@ -219,6 +232,28 @@ pub(in crate::agent) fn turn(
     }
     let session_id = match &continuation.thread_id {
         Some(id) => id.clone(),
+        None if let Some((id, fork)) = forked.zip(capture.planned_fork()) => {
+            let writer = state.writer()?;
+            let connection = &writer.store.connection;
+            continuity::pending(connection, run)?;
+            continuity::bind(connection, run, &id, &boundary)?;
+            fork_start::bound(connection, run, capture)?;
+            crate::agent::cost::seed_fork(
+                connection,
+                &crate::agent::cost::Entry {
+                    run_id: &run.run_id,
+                    conversation_id: &run.conversation_id,
+                    context_id: &run.context_id,
+                    provider: kind,
+                    currency: "USD",
+                },
+                &fork.parent_thread_id,
+                fork.after_run.as_deref(),
+                &crate::diagnostics_log::utc_timestamp(std::time::SystemTime::now()),
+            )?;
+            capture.settle_side_chat_start(SideChatStart::Fork(fork.clone()))?;
+            id
+        }
         None => {
             let session = client.new_session(directory, &mcp_servers, stop.cancellation())?;
             let id = client::required_text(kind, &session, "sessionId")?.to_owned();

@@ -10,6 +10,7 @@ pub(crate) mod deletion;
 mod drafts;
 pub(crate) mod excerpt_replies;
 mod export;
+pub(crate) mod forks;
 mod inbox;
 mod marks;
 pub(crate) mod preferences;
@@ -33,6 +34,7 @@ pub(crate) use drafts::{
     start_transient_discussion,
 };
 pub use excerpt_replies::{ExcerptReply, MAX_EXCERPT_CHARACTERS, MAX_EXCERPT_REPLIES};
+pub use forks::{DiscussionFork, ForkOrigin};
 pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow,
@@ -1454,7 +1456,7 @@ impl Workbench {
             ) OR EXISTS (
                 SELECT 1 FROM messages WHERE conversation_id=?1 AND actor!='local-human'
                     AND ordinal>(SELECT ordinal FROM messages WHERE id=?2)
-            )",
+            ) OR EXISTS (SELECT 1 FROM forked_messages WHERE message_id=?2)",
             params![conversation_id, message_id],
             |row| row.get(0),
         )?;

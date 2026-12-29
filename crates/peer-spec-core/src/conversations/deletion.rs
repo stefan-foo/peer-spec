@@ -162,6 +162,7 @@ impl Workbench {
         // parent's message links refresh (REQ-258.3). A parent keeps its side chats' links.
         let parent = super::side_chats::live_parent(&transaction, conversation_id)?;
         super::side_chats::forget(&transaction, conversation_id)?;
+        super::forks::forget(&transaction, conversation_id)?;
         // A deleted parent's side chats show it as deleted (REQ-254.2, REQ-258.2).
         super::side_chats::touch_side_chats(&transaction, conversation_id)?;
         // The agent context ends with the discussion: its workspace record goes before the

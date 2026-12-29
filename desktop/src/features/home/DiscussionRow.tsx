@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { Icon } from "../../components";
 import type { DiscussionLine } from "./homeModel";
 
 /**
@@ -34,6 +35,11 @@ export function DiscussionRow({
         </span>
         <button type="button" className="home-row-main" aria-label={line.spoken} onClick={onOpen}>
           <span className="home-row-title" title={line.title}>
+            {line.isFork && (
+              <span className="discussion-fork-mark" title="Fork">
+                <Icon name="branch" size={11} />
+              </span>
+            )}
             {line.title}
           </span>
           <span className="home-row-caption" title={line.caption}>

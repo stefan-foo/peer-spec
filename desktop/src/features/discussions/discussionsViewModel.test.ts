@@ -37,6 +37,7 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   group: "Recent",
   design_request: null,
   side_chat_parent: null,
+  is_fork: false,
   ...overrides,
 });
 

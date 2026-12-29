@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, act, createElement as h } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
-import type { DesignPick, DiscussionAnchor } from "../../generated/bindings";
+import type { DesignPick, DiscussionAnchor, Draft } from "../../generated/bindings";
 import { reattachDiscussionToElement } from "../../ipc/design";
 import type { DesignDraftControls } from "../design/useDesignDraft";
 import { useDesignSelection } from "../design/useDesignSelection";
@@ -350,6 +350,40 @@ describe("the panel's selection of the shown specification", () => {
     expect(current().selectedId).toBeNull();
     view.rerender(projectPage("p2"));
     expect(current().selectedId).toBeNull();
+    view.unmount();
+  });
+
+  it("shows a fork only while its source is still open, and leaves the panel alone on a project page", () => {
+    const fork = (id: string) => ({
+      conversation_id: id,
+      draft: { id: `reply-${id}`, conversation_id: id } as Draft,
+    });
+    const view = mount(provider("s1"));
+    run((discussions) => {
+      discussions.openDiscussion("b1");
+    });
+    run((discussions) => {
+      expect(discussions.openFork("b1", fork("f1"))).toBe(true);
+    });
+    expect(current().selectedId).toBe("f1");
+    run((discussions) => {
+      discussions.openDiscussion("b2");
+    });
+    run((discussions) => {
+      expect(discussions.openFork("b1", fork("f2"))).toBe(false);
+    });
+    expect(current().selectedId).toBe("b2");
+
+    view.rerender(projectPage("p1"));
+    run((discussions) => {
+      discussions.openProjectDiscussion("p1", "d1");
+    });
+    showPanel.mockClear();
+    run((discussions) => {
+      expect(discussions.openFork("d1", fork("f3"))).toBe(true);
+    });
+    expect(current().selectedId).toBe("f3");
+    expect(showPanel).not.toHaveBeenCalled();
     view.unmount();
   });
 
