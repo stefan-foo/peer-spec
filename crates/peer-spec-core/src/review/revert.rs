@@ -80,10 +80,10 @@ impl Workbench {
     /// Undoes a turn change (SPEC-035 D5): the files `paths` names (every file not undone yet
     /// when empty) go back to their text before the agent's turn, through an inverse `Revert`
     /// proposal accepted by the normal, journaled acceptance path, which records the Undo in local
-    /// history. A file whose current text is no longer the agent's is not overwritten: unless
-    /// `choices` decides it (Keep mine leaves it out, Restore overwrites it), nothing is undone and
-    /// [`TurnUndo::Changed`] names every such file, so the interface can ask. No in-place turn of
-    /// the specification may run meanwhile.
+    /// history. A file whose current text is no longer the agent's, or that another agent may have
+    /// changed at the same time, is not overwritten: unless `choices` decides it (keeping leaves
+    /// it out, restoring overwrites it), nothing is undone and [`TurnUndo::Changed`] names every such
+    /// file, so the interface can ask. No in-place turn of the specification may run meanwhile.
     ///
     /// Errors: `InvalidInput` for a proposal that is no turn change or a path it does not change;
     /// `Conflict` while an in-place turn of the specification runs, while an earlier Undo of it
@@ -132,6 +132,9 @@ impl Workbench {
         let inverse = match plan {
             Ok(inverse) => inverse,
             Err(Revertibility::Changed { files }) => return Ok(TurnUndo::Changed { files }),
+            Err(Revertibility::NotApplied) if *choices != UndoChoices::default() => {
+                return Ok(TurnUndo::Unchanged);
+            }
             Err(refusal) => {
                 return Err(WorkbenchError::Conflict(
                     refusal.reason().unwrap_or_default(),
@@ -171,11 +174,12 @@ impl Workbench {
         {
             return match self.undo_turn_change(proposal_id, &[], &UndoChoices::default())? {
                 TurnUndo::Undone { undo } => Ok(undo),
-                TurnUndo::Changed { files } => Err(WorkbenchError::Conflict(
-                    Revertibility::Changed { files }
-                        .reason()
-                        .unwrap_or_default(),
-                )),
+                // Only choices lead here, and none were given.
+                TurnUndo::Unchanged => self.preview_proposal(proposal_id),
+                TurnUndo::Changed { files } => Err(WorkbenchError::Conflict(format!(
+                    "Can't revert: {} may hold edits that are not from this turn. Undo asks what to keep.",
+                    files.join(", ")
+                ))),
             };
         }
         let waiting = waiting_inverse(&*self.core.reads()?, proposal_id)?;
@@ -219,9 +223,13 @@ pub struct UndoChoices {
 pub enum TurnUndo {
     /// The files are back as they were before the turn: the Undo's detail, accepted.
     Undone { undo: ProposalDetail },
-    /// Nothing was undone: these files changed after the agent's turn. Ask Keep mine or Restore
-    /// for each, then Undo again with the choices.
+    /// Nothing was undone: these files changed after the agent's turn, or another agent may have
+    /// changed them during it. Ask to keep or restore each, then Undo again with the
+    /// choices.
     Changed { files: Vec<String> },
+    /// The choices left nothing to change: every file was kept, or already holds its text from
+    /// before the turn.
+    Unchanged,
 }
 
 /// Which files of a turn change an Undo covers and what was chosen for files changed since; the
@@ -282,6 +290,8 @@ struct Composed {
     before: Option<String>,
     /// What the last operation wrote; `None` when it deleted the file.
     after: Option<Written>,
+    /// Another agent may have changed the file too ([`Proposal::uncertain`]).
+    uncertain: bool,
 }
 
 /// The bytes and identity an operation left at a path. A turn change's agent wrote the bytes
@@ -347,6 +357,7 @@ fn compose_turn_change(
                 digest,
                 identity: None,
             }),
+            uncertain: records.proposal.uncertain.contains(&entry.relative_path),
         })
         .collect();
     if composed.is_empty() {
@@ -405,6 +416,7 @@ fn compose(
                     relative_path: entry.relative_path.clone(),
                     before: entry.before_digest.clone(),
                     after,
+                    uncertain: false,
                 }),
             }
         }
@@ -481,6 +493,10 @@ fn check(
                 before_digest: now,
                 after_digest: file.before.clone(),
             });
+            continue;
+        }
+        if file.uncertain {
+            changed.push(file.relative_path.clone());
             continue;
         }
         let current = match &file.after {
@@ -656,6 +672,7 @@ fn publish_inverse(
             root_identity: records.root_identity.clone(),
             inventory: inverse.inventory,
             entries: inverse.entries,
+            uncertain: Vec::new(),
             shape: EvidenceShape::Entries,
         },
     )?;

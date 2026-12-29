@@ -450,6 +450,9 @@ pub(super) struct Proposal {
     pub root_identity: String,
     pub inventory: Vec<SourceEntry>,
     pub entries: Vec<Entry>,
+    /// The files of a turn change that another agent may have changed at the same time, sorted
+    /// (`agent::in_place`); Undo asks about them. Empty for any other proposal.
+    pub uncertain: Vec<String>,
     pub shape: EvidenceShape,
 }
 
@@ -463,6 +466,8 @@ struct StoredProposal {
     replacements: Option<Vec<Replacement>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     entries: Option<Vec<Entry>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uncertain: Vec<String>,
 }
 
 impl TryFrom<StoredProposal> for Proposal {
@@ -475,6 +480,7 @@ impl TryFrom<StoredProposal> for Proposal {
             root_identity: stored.root_identity,
             inventory: stored.inventory,
             entries,
+            uncertain: stored.uncertain,
             shape,
         })
     }
@@ -503,6 +509,7 @@ impl Serialize for Proposal {
             inventory: self.inventory.clone(),
             replacements,
             entries,
+            uncertain: self.uncertain.clone(),
         }
         .serialize(serializer)
     }

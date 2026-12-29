@@ -6,6 +6,9 @@
 //! - `stream_event` text deltas of the main conversation (no `parent_tool_use_id`) build the
 //!   preview: the ordinary streamed answer. Each text block is
 //!   one agent message; a block before the turn's last one is a commentary step (SPEC-034 D5).
+//! - A thinking block with text is a reasoning summary, unless the same model has delivered one
+//!   that ended without text: its reasoning is then hidden, and text in such a block is a progress
+//!   update written to the person, a commentary step ([`HiddenReasoning`]).
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
 //! - A main-conversation `message_delta` stream event that ends the model's turn (`stop_reason`
 //!   `end_turn`) means the final answer is written ([`Line::Answering`]): a plain Markdown answer
@@ -29,8 +32,8 @@ use crate::agent::limits::LimitBucket;
 use crate::agent::observations;
 use crate::agent::usage::{SessionCost, UsageReport};
 use crate::agent::work_steps::{
-    DETAIL_LIMIT, PositionedStep, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
-    StepUpdate, bounded,
+    DETAIL_LIMIT, FileEdits, PositionedStep, RunSubagentStatus, RunWorkStepKind as Kind,
+    SUBAGENT_LIMIT, StepUpdate, bounded,
 };
 use crate::agent::{
     output::{
@@ -44,6 +47,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Largest preview text kept from plain text deltas.
 const PREVIEW_LIMIT: usize = 256 * 1024;
+
+/// The models that delivered a thinking block without text. Claude Code asks current models for
+/// their progress updates only (`thinking.display: "updates"`), which arrive as thinking blocks
+/// with text beside empty reasoning blocks. A model whose reasoning is shown delivers no empty
+/// block, so its text counts as reasoning until one arrives. Only reasoning summaries would mix
+/// the two, and a turn never asks for them: it passes no display and leaves the person's settings
+/// out, where `showThinkingSummaries` is.
+pub(super) type HiddenReasoning = HashSet<String>;
 
 /// What one decoded line means for the turn.
 #[derive(Debug, PartialEq)]
@@ -161,10 +172,13 @@ pub(super) struct Stream {
     visual_calls: HashMap<String, observations::Tool>,
     /// The turn's subagent calls until their result arrives.
     subagents: HashSet<String>,
-    /// Content block index -> the reasoning step of the thinking block that is streaming there.
-    thoughts: BTreeMap<u64, String>,
-    /// Thinking blocks seen this turn; names the next reasoning step.
+    /// Content block index -> the thinking block that is streaming there.
+    thoughts: BTreeMap<u64, ThinkingBlock>,
+    /// Thinking blocks seen this turn; names the next one's step.
     thought_count: u64,
+    /// The model of the main-conversation message that is streaming.
+    message_model: String,
+    hidden_reasoning: HiddenReasoning,
     /// The usage of the last main-conversation request that reported a readable one.
     request_usage: Option<RequestUsage>,
     /// The `result` line's `modelUsage`, for the context window.
@@ -185,11 +199,20 @@ impl Default for Stream {
             subagents: HashSet::new(),
             thoughts: BTreeMap::new(),
             thought_count: 0,
+            message_model: String::new(),
+            hidden_reasoning: HiddenReasoning::new(),
             request_usage: None,
             model_usage: Value::Null,
             session_cost: None,
         }
     }
+}
+
+/// One main-conversation thinking block while it streams.
+struct ThinkingBlock {
+    id: String,
+    /// What its first text made it, for good; `None` while it has none.
+    kind: Option<Kind>,
 }
 
 /// One main-conversation tool block while its input JSON is arriving, never its output.
@@ -200,6 +223,18 @@ struct ToolBlock {
 }
 
 impl Stream {
+    /// A turn's stream that knows what earlier turns of the process showed about its models.
+    pub(super) fn knowing(hidden_reasoning: HiddenReasoning) -> Self {
+        Self {
+            hidden_reasoning,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn into_hidden_reasoning(self) -> HiddenReasoning {
+        self.hidden_reasoning
+    }
+
     /// Decodes one output line. `expected` verifies the session-start report; `recorded` is the
     /// number of work steps the turn has recorded, where a message beginning now places its
     /// commentary.
@@ -318,11 +353,11 @@ impl Stream {
     /// Reads only named tool metadata. Argument-block stop is not tool execution completion.
     fn work_steps(&mut self, value: &Value) -> Vec<StepUpdate> {
         if let Some(parent) = value["parent_tool_use_id"].as_str() {
-            if !self.subagents.contains(parent) {
-                return Vec::new();
-            }
-            return subagent_steps(value)
+            let known = self.subagents.contains(parent);
+            // A subagent that is not shown still writes files: its edits attribute the turn's change.
+            return subagent_steps(value, &mut self.hidden_reasoning)
                 .into_iter()
+                .filter(|step| known || step.edits != FileEdits::None)
                 .map(|step| step.of(parent))
                 .collect();
         }
@@ -399,6 +434,7 @@ impl Stream {
                                     append_detail: false,
                                     subagents: None,
                                     parent: None,
+                                    edits: FileEdits::None,
                                 });
                             }
                             // Tool output text is not evidence of an exit code; keep only explicit metadata.
@@ -421,6 +457,7 @@ impl Stream {
                                 append_detail: true,
                                 subagents: None,
                                 parent: None,
+                                edits: FileEdits::ended(block["is_error"] == true),
                             })
                         })
                         .collect()
@@ -428,6 +465,9 @@ impl Stream {
                 .unwrap_or_default(),
             Some("stream_event") => {
                 let event = &value["event"];
+                if event["type"] == "message_start" {
+                    self.message_model = message_model(&event["message"]);
+                }
                 let Some(index) = event["index"].as_u64() else {
                     return Vec::new();
                 };
@@ -438,23 +478,22 @@ impl Stream {
                         }
                         let id = format!("thinking-{}", self.thought_count);
                         self.thought_count += 1;
-                        let step =
-                            reasoning_step(&id, event["content_block"]["thinking"].as_str(), false);
-                        self.thoughts.insert(index, id);
-                        vec![step]
+                        self.thoughts
+                            .insert(index, ThinkingBlock { id, kind: None });
+                        self.thinking_text(index, &event["content_block"]["thinking"])
                     }
                     Some("content_block_delta") if event["delta"]["type"] == "thinking_delta" => {
-                        match (
-                            self.thoughts.get(&index),
-                            event["delta"]["thinking"].as_str(),
-                        ) {
-                            (Some(id), Some(text)) => vec![reasoning_step(id, Some(text), false)],
-                            _ => Vec::new(),
-                        }
+                        self.thinking_text(index, &event["delta"]["thinking"])
                     }
                     Some("content_block_stop") if self.thoughts.contains_key(&index) => {
-                        let id = self.thoughts.remove(&index).expect("checked above");
-                        vec![reasoning_step(&id, None, true)]
+                        let block = self.thoughts.remove(&index).expect("checked above");
+                        match block.kind {
+                            Some(kind) => vec![thinking_step(&block.id, kind, None, false, true)],
+                            None => {
+                                self.hidden_reasoning.insert(self.message_model.clone());
+                                Vec::new()
+                            }
+                        }
                     }
                     Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
                         let block = &event["content_block"];
@@ -516,6 +555,28 @@ impl Stream {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Text of the thinking block at `index`. The first decides what the block is, so it never
+    /// shows as one thing and turns into another; until then it has no step.
+    fn thinking_text(&mut self, index: u64, text: &Value) -> Vec<StepUpdate> {
+        let (Some(block), Some(text)) = (self.thoughts.get_mut(&index), text.as_str()) else {
+            return Vec::new();
+        };
+        if text.is_empty() || (block.kind.is_none() && text.trim().is_empty()) {
+            return Vec::new();
+        }
+        let first = block.kind.is_none();
+        let kind = *block.kind.get_or_insert_with(|| {
+            if self.hidden_reasoning.contains(&self.message_model) {
+                Kind::Commentary
+            } else {
+                Kind::ReasoningSummary
+            }
+        });
+        // Commentary is never in progress, like a message settled by `commentary_step`.
+        let ended = first && kind == Kind::Commentary;
+        vec![thinking_step(&block.id, kind, Some(text), first, ended)]
     }
 
     /// Retains only bounded IDs of our visual tools, so another tool's output is never a receipt.
@@ -581,27 +642,42 @@ impl Stream {
     }
 }
 
-/// A streamed thinking block as a reasoning step, like a Codex reasoning summary: the text appends
-/// as it arrives, bounded by the step's detail limit. Redacted thinking has no such block.
-fn reasoning_step(id: &str, text: Option<&str>, ended: bool) -> StepUpdate {
+/// The model that wrote an assistant `message`; empty when it names none.
+fn message_model(message: &Value) -> String {
+    message["model"].as_str().unwrap_or_default().to_owned()
+}
+
+/// A thinking block's text as a step of its `kind`, a reasoning summary or commentary: it appends
+/// as it arrives, bounded by the kind's detail limit. Redacted thinking has no such block.
+fn thinking_step(
+    id: &str,
+    kind: Kind,
+    text: Option<&str>,
+    started: bool,
+    ended: bool,
+) -> StepUpdate {
     StepUpdate {
         id: id.into(),
-        kind: Kind::ReasoningSummary,
-        label: "Reasoning summary".into(),
-        detail: text
-            .filter(|text| !text.is_empty())
-            .map(|text| bounded(text, DETAIL_LIMIT)),
-        started: !ended,
+        kind,
+        label: if kind == Kind::Commentary {
+            "Agent message"
+        } else {
+            "Reasoning summary"
+        }
+        .into(),
+        detail: text.map(str::to_owned),
+        started,
         ended,
         append_detail: true,
         subagents: None,
         parent: None,
+        edits: FileEdits::None,
     }
 }
 
 /// What a subagent's own message reports, before it is assigned to it: its texts, thoughts and
 /// tool calls. Its messages arrive whole, one content block at a time.
-fn subagent_steps(value: &Value) -> Vec<StepUpdate> {
+fn subagent_steps(value: &Value, hidden_reasoning: &mut HiddenReasoning) -> Vec<StepUpdate> {
     let message = value["uuid"].as_str().unwrap_or_default();
     let blocks = value["message"]["content"].as_array();
     let blocks = blocks.into_iter().flatten().take(200).enumerate();
@@ -611,10 +687,17 @@ fn subagent_steps(value: &Value) -> Vec<StepUpdate> {
             .filter_map(|(index, block)| match block["type"].as_str() {
                 Some("text") => commentary_step(own(index), block["text"].as_str()?),
                 Some("thinking") => {
-                    let mut step = reasoning_step(&own(index), block["thinking"].as_str(), false);
-                    step.ended = true;
-                    step.append_detail = false;
-                    Some(step)
+                    let model = message_model(&value["message"]);
+                    let text = block["thinking"].as_str()?;
+                    if text.trim().is_empty() {
+                        hidden_reasoning.insert(model);
+                        None
+                    } else if hidden_reasoning.contains(&model) {
+                        commentary_step(own(index), text)
+                    } else {
+                        let kind = Kind::ReasoningSummary;
+                        Some(thinking_step(&own(index), kind, Some(text), true, true))
+                    }
                 }
                 Some("tool_use") => tool_step(block, true),
                 _ => None,
@@ -633,6 +716,7 @@ fn subagent_steps(value: &Value) -> Vec<StepUpdate> {
                     append_detail: true,
                     subagents: None,
                     parent: None,
+                    edits: FileEdits::ended(block["is_error"] == true),
                 })
             })
             .collect(),
@@ -678,6 +762,15 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
     let name = block["name"].as_str()?;
     let input = &block["input"];
     let visual = observations::Tool::claude(name);
+    let edits = if tool_kind(name) == ToolKind::FileEdit {
+        FileEdits::paths(
+            [&input["file_path"], &input["notebook_path"]]
+                .into_iter()
+                .filter_map(Value::as_str),
+        )
+    } else {
+        FileEdits::None
+    };
     let (kind, label, detail) = match tool_kind(name) {
         ToolKind::FileRead => (
             Kind::FileRead,
@@ -735,6 +828,7 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
         append_detail: false,
         subagents: None,
         parent: None,
+        edits,
     })
 }
 
@@ -1264,7 +1358,7 @@ mod tests {
         // A thinking block between the messages is its own reasoning step, recorded before the
         // next message begins.
         let thinking = event(
-            json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}),
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"Plan."}}),
         );
         assert!(matches!(
             stream.line(&thinking, &expected(), 0).unwrap(),
@@ -1530,6 +1624,188 @@ mod tests {
         assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
+    /// The stream events of one main-conversation message of `model`: each block's type and its
+    /// text in the chunks it arrives in; a `tool_use` names its file.
+    fn message(model: &str, blocks: &[(&str, &[&str])]) -> Vec<Value> {
+        let mut events = vec![json!({"type":"message_start","message":{"model":model}})];
+        for (index, (kind, chunks)) in blocks.iter().enumerate() {
+            let block = match *kind {
+                "tool_use" => json!({"type":kind,"id":chunks[0],"name":"Read",
+                    "input":{"file_path":chunks[0]}}),
+                _ => json!({"type":kind,*kind:""}),
+            };
+            events.push(json!({"type":"content_block_start","index":index,"content_block":block}));
+            if *kind != "tool_use" {
+                events.extend(chunks.iter().map(|chunk| {
+                    json!({"type":"content_block_delta","index":index,
+                        "delta":{"type":format!("{kind}_delta"),*kind:chunk}})
+                }));
+            }
+            events.push(json!({"type":"content_block_stop","index":index}));
+        }
+        events
+            .into_iter()
+            .map(|event| json!({"type":"stream_event","parent_tool_use_id":null,"event":event}))
+            .collect()
+    }
+
+    /// Records `lines` as a turn does; its steps as (kind, text).
+    fn recorded(stream: &mut Stream, lines: &[Value]) -> Vec<(Kind, String)> {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        for line in lines {
+            match stream.line(line, &expected(), capture.len()).unwrap() {
+                Line::WorkSteps(steps) => capture.record(&app.core, &fixture.run_id, steps),
+                Line::Preview(steps) => capture.insert(&app.core, &fixture.run_id, steps),
+                _ => Ok(()),
+            }
+            .unwrap();
+        }
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        steps
+            .into_iter()
+            .flat_map(|step| match step.subagents {
+                Some(children) => children.into_iter().flat_map(|child| child.steps).collect(),
+                None => vec![step],
+            })
+            .map(|step| (step.kind, step.detail.unwrap_or(step.label)))
+            .collect()
+    }
+
+    #[test]
+    fn text_beside_hidden_reasoning_is_commentary_in_its_place() {
+        let mut stream = Stream::default();
+        let mut lines = message(
+            "current",
+            &[
+                ("thinking", &[""]),
+                ("thinking", &["", "The limit is ", "set **twice**.", "\n\n"]),
+                ("tool_use", &["a.md"]),
+            ],
+        );
+        lines.extend(message(
+            "current",
+            &[
+                ("thinking", &["Only totals have lines."]),
+                ("text", &["I changed ", "nothing."]),
+            ],
+        ));
+        assert_eq!(
+            recorded(&mut stream, &lines),
+            [
+                (Kind::Commentary, "The limit is set **twice**.\n\n".into()),
+                (Kind::FileRead, "a.md".into()),
+                (Kind::Commentary, "Only totals have lines.".into()),
+            ],
+            "no row for the empty block, and the answer is no step"
+        );
+        assert_eq!(stream.preview(), "I changed nothing.");
+        // What the process learned holds for its next turn, which can open with an update.
+        let mut next = Stream::knowing(stream.into_hidden_reasoning());
+        assert_eq!(
+            recorded(
+                &mut next,
+                &message("current", &[("thinking", &["Reading it again."])])
+            ),
+            [(Kind::Commentary, "Reading it again.".into())]
+        );
+    }
+
+    /// A streaming update is never "in progress", also when the turn stops inside it, and is
+    /// kept up to the bound of commentary.
+    #[test]
+    fn a_progress_update_streams_as_commentary_from_its_first_text() {
+        let mut stream = Stream::knowing(["current".to_owned()].into());
+        let long = "word ".repeat(1200);
+        let lines = message("current", &[("thinking", &["Found ", &long])]);
+        let mut steps = Vec::new();
+        for line in &lines[..lines.len() - 1] {
+            if let Line::WorkSteps(new) = stream.line(line, &expected(), 0).unwrap() {
+                steps.extend(new);
+            }
+        }
+        assert_eq!(steps.len(), 2, "nothing shows before the first text");
+        assert!(steps.iter().all(|step| step.kind == Kind::Commentary));
+        assert!(steps[0].started && steps[0].ended);
+        assert_eq!(
+            recorded(
+                &mut Stream::knowing(["current".to_owned()].into()),
+                &lines[..lines.len() - 1]
+            ),
+            [(Kind::Commentary, format!("Found {long}"))]
+        );
+    }
+
+    #[test]
+    fn thinking_text_stays_a_thought_until_its_model_hides_reasoning() {
+        let summaries = [
+            ("thinking", &["Compare both."][..]),
+            ("tool_use", &["a.md"]),
+        ];
+        let mut lines = message("summarized", &summaries);
+        lines.extend(message("summarized", &summaries[..1]));
+        // Another model's empty block says nothing about this one's text.
+        lines.extend(message("current", &[("thinking", &[""])]));
+        lines.extend(message("summarized", &summaries[..1]));
+        assert_eq!(
+            recorded(&mut Stream::default(), &lines),
+            [
+                (Kind::ReasoningSummary, "Compare both.".into()),
+                (Kind::FileRead, "a.md".into()),
+                (Kind::ReasoningSummary, "Compare both.".into()),
+                (Kind::ReasoningSummary, "Compare both.".into()),
+            ]
+        );
+        assert_eq!(
+            recorded(
+                &mut Stream::default(),
+                &message(
+                    "current",
+                    &[
+                        ("thinking", &["First."]),
+                        ("thinking", &[""]),
+                        ("thinking", &["Second."])
+                    ]
+                )
+            ),
+            [
+                (Kind::ReasoningSummary, "First.".into()),
+                (Kind::Commentary, "Second.".into()),
+            ],
+            "text before any empty block is unproven"
+        );
+    }
+
+    #[test]
+    fn a_subagents_progress_updates_are_its_commentary() {
+        let own = |uuid: &str, model: &str, text: &str| {
+            json!({"type":"assistant","uuid":uuid,"parent_tool_use_id":"agent","message":{
+                "model":model,"content":[{"type":"thinking","thinking":text,"signature":"s"}]}})
+        };
+        let mut lines = message("current", &[("thinking", &[""])]);
+        lines.extend([
+            json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+                {"type":"tool_use","id":"agent","name":"Agent","input":{"description":"Look"}}]}}),
+            own("u1", "current", "The parent's model hides reasoning."),
+            own("u2", "other", "A summary."),
+            own("u3", "other", ""),
+            own("u4", "other", "Found it.\n\n"),
+        ]);
+        assert_eq!(
+            recorded(&mut Stream::default(), &lines),
+            [
+                (
+                    Kind::Commentary,
+                    "The parent's model hides reasoning.".into()
+                ),
+                (Kind::ReasoningSummary, "A summary.".into()),
+                (Kind::Commentary, "Found it.".into()),
+            ]
+        );
+    }
+
     #[test]
     fn claude_work_steps_bound_partial_arguments_and_wait_for_authoritative_metadata() {
         let mut stream = Stream::default();
@@ -1658,5 +1934,21 @@ mod tests {
             boundary(&[server("peerspec-flow"), server("peerspec-other")]),
             one
         );
+    }
+
+    #[test]
+    fn edits_are_reported_whole_also_from_an_unshown_subagent_and_withdrawn_when_they_fail() {
+        let mut stream = Stream::default();
+        let long = format!("/spec/{}.md", "a".repeat(300));
+        let message = |kind: &str, parent: Value, block: Value| json!({"type":kind,"uuid":"u","parent_tool_use_id":parent,"message":{"content":[block]}});
+        let edit = json!({"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":long}});
+        let steps = stream.work_steps(&message("assistant", Value::Null, edit));
+        assert_eq!(steps[0].edits, FileEdits::paths([long.as_str()]));
+        let failed = json!({"type":"tool_result","tool_use_id":"edit","is_error":true});
+        let steps = stream.work_steps(&message("user", Value::Null, failed));
+        assert_eq!(steps[0].edits, FileEdits::NotWritten);
+        let notebook = json!({"type":"tool_use","id":"nested","name":"NotebookEdit","input":{"notebook_path":"/spec/n.ipynb"}});
+        let steps = stream.work_steps(&message("assistant", json!("unknown"), notebook));
+        assert_eq!(steps[0].edits, FileEdits::paths(["/spec/n.ipynb"]));
     }
 }

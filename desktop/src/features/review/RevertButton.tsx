@@ -20,7 +20,7 @@ type Reading =
  * edit-history views.
  *
  * For a change the agent made in place (SPEC-035 D5) Undo stays enabled when the person edited a
- * file since: the core then asks Keep mine or Restore ({@link UndoQuestionDialog}).
+ * file since: the core then asks to keep or restore them ({@link UndoQuestionDialog}).
  */
 export function RevertButton({
   summary,

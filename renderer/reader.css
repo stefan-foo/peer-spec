@@ -267,6 +267,8 @@ body {
 /* Commentary addresses the person, so it keeps the answer's typography and alignment. Only
    reasoning and tool activity use the compact, indented disclosure styling. */
 .discussion-work-steps li.work-commentary p { font-style: normal; line-height: inherit; }
+/* A subagent's own messages stay compact in its opened row, in the text colour. */
+.work-group-steps > li.work-commentary { color: CanvasText; }
 /* A thought or commentary the core rendered from Markdown: compact blocks, the first and last without a margin. */
 .discussion-work-steps li div.work-text { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; }
 .discussion-work-steps li.work-commentary div.work-text { font-style: normal; line-height: inherit; }

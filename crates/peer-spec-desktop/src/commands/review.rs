@@ -233,7 +233,7 @@ pub async fn proposal_revertibility(
 
 /// Undoes an in-place turn change (SPEC-035 D5): every file not undone yet when `paths` is
 /// empty, else those files. Files changed after the turn are not overwritten: the core answers
-/// `Changed` with them, and Undo is sent again with the person's Keep mine / Restore `choices`.
+/// `Changed` with them, and Undo is sent again with the person's `choices` to keep or restore.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn undo_turn_change(
     launched: State<'_, LaunchedWorkbench>,

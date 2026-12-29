@@ -210,6 +210,41 @@ pub(super) struct StepUpdate {
     /// The subagent whose work this is, by its thread identity; `None` for the turn's own agent.
     /// Work of a subagent the turn's agent never announced is not recorded.
     pub parent: Option<String>,
+    /// The files the item writes, for the attribution of an in-place turn's change
+    /// ([`super::in_place`]), which keeps them apart from the step.
+    pub edits: FileEdits,
+}
+
+/// What an item says about the files it writes, with their whole paths: a step's label is cut,
+/// steps past the bounds are dropped, and a turn's change is attributed by exact paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FileEdits {
+    /// The update says nothing about written files.
+    None,
+    /// The item writes these files: absolute, or relative to the turn's working folder.
+    Paths(Vec<String>),
+    /// The item ended without writing what it reported.
+    NotWritten,
+}
+
+impl FileEdits {
+    pub(super) fn paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let paths: Vec<String> = paths
+            .into_iter()
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if paths.is_empty() {
+            Self::None
+        } else {
+            Self::Paths(paths)
+        }
+    }
+
+    /// The end of an item that failed or was refused; one that succeeded adds nothing.
+    pub(super) fn ended(failed: bool) -> Self {
+        if failed { Self::NotWritten } else { Self::None }
+    }
 }
 
 impl StepUpdate {
@@ -232,6 +267,7 @@ impl StepUpdate {
             append_detail: false,
             subagents: Some(vec![RunSubagent::reported(thread_id, status)]),
             parent: None,
+            edits: FileEdits::None,
         }
     }
 
@@ -471,6 +507,11 @@ impl TurnWorkSteps {
         for (position, update) in updates {
             if update.id.is_empty() || update.id.len() > 2048 {
                 continue;
+            }
+            if update.edits != FileEdits::None {
+                let parent = update.parent.as_deref().unwrap_or_default();
+                let item = format!("{parent}/{}", update.id);
+                super::in_place::report(core, run_id, &item, &update.edits)?;
             }
             if let Some(parent) = &update.parent
                 && *parent != update.id
@@ -918,6 +959,7 @@ mod tests {
             append_detail: false,
             subagents: None,
             parent: None,
+            edits: FileEdits::None,
         }
     }
 
@@ -967,6 +1009,7 @@ mod tests {
             append_detail: false,
             subagents: None,
             parent: None,
+            edits: FileEdits::None,
         };
         assert_eq!(capture.len(), 1);
         capture
@@ -1009,6 +1052,7 @@ mod tests {
             append_detail: false,
             subagents: None,
             parent: None,
+            edits: FileEdits::None,
         };
         capture
             .record(

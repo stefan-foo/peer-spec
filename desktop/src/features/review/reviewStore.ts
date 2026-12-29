@@ -91,18 +91,18 @@ export interface ReviewView {
    */
   fileGeneration: number;
   /**
-   * Undo of a change the agent made in place stopped because the person edited these files since
-   * the turn: the view that asked (`asker`) shows Keep mine / Restore for them.
+   * Undo of a change the agent made in place stopped because these files may hold edits that are
+   * not from its turn: the view that asked (`asker`) asks to keep or restore them.
    */
   undoQuestion: UndoQuestion | null;
 }
 
-/** An Undo waiting for the person's Keep mine / Restore choice (SPEC-035 D5). */
+/** An Undo waiting for the person's choice to keep or restore (SPEC-035 D5). */
 export interface UndoQuestion {
   proposalId: string;
   /** The files the Undo covers; empty for every file not undone yet. */
   paths: readonly string[];
-  /** The files the person changed after the turn. */
+  /** The files changed after the turn, or perhaps by another agent during it. */
   files: readonly string[];
   /** The view that asked, so only it shows the question. */
   asker: symbol;
@@ -494,8 +494,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
 
   /**
    * Undoes a change the agent made in place (SPEC-035 D5): the files `paths` names, or every file
-   * not undone yet. When the person edited some of them since the turn, nothing is undone and the
-   * view `asker` asks Keep mine or Restore ({@link answerUndo}). Returns true when the Undo took
+   * not undone yet. When some of them may hold edits not from the turn, nothing is undone and the
+   * view `asker` asks to keep or restore them ({@link answerUndo}). Returns true when the Undo took
    * effect; a refusal shows the core's reason as the change's failure.
    */
   async undo(
@@ -523,7 +523,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   }
 
   /** Answers the waiting Undo question: keep the person's edits, or restore the earlier text. */
-  answerUndo(choice: "keepMine" | "restore"): Promise<boolean> {
+  answerUndo(choice: "keep" | "restore"): Promise<boolean> {
     const question = this.view.undoQuestion;
     if (question === null) return Promise.resolve(false);
     const files = [...question.files];
@@ -531,7 +531,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
       question.proposalId,
       question.paths,
       question.asker,
-      choice === "keepMine" ? { keep_mine: files, restore: [] } : { keep_mine: [], restore: files },
+      choice === "keep" ? { keep_mine: files, restore: [] } : { keep_mine: [], restore: files },
     );
   }
 

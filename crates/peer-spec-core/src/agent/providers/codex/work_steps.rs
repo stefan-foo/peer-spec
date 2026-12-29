@@ -2,8 +2,8 @@
 use crate::agent::observations;
 use crate::agent::output::segments::commentary_step;
 use crate::agent::work_steps::{
-    DETAIL_LIMIT, RunSubagent, RunSubagentStatus, RunWorkStepKind as Kind, SUBAGENT_LIMIT,
-    StepUpdate, bounded, valid_subagent_id,
+    DETAIL_LIMIT, FileEdits, RunSubagent, RunSubagentStatus, RunWorkStepKind as Kind,
+    SUBAGENT_LIMIT, StepUpdate, bounded, valid_subagent_id,
 };
 use serde_json::Value;
 
@@ -132,6 +132,7 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
         }
         Some("fileChange") => {
             if let Some(changes) = item["changes"].as_array() {
+                let first = steps.len();
                 for (index, change) in changes.iter().take(200).enumerate() {
                     if let Some(path) = change["path"].as_str() {
                         steps.push(step(
@@ -144,6 +145,20 @@ pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
                             false,
                         ));
                     }
+                }
+                // Every path, also past the steps' bound. A patch that failed may have written
+                // some of its files; a declined one wrote none.
+                if let Some(step) = steps.get_mut(first) {
+                    step.edits = if item["status"] == "declined" {
+                        FileEdits::NotWritten
+                    } else {
+                        FileEdits::paths(changes.iter().flat_map(|change| {
+                            let moved = &change["kind"];
+                            [&change["path"], &moved["move_path"], &moved["movePath"]]
+                                .into_iter()
+                                .filter_map(Value::as_str)
+                        }))
+                    };
                 }
             }
         }
@@ -375,6 +390,7 @@ fn step(
         append_detail,
         subagents: None,
         parent: None,
+        edits: FileEdits::None,
     }
 }
 
@@ -624,4 +640,23 @@ mod tests {
         assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
     }
 
+    #[test]
+    fn a_patch_reports_every_file_it_writes_with_its_whole_path() {
+        let long = format!("{}.md", "a".repeat(300));
+        let mut changes = vec![
+            json!({"path":long,"kind":{"type":"update","move_path":"moved.md"}}),
+            json!({"path":"added.md","kind":{"type":"add"}}),
+        ];
+        changes.extend((0..250).map(|index| json!({"path":format!("{index}.md")})));
+        let item = |status| json!({"item":{"id":"patch","type":"fileChange","status":status,"changes":changes}});
+        let steps = notification("item/started", &item("inProgress"));
+        let FileEdits::Paths(paths) = &steps[0].edits else {
+            panic!("the patch reports its files: {:?}", steps[0]);
+        };
+        assert_eq!(paths.len(), 253);
+        assert_eq!(paths[..3], [long, "moved.md".into(), "added.md".into()]);
+        let declined = notification("item/completed", &item("declined"));
+        assert_eq!(declined[0].edits, FileEdits::NotWritten);
+        assert_eq!(declined[0].id, steps[0].id);
+    }
 }

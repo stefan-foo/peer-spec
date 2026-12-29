@@ -84,8 +84,8 @@ export function revertProposal(proposalId: string): Promise<ProposalDetail> {
 
 /**
  * `undo_turn_change`: undoes a change the agent made in place (SPEC-035), every file not undone
- * yet when `paths` is empty. Resolves `Changed` with the files edited since the turn, untouched,
- * until `choices` says Keep mine or Restore for each.
+ * yet when `paths` is empty. Resolves `Changed` with the files edited since the turn,
+ * or perhaps by another agent during it, untouched, until `choices` keeps or restores each.
  */
 export function undoTurnChange(
   proposalId: string,

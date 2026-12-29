@@ -302,9 +302,10 @@ pub(in crate::agent) fn turn(
         work_steps.notice(state, &run.run_id, HOOK_REFUSED_NOTICE)?;
     }
     persist(state, run)?;
+    let stream = Stream::knowing(live.hidden_reasoning.clone());
     let mut turn = Live {
         live,
-        stream: Stream::default(),
+        stream,
         work_steps,
         // The launch's grant borrows the session for the rest of the turn.
         session: session.clone(),
@@ -372,6 +373,7 @@ pub(in crate::agent) fn turn(
         && !turn.steering.started_after_result
         && turn.steering.sent.is_empty();
     turn.work_steps.flush(state, &run.run_id)?;
+    turn.live.hidden_reasoning = turn.stream.into_hidden_reasoning();
     if reusable {
         lease.keep();
     }

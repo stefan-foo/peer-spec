@@ -70,7 +70,7 @@ export async function decideViewerAsk(
         const undone = await undoTurnChange(result.proposal_id, [], { keep_mine: [], restore: [] });
         if (undone.kind === "Changed") {
           throw new Error(
-            `${undone.files.join(", ")} changed after your agent’s turn. Open the discussion to choose Keep mine or Restore.`,
+            `${undone.files.join(", ")} may have been edited since. Open the discussion to choose what to keep.`,
           );
         }
         return;

@@ -1324,6 +1324,10 @@ impl FrozenInput {
         Ok((picture.clone(), attachment.clone()))
     }
 
+    pub(super) fn requests_edit(&self) -> bool {
+        self.manifest.action.intent == AgentActionIntent::RequestEdit
+    }
+
     /// The viewport of the design request the turn acts on, as (width, height); `None` for a turn
     /// on any other message. The default size of the agent's looks (SPEC-035 D7).
     pub(super) fn design_viewport(&self) -> Option<(u32, u32)> {

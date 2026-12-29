@@ -38,7 +38,7 @@ use crate::agent::{
     stop::StopCheckpoint,
     unavailable,
     usage::{SessionCost, TokenCounts, TurnContextUsage, UsageReport},
-    work_steps::{self, RunWorkStepKind, StepUpdate},
+    work_steps::{self, FileEdits, RunWorkStepKind, StepUpdate},
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -872,6 +872,7 @@ impl Live {
                         append_detail: true,
                         subagents: None,
                         parent: None,
+                        edits: FileEdits::None,
                     }],
                 )?;
                 self.thought = Some(id);
@@ -921,6 +922,7 @@ impl Live {
                         .and_then(|known| known["visual_tool"].as_str())
                         .and_then(observations::Tool::acp)
                 });
+                let edits = file_edits(update, self.tools.get(id));
                 if matches!(update["status"].as_str(), Some("completed" | "failed")) {
                     self.tools.remove(id);
                 } else {
@@ -1003,6 +1005,7 @@ impl Live {
                         append_detail: false,
                         subagents: None,
                         parent: None,
+                        edits,
                     }],
                 )?;
             }
@@ -1040,6 +1043,7 @@ impl Live {
                 append_detail: true,
                 subagents: None,
                 parent: None,
+                edits: FileEdits::None,
             }],
         )
     }
@@ -1284,6 +1288,36 @@ impl Live {
         }
         self.client.process.terminate();
     }
+}
+
+/// The files a tool `update` writes. Its kind may have been reported only by an earlier update of
+/// the call (`known`); its title is a label, never a path.
+fn file_edits(update: &Value, known: Option<&Value>) -> FileEdits {
+    let kind = update["kind"]
+        .as_str()
+        .or_else(|| known.and_then(|known| known["kind"].as_str()));
+    if !matches!(kind, Some("edit" | "delete" | "move")) {
+        return FileEdits::None;
+    }
+    if update["status"] == "failed" {
+        return FileEdits::NotWritten;
+    }
+    let listed = |value: &'_ Value| value.as_array().cloned().unwrap_or_default();
+    let locations = listed(&update["locations"]);
+    let mut diffs = listed(&update["content"]);
+    diffs.retain(|content| content["type"] == "diff");
+    let input = &update["rawInput"];
+    FileEdits::paths(
+        locations
+            .iter()
+            .chain(&diffs)
+            .filter_map(|entry| entry["path"].as_str())
+            .chain(
+                ["filePath", "filepath"]
+                    .iter()
+                    .filter_map(|key| input[*key].as_str()),
+            ),
+    )
 }
 
 /// The id of the permission request's first option of `kind` (`allow_once`, `reject_once`); an
@@ -1538,5 +1572,23 @@ mod tests {
             );
         }
         assert!(usage(&json!({"size":1000})).is_none());
+    }
+
+    #[test]
+    fn an_edit_reports_its_paths_and_never_its_title() {
+        let known = json!({"kind":"edit"});
+        let update = json!({"title":"Edit notes","status":"in_progress",
+            "locations":[{"path":"/spec/a.md"}],
+            "content":[{"type":"diff","path":"/spec/b.md"},{"type":"content","path":"/no"}],
+            "rawInput":{"filePath":"c.md"}});
+        assert_eq!(
+            file_edits(&update, Some(&known)),
+            FileEdits::paths(["/spec/a.md", "/spec/b.md", "c.md"])
+        );
+        assert_eq!(file_edits(&update, None), FileEdits::None);
+        assert_eq!(
+            file_edits(&json!({"kind":"delete","status":"failed"}), None),
+            FileEdits::NotWritten
+        );
     }
 }

@@ -301,3 +301,28 @@ export function decodeCurrentFile(bytes: readonly number[]): string | null {
     return null;
   }
 }
+
+/**
+ * What the question of an Undo says about `files`, which may hold edits not from the turn. Restoring
+ * one the turn `added` deletes it.
+ */
+export function undoQuestionText(
+  files: readonly string[],
+  added: ReadonlySet<string>,
+): { title: string; explanation: string; keep: string; restore: string } {
+  const one = files.length === 1;
+  const it = one ? "it" : "them";
+  const deleted = files.filter((file) => added.has(file));
+  const removes = `You or another agent may have edited ${it} since. Restoring removes those edits`;
+  return {
+    title: one ? "Restore this file too?" : "Restore these files too?",
+    explanation:
+      deleted.length === 0
+        ? `${removes}.`
+        : one
+          ? `${removes} and deletes the file, because the agent added it.`
+          : `${removes} and deletes files the agent added: ${deleted.join(", ")}.`,
+    keep: `Keep ${it}`,
+    restore: `Restore ${it}`,
+  };
+}

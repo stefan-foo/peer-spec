@@ -420,6 +420,7 @@ pub(crate) fn publish_derived(
         root_identity,
         inventory,
         entries,
+        uncertain: Vec::new(),
         shape: EvidenceShape::Entries,
     };
     insert_proposal(connection, proposal)?;
@@ -440,6 +441,8 @@ pub(crate) struct TurnChangePublication {
     pub inventory: Vec<SourceEntry>,
     /// Sorted by path; 1–2,000 entries, or none when `outside_changed`.
     pub entries: Vec<Entry>,
+    /// The entries another agent may have changed at the same time, sorted.
+    pub uncertain: Vec<String>,
     /// Whether the turn changed files outside the specification, which its run lists: such a
     /// turn is recorded with no entries when it changed nothing in the specification, so its card
     /// and review list those files.
@@ -467,6 +470,7 @@ pub(crate) fn publish_turn_change(
         root_identity,
         inventory,
         entries,
+        uncertain,
         outside_changed,
     } = publication;
     uuid::Uuid::parse_str(&proposal_id)
@@ -511,6 +515,7 @@ pub(crate) fn publish_turn_change(
         root_identity,
         inventory,
         entries,
+        uncertain,
         shape: EvidenceShape::Entries,
     };
     let entries = proposal.entries.clone();
@@ -535,6 +540,23 @@ pub(crate) fn publish_turn_change(
         crate::local_history::record_agent_changes(connection, directory, &summary, &entries)?;
     }
     Ok(persistence::load(connection, &proposal_id)?.summary)
+}
+
+/// The files the turn change of run `run_id` holds, each with the digest it left there (`None`:
+/// deleted); empty when the run has none.
+pub(crate) fn turn_change_results(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+) -> Result<std::collections::BTreeMap<String, Option<String>>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT json_extract(entry.value,'$.relative_path'),
+                json_extract(entry.value,'$.after_digest')
+         FROM proposals p, json_each(p.evidence,'$.entries') entry
+         WHERE p.run_id=?1 AND json_extract(p.evidence,'$.summary.applied_in_place')",
+    )?;
+    Ok(query
+        .query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 /// The copy file Keep this writes (SPEC-024 D36): `path` of the agent's copy, which must still
@@ -936,6 +958,7 @@ pub(crate) fn publish_peer_prepared(
             root_identity: prepared.root_identity,
             inventory: prepared.inventory,
             entries: prepared.entries,
+            uncertain: Vec::new(),
             shape: EvidenceShape::Entries,
         },
     )

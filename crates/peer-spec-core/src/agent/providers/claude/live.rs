@@ -145,6 +145,8 @@ pub(crate) struct LiveProcess {
     /// Whether Claude Code has not refused the question hook registered at start. The hook is
     /// registered once per process (probe 3), so a refusal holds for every later turn.
     pub(super) hook_registered: bool,
+    /// What its turns showed about the models' reasoning; a turn can open with a progress update.
+    pub(super) hidden_reasoning: super::stream::HiddenReasoning,
 }
 
 impl ContextProcess for LiveProcess {
@@ -224,6 +226,7 @@ impl Lease<'_, LiveProcess> {
                     session_id: invocation.session.id().to_owned(),
                     model: model.to_owned(),
                     hook_registered: true,
+                    hidden_reasoning: Default::default(),
                 })
             }
         };
@@ -266,6 +269,7 @@ mod tests {
             session_id: "session".into(),
             model: "m".into(),
             hook_registered: true,
+            hidden_reasoning: Default::default(),
         }
     }
 

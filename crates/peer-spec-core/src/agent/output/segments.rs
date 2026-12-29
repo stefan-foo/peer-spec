@@ -6,7 +6,9 @@
 //! among the turn's other work steps.
 use super::{FINAL_LIMIT, preview::text as preview_text};
 use crate::WorkbenchError;
-use crate::agent::work_steps::{PositionedStep, RunWorkStepKind, StepUpdate, observed_at};
+use crate::agent::work_steps::{
+    FileEdits, PositionedStep, RunWorkStepKind, StepUpdate, observed_at,
+};
 use crate::agent::{ProviderKind, ProvisionalStep, unavailable};
 use std::time::SystemTime;
 
@@ -192,6 +194,7 @@ pub(in crate::agent) fn commentary_step(id: String, text: &str) -> Option<StepUp
         append_detail: false,
         subagents: None,
         parent: None,
+        edits: FileEdits::None,
     })
 }
 

@@ -7,7 +7,7 @@ import { click, mount, query } from "../../components/mountForTest";
 import type { ProposalRow, Revertibility } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { reviewPresentation, reviewRow } from "./reviewFixtures";
-import { canOfferRevert, proposalStateLabel, revertibilityReason } from "./reviewModel";
+import { canOfferRevert, proposalStateLabel, revertibilityReason, undoQuestionText } from "./reviewModel";
 import { RevertButton } from "./RevertButton";
 import { DiscussionReview, ReviewStore, type ReviewApi } from "./reviewStore";
 
@@ -250,7 +250,26 @@ describe("an applied change's card", () => {
 });
 
 describe("Undo of a change the agent made in place", () => {
-  it("asks Keep mine or Restore for files edited since the turn, then sends the choice", async () => {
+  it("says what restoring does to one file, to several and to new ones", () => {
+    expect(undoQuestionText(["a.md"], new Set())).toEqual({
+      title: "Restore this file too?",
+      explanation: "You or another agent may have edited it since. Restoring removes those edits.",
+      keep: "Keep it",
+      restore: "Restore it",
+    });
+    expect(undoQuestionText(["a.md", "b.md"], new Set(["b.md", "c.md"]))).toEqual({
+      title: "Restore these files too?",
+      explanation:
+        "You or another agent may have edited them since. Restoring removes those edits and deletes files the agent added: b.md.",
+      keep: "Keep them",
+      restore: "Restore them",
+    });
+    expect(undoQuestionText(["b.md"], new Set(["b.md"])).explanation).toBe(
+      "You or another agent may have edited it since. Restoring removes those edits and deletes the file, because the agent added it.",
+    );
+  });
+
+  it("asks what to keep of files edited since the turn, then sends the choice", async () => {
     const presentation = reviewPresentation();
     const undo = vi.fn<ReviewApi["undo"]>((_id, _paths, choices) =>
       Promise.resolve(
@@ -278,7 +297,7 @@ describe("Undo of a change the agent made in place", () => {
       asker,
     });
 
-    expect(await review.answerUndo("keepMine")).toBe(true);
+    expect(await review.answerUndo("keep")).toBe(true);
     expect(undo).toHaveBeenLastCalledWith("p1", [], { keep_mine: ["design.md"], restore: [] });
     expect(review.getSnapshot().undoQuestion).toBeNull();
   });

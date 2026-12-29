@@ -2334,10 +2334,10 @@ impl FollowUpSettlement {
 /// with the capture, and the copy's trash is removed after that commit. The provider then works
 /// in the workspace.
 ///
-/// An in-place run (`in_place`, SPEC-035 D5) instead waits until no other in-place turn holds its
-/// specification, snapshots the specification folder and works in it; once its turn ended,
-/// whatever the outcome, its turn change is recorded, and only then is the specification free for
-/// the next in-place turn.
+/// An in-place run (`in_place`, SPEC-035 D5) instead snapshots the specification folder and works
+/// in it, at the same time as the specification's other in-place turns; it waits only for an Undo
+/// and for an ended turn whose change is still being recorded. Once its turn ended, whatever the
+/// outcome, its own turn change is recorded, and only then is the turn released.
 #[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
@@ -2355,7 +2355,7 @@ fn prepare_run(
     // per interval through the read pool.
     let stop = stop::StopCheckpoint::for_run(state.clone(), &run.run_id, &cancellation);
     let checkpoint = || stop.check();
-    // The in-place turn's specification, held until its turn change is recorded, with its
+    // The in-place turn's hold of its specification, until its turn change is recorded, with its
     // baseline.
     let mut in_place_turn: Option<(
         in_place::InPlaceHold<'_>,
@@ -2369,9 +2369,15 @@ fn prepare_run(
             .map(|pending| pending.cloned());
         let in_place_start = if in_place {
             let root = frozen.specification_root(run.require_specification()?);
-            let hold = state
-                .in_place_turns()
-                .acquire(&root.specification_id, &checkpoint)?;
+            let hold = state.in_place_turns().acquire(
+                in_place::TurnClaim {
+                    specification_id: &root.specification_id,
+                    run_id: &run.run_id,
+                    edits: frozen.requests_edit(),
+                },
+                &checkpoint,
+                &|run_id| persistence::provider_ended(&*state.reads()?, run_id),
+            )?;
             let path = crate::platform::canonicalize(&root.path)?;
             let outside = in_place::Outside::before_turn(
                 frozen
@@ -2501,7 +2507,7 @@ fn prepare_run(
                 commands,
             );
             // The turn ended (completed, stopped or failed): what it changed in place is recorded
-            // before the specification is free for the next in-place turn.
+            // before the turn releases its specification.
             if let Some((_, baseline)) = &in_place_turn {
                 in_place::record_or_flag(&state, &run.run_id, baseline);
             }

@@ -167,7 +167,7 @@ fn within_denied(path: &Path, root: &Path) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-fn resolve_path(path: &Path) -> Result<PathBuf, WorkbenchError> {
+pub(in crate::agent) fn resolve_path(path: &Path) -> Result<PathBuf, WorkbenchError> {
     if !path.is_absolute()
         || path
             .components()

@@ -26,7 +26,9 @@ use crate::agent::{
     runner::persist,
     side_chat_start::{SideChatStart, TranscriptReason},
     stop::StopCheckpoint,
-    unavailable, workspace,
+    unavailable,
+    work_steps::FileEdits,
+    workspace,
 };
 use crate::spec_path::SpecPath;
 use crate::{CoreState, WorkbenchError};
@@ -158,7 +160,7 @@ pub(in crate::agent) fn turn(
     {
         if request_edit {
             let default = json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]});
-            edit_folder(folder, &reply, default)?;
+            edit_folder(state, run, folder, &reply, default)?;
         }
         return match answer(&reply) {
             Some(text) => FinalOutput::parse(&text),
@@ -181,7 +183,7 @@ pub(in crate::agent) fn turn(
                 {"path": format!("{base}/requirements.md"), "text": "# Requirements\nExact staged bytes\r\n"},
                 {"path": format!("{base}/design.md"), "text": "# Design\n"},
                 {"path": format!("{base}/adrs/ADR-001.md"), "text": "# Decision\n"}]});
-            edit_folder(folder, &reply, default)?;
+            edit_folder(state, run, folder, &reply, default)?;
         }
         return FinalOutput::parse(
             answer(&reply)
@@ -192,7 +194,7 @@ pub(in crate::agent) fn turn(
     if request_edit {
         let root = workspace::working_directory(state.directory(), &run.context_id)?;
         let default = json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]});
-        edit_folder(&root, &reply, default)?;
+        edit_folder(state, run, &root, &reply, default)?;
     }
     match answer(&reply) {
         Some(text) => FinalOutput::parse(&text),
@@ -211,8 +213,16 @@ fn answer(reply: &str) -> Option<String> {
 /// would (SPEC-016 A11). A reply that is a JSON script `{"write": [{"path", "text"}], "delete":
 /// [path], "rename": [[from, to]]}` says what, applied in that order (its `answer` replaces the
 /// final text, [`answer`]); any other reply runs
-/// `default`. Paths are relative to `root`, which the turn's preparation synchronized.
-fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<(), WorkbenchError> {
+/// `default`. Paths are relative to `root`, which the turn's preparation synchronized. Each edit is
+/// reported first, as an edit tool's call is; a script's `unreported` writes are not, like a shell
+/// command's.
+fn edit_folder(
+    state: &CoreState,
+    run: &AgentRun,
+    root: &std::path::Path,
+    reply: &str,
+    default: Value,
+) -> Result<(), WorkbenchError> {
     let script = serde_json::from_str::<Value>(reply)
         .ok()
         .filter(Value::is_object)
@@ -225,12 +235,20 @@ fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<()
         Some(parent) => std::fs::create_dir_all(parent),
         None => Ok(()),
     };
-    for write in script["write"].as_array().into_iter().flatten() {
+    let listed = |key: &str| script[key].as_array().into_iter().flatten();
+    let reported = listed("write")
+        .map(|write| &write["path"])
+        .chain(listed("delete"))
+        .chain(listed("rename").flat_map(|rename| [&rename[0], &rename[1]]))
+        .filter_map(Value::as_str);
+    let edits = FileEdits::paths(reported);
+    crate::agent::in_place::report(state, &run.run_id, "fake-edits", &edits)?;
+    for write in listed("write").chain(listed("unreported")) {
         let target = path(&write["path"])?;
         parent(&target)?;
         std::fs::write(target, write["text"].as_str().unwrap_or_default())?;
     }
-    for delete in script["delete"].as_array().into_iter().flatten() {
+    for delete in listed("delete") {
         let target = path(delete)?;
         if target.is_dir() {
             std::fs::remove_dir_all(target)?;
@@ -238,7 +256,7 @@ fn edit_folder(root: &std::path::Path, reply: &str, default: Value) -> Result<()
             std::fs::remove_file(target)?;
         }
     }
-    for rename in script["rename"].as_array().into_iter().flatten() {
+    for rename in listed("rename") {
         let target = path(&rename[1])?;
         parent(&target)?;
         std::fs::rename(path(&rename[0])?, target)?;

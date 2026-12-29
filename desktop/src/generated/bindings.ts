@@ -6895,10 +6895,16 @@ export type TurnUndo =
 /**  The files are back as they were before the turn: the Undo's detail, accepted. */
 { kind: "Undone"; undo: ProposalDetail } | 
 /**
- *  Nothing was undone: these files changed after the agent's turn. Ask Keep mine or Restore
- *  for each, then Undo again with the choices.
+ *  Nothing was undone: these files changed after the agent's turn, or another agent may have
+ *  changed them during it. Ask to keep or restore each, then Undo again with the
+ *  choices.
  */
-{ kind: "Changed"; files: string[] };
+{ kind: "Changed"; files: string[] } | 
+/**
+ *  The choices left nothing to change: every file was kept, or already holds its text from
+ *  before the turn.
+ */
+{ kind: "Unchanged" };
 
 /**  Explicit absence of a safe current attachment. */
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {

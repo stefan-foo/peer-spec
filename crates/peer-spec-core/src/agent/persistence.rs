@@ -127,6 +127,17 @@ pub(super) fn admission(
     super::legacy_model(&mut input, "/configuration/model");
     Ok(serde_json::from_value(input)?)
 }
+/// Whether run `run_id`'s provider has ended: every terminal save releases its reservation.
+pub(super) fn provider_ended(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+        [run_id],
+        |row| row.get(0),
+    )?)
+}
 pub(super) fn cancellation_requested(
     connection: &Connection,
     run_id: &str,
@@ -831,7 +842,7 @@ pub(super) fn run_proposal_id(
 /// the failed run an automatic retry repeats (`retries`) and the failed run after which a
 /// follow-up was delivered (`follow_ups`). The turn or its admission records them;
 /// [`save`] keeps whichever exist when it rewrites the run.
-const RECORDED_KEYS: [&str; 8] = [
+const RECORDED_KEYS: [&str; 9] = [
     "$.capacity_retry_requested",
     "$.capacity_retry_used",
     super::retries::AUTOMATIC_RETRY_KEY,
@@ -840,6 +851,7 @@ const RECORDED_KEYS: [&str; 8] = [
     "$.context_usage",
     super::steering::UNAVAILABLE_KEY,
     super::in_place::SETTLED_KEY,
+    super::in_place::EDITS_KEY,
 ];
 
 /// A top-level key no run snapshot has: [`SAVE_SNAPSHOT`] writes the recorded keys the old

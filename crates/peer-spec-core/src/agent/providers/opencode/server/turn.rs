@@ -54,7 +54,7 @@ use crate::agent::{
     stop::StopCheckpoint,
     unavailable,
     usage::{SessionCost, TokenCounts, TurnContextUsage, UsageReport},
-    work_steps::{self, RunSubagentStatus, RunWorkStepKind, StepUpdate},
+    work_steps::{self, FileEdits, RunSubagentStatus, RunWorkStepKind, StepUpdate},
 };
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -797,6 +797,7 @@ impl Live {
                     .unwrap_or_default();
                 let input = data["input"].clone();
                 let label = tool_label(&name, &input);
+                let edits = file_edits(&name, &input);
                 if name == "subagent" {
                     // Its child session is the step, also one it continues from an earlier turn.
                     if let Some(child) = input["sessionID"].as_str() {
@@ -819,6 +820,7 @@ impl Live {
                         append_detail: false,
                         subagents: None,
                         parent: None,
+                        edits,
                     }),
                 )?;
             }
@@ -843,6 +845,7 @@ impl Live {
                         append_detail: false,
                         subagents: None,
                         parent: None,
+                        edits: FileEdits::ended(kind == "session.tool.failed"),
                     }),
                 )?;
             }
@@ -1045,6 +1048,7 @@ impl Live {
                 append_detail: true,
                 subagents: None,
                 parent: None,
+                edits: FileEdits::None,
             }),
         )
     }
@@ -1646,6 +1650,29 @@ fn tool_kind(name: &str) -> RunWorkStepKind {
     }
 }
 
+/// The files the call of tool `name` writes: its path, or every file its patch names.
+fn file_edits(name: &str, input: &Value) -> FileEdits {
+    if tool_kind(name) != RunWorkStepKind::FileEdit {
+        return FileEdits::None;
+    }
+    let named = ["path", "filePath"]
+        .iter()
+        .filter_map(|key| input[*key].as_str());
+    let patched = ["patchText", "patch"]
+        .iter()
+        .filter_map(|key| input[*key].as_str())
+        .flat_map(str::lines)
+        .filter_map(|line| {
+            let (action, path) = line.strip_prefix("*** ")?.split_once(": ")?;
+            matches!(
+                action,
+                "Add File" | "Update File" | "Delete File" | "Move to"
+            )
+            .then(|| path.trim())
+        });
+    FileEdits::paths(named.chain(patched))
+}
+
 /// The step's label: the tool and its main argument, bounded.
 fn tool_label(name: &str, input: &Value) -> String {
     let argument = ["command", "path", "filePath", "pattern", "url", "query"]
@@ -1891,5 +1918,19 @@ mod tests {
         for bad in ["", "a/b", "..", "a b", "ses%2F"] {
             assert!(segment(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_patch_reports_every_file_it_names() {
+        let patch = "*** Begin Patch\n*** Update File: a.md\n*** Move to: b.md\n@@\n+*** text\n*** Add File: dir/c.md\n*** Delete File: d.md\n*** End Patch";
+        assert_eq!(
+            file_edits("patch", &json!({"patchText":patch})),
+            FileEdits::paths(["a.md", "b.md", "dir/c.md", "d.md"])
+        );
+        assert_eq!(
+            file_edits("write", &json!({"filePath":"a.md"})),
+            FileEdits::paths(["a.md"])
+        );
+        assert_eq!(file_edits("read", &json!({"path":"a.md"})), FileEdits::None);
     }
 }

@@ -1,8 +1,10 @@
-//! In-place turns (SPEC-035 D5): the snapshot's bounds, the comparison after the turn, one turn
-//! at a time per specification, and with the in-process fake provider a whole turn's change, its
-//! Undo per file and for the rest, and the Keep mine / Restore question.
+//! In-place turns (SPEC-035 D5): the snapshot's bounds, the comparison after the turn, turns of one
+//! specification at the same time and whose change each file is, and with the in-process fake
+//! provider a whole turn's change, its Undo per file and for the rest, and the keep / restore
+//! question.
 use super::*;
 use crate::agent::providers::fake::{MODEL, QUESTION};
+use crate::agent::work_steps::{self, RunWorkStepKind, StepUpdate};
 use crate::agent::{
     AgentActionIntent, AgentAnswer, AgentRun, ModelRef, ProviderKind, workspace::ExcludedReason,
 };
@@ -110,28 +112,56 @@ fn git_checkpoints_include_binary_unknown_extensions_and_crowded_folders() {
     assert!(!diff.too_large);
 }
 
+fn claim<'a>(specification_id: &'a str, run_id: &'a str) -> TurnClaim<'a> {
+    TurnClaim {
+        specification_id,
+        run_id,
+        edits: true,
+    }
+}
+
+fn acquire<'a>(turns: &'a InPlaceTurns, specification: &str, run: &str) -> InPlaceHold<'a> {
+    turns
+        .acquire(claim(specification, run), &|| Ok(()), &|_| Ok(false))
+        .unwrap()
+}
+
 #[test]
-fn in_place_turns_of_one_specification_run_one_at_a_time() {
+fn turns_share_a_specification_that_an_undo_holds_alone() {
     let turns = InPlaceTurns::default();
-    let held = turns.hold_now("one").unwrap();
-    assert!(matches!(
-        turns.hold_now("one"),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    let other = turns.hold_now("two").unwrap();
-    // A Git switch of a held specification's checkout waits for the turn.
+    let stop = || Err(WorkbenchError::Cancelled("stopped".into()));
+    let refused = |result: Result<InPlaceHold<'_>, WorkbenchError>| {
+        assert!(matches!(result, Err(WorkbenchError::Conflict(_))));
+    };
+    let first = acquire(&turns, "one", "first");
+    let second = acquire(&turns, "one", "second");
+    refused(turns.hold_now("one"));
+    // An ended turn still records its change: a new edit turn waits for it, an answer does not.
+    let ended = |run_id: &str| Ok(run_id == "first");
+    let waited = turns.acquire(claim("one", "third"), &stop, &ended);
+    assert!(matches!(waited, Err(WorkbenchError::Cancelled(_))));
+    let answer = TurnClaim {
+        edits: false,
+        ..claim("one", "answer")
+    };
+    drop(turns.acquire(answer, &stop, &ended).unwrap());
+    // Releasing one turn leaves the other.
+    drop(first);
+    refused(turns.hold_now("one"));
     assert!(matches!(
         turns.require_free("one"),
         Err(WorkbenchError::Conflict(_))
     ));
-    turns.require_free("three").unwrap();
-    // A waiting turn that is stopped stops waiting with its stop.
-    let stopped = turns.acquire("one", &|| Err(WorkbenchError::Cancelled("stopped".into())));
-    assert!(matches!(stopped, Err(WorkbenchError::Cancelled(_))));
-    drop(held);
-    drop(other);
-    let again = turns.acquire("one", &|| Ok(())).unwrap();
-    drop(again);
+    turns.require_free("two").unwrap();
+    drop(second);
+    turns.require_free("one").unwrap();
+
+    let undo = turns.hold_now("one").unwrap();
+    refused(turns.hold_now("one"));
+    let waited = turns.acquire(claim("one", "first"), &stop, &|_| Ok(false));
+    assert!(matches!(waited, Err(WorkbenchError::Cancelled(_))));
+    drop(undo);
+    drop(acquire(&turns, "one", "first"));
 }
 
 /// A fixture whose default model is the fake's and whose new discussions edit in place.
@@ -171,7 +201,10 @@ fn edit_turn(app: &Workbench, fixture: &ProposalFixture, writes: &[(&str, &str)]
 
 /// Waits until the fake agent asks its question, after the in-place snapshot has been captured.
 fn start_turn(app: &Workbench, fixture: &ProposalFixture, intent: AgentActionIntent) -> AgentRun {
-    let conversation = &fixture.conversation_id;
+    start_turn_in(app, &fixture.conversation_id, intent)
+}
+
+fn start_turn_in(app: &Workbench, conversation: &str, intent: AgentActionIntent) -> AgentRun {
     let trigger = app.latest_human_message(conversation).unwrap().unwrap();
     let run = app
         .begin_agent_action(
@@ -190,14 +223,19 @@ fn start_turn(app: &Workbench, fixture: &ProposalFixture, intent: AgentActionInt
 
 /// Answers the held turn with a fake write script (used only for edits) and waits for settlement.
 fn finish_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> AgentRun {
-    let request = run.question_request.unwrap();
-    let draft = app
-        .read_agent_question_draft(&run.run_id, &request.request_id)
-        .unwrap();
     let write: Vec<_> = writes
         .iter()
         .map(|(path, text)| json!({"path": path, "text": text}))
         .collect();
+    finish_turn_with(app, run, json!({"write": write}))
+}
+
+/// Answers the held turn with the fake provider's edit `script` and waits for settlement.
+fn finish_turn_with(app: &Workbench, run: AgentRun, script: serde_json::Value) -> AgentRun {
+    let request = run.question_request.unwrap();
+    let draft = app
+        .read_agent_question_draft(&run.run_id, &request.request_id)
+        .unwrap();
     let draft = app
         .save_agent_question_draft(
             &run.run_id,
@@ -205,7 +243,7 @@ fn finish_turn(app: &Workbench, run: AgentRun, writes: &[(&str, &str)]) -> Agent
             draft.revision,
             vec![AgentAnswer {
                 question_id: QUESTION.into(),
-                answers: vec![json!({"write": write}).to_string()],
+                answers: vec![script.to_string()],
             }],
         )
         .unwrap();
@@ -557,13 +595,12 @@ fn a_turn_whose_change_cannot_be_recorded_says_so_on_its_run() {
     write(&other.join("a.md"), "a\n");
     let snapshot =
         take_snapshot(&root_of(&other), app.core.objects(), &Cancellation::new()).unwrap();
-    let baseline = TurnBaseline {
-        root: root_of(&fixture.root.join("spec")),
-        snapshot: Mutex::new(snapshot),
-        generation: AtomicU64::new(0),
-        incomplete: AtomicBool::new(false),
-        outside: Outside::Nothing,
-    };
+    let baseline = TurnBaseline::new(
+        root_of(&fixture.root.join("spec")),
+        snapshot,
+        Outside::Nothing,
+        Evidence::default(),
+    );
     assert!(record(&app.core, &run.run_id, &baseline).is_err());
     record_or_flag(&app.core, &run.run_id, &baseline);
 
@@ -724,7 +761,7 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
     let turns = InPlaceTurns::default();
     let objects = app.core.objects();
     std::thread::scope(|scope| {
-        let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+        let hold = acquire(&turns, "specification", "run");
         let taking = scope.spawn(|| {
             let (baseline, _) = hold
                 .snapshot_and_track(
@@ -736,10 +773,7 @@ fn a_write_while_the_snapshot_is_read_waits_for_it_and_stays_out_of_the_change()
                 .unwrap();
             (hold, baseline)
         });
-        while crate::execution::recover_lock(&turns.held)
-            .get("specification")
-            .is_none_or(Option::is_none)
-        {
+        while turns.tracked("specification").is_empty() {
             std::thread::yield_now();
         }
         let after = files::digest(b"peer\n");
@@ -783,7 +817,7 @@ fn a_write_beside_the_turn_keeps_what_peer_spec_wrote_when_the_agent_writes_over
     let root = root_of(&folder);
     let turns = InPlaceTurns::default();
     let objects = app.core.objects();
-    let hold = turns.acquire("specification", &|| Ok(())).unwrap();
+    let hold = acquire(&turns, "specification", "run");
     let (baseline, _) = hold
         .snapshot_and_track(
             root.clone(),
@@ -913,7 +947,7 @@ fn an_unsettled_in_place_turn_gets_its_turn_change_from_its_capture() {
     assert_eq!(again.proposal_id, change.proposal_id);
     assert_eq!(again.affected_paths, ["notes.md"]);
     let undone = app
-        .undo_turn_change(&change.proposal_id, &[], &UndoChoices::default())
+        .undo_turn_change(&change.proposal_id, &[], &restore("notes.md"))
         .unwrap();
     assert!(matches!(undone, TurnUndo::Undone { .. }));
     assert!(!fixture.root.join("spec/notes.md").exists());
@@ -928,13 +962,7 @@ fn baseline_now(app: &Workbench, fixture: &ProposalFixture, outside: Outside) ->
         ..root_of(&fixture.root.join("spec"))
     };
     let snapshot = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
-    TurnBaseline {
-        root,
-        snapshot: Mutex::new(snapshot),
-        generation: AtomicU64::new(0),
-        incomplete: AtomicBool::new(false),
-        outside,
-    }
+    TurnBaseline::new(root, snapshot, outside, Evidence::default())
 }
 
 fn canonical(path: &Path) -> std::path::PathBuf {
@@ -1094,4 +1122,773 @@ fn a_git_project_is_stamped_without_its_ignored_files() {
             ("untracked.md".to_owned(), OutsideChange::Added),
         ]
     );
+}
+
+fn discussion(app: &Workbench, fixture: &ProposalFixture) -> String {
+    let owner = crate::conversations::DiscussionOwner::specification(&fixture.specification_id);
+    let draft = app
+        .start_chat_draft(&owner, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, "Second", "Change something else")
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap()
+        .conversation_id
+}
+
+fn paths_of(app: &Workbench, run: &AgentRun) -> Vec<String> {
+    app.agent_run_proposal(&run.run_id)
+        .unwrap()
+        .map(|change| change.affected_paths)
+        .unwrap_or_default()
+}
+
+fn undo_with(
+    app: &Workbench,
+    run: &AgentRun,
+    paths: &[&str],
+    choices: &UndoChoices,
+) -> Result<TurnUndo, WorkbenchError> {
+    let change = app.agent_run_proposal(&run.run_id)?.unwrap();
+    let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+    app.undo_turn_change(&change.proposal_id, &paths, choices)
+}
+
+/// Undoes the whole change of `run` without a choice: the files it asks about, none when undone.
+fn undo(app: &Workbench, run: &AgentRun) -> Vec<String> {
+    asked(undo_with(app, run, &[], &UndoChoices::default()))
+}
+
+fn asked(outcome: Result<TurnUndo, WorkbenchError>) -> Vec<String> {
+    match outcome.unwrap() {
+        TurnUndo::Changed { files } => files,
+        TurnUndo::Undone { .. } | TurnUndo::Unchanged => Vec::new(),
+    }
+}
+
+fn restore(path: &str) -> UndoChoices {
+    UndoChoices {
+        keep_mine: Vec::new(),
+        restore: vec![path.into()],
+    }
+}
+
+fn keep(path: &str) -> UndoChoices {
+    UndoChoices {
+        keep_mine: vec![path.into()],
+        restore: Vec::new(),
+    }
+}
+
+fn reports(app: &Workbench, run: &AgentRun, path: &str) {
+    report(&app.core, &run.run_id, path, &FileEdits::paths([path])).unwrap();
+}
+
+/// The provider of the held `run` reports an edit of `path` and makes it, while the turn goes on.
+fn edit_meanwhile(
+    app: &Workbench,
+    fixture: &ProposalFixture,
+    run: &AgentRun,
+    path: &str,
+    text: &str,
+) {
+    reports(app, run, path);
+    write(&fixture.root.join("spec").join(path), text);
+}
+
+/// Two running edit turns, of two discussions.
+fn two_turns(app: &Workbench, fixture: &ProposalFixture) -> (AgentRun, AgentRun) {
+    let other = discussion(app, fixture);
+    let first = start_turn(app, fixture, AgentActionIntent::RequestEdit);
+    let second = start_turn_in(app, &other, AgentActionIntent::RequestEdit);
+    (first, second)
+}
+
+/// Whose a changed file is, by who reported it and what the turns that ended beside it recorded.
+#[test]
+fn a_verdict_is_certain_only_when_no_other_turn_can_have_changed_the_file() {
+    use Verdict::{Certain, Leave, Uncertain};
+    let entry = Entry {
+        relative_path: "a.md".into(),
+        kind: EntryKind::Modified,
+        before_digest: Some("before".into()),
+        after_digest: Some("now".into()),
+    };
+    let set = |paths: &[&str]| -> BTreeSet<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    };
+    let running = |paths: &[&str]| OtherTurn {
+        reported: set(paths),
+        recorded: None,
+    };
+    let ended = |paths: &[&str], recorded: Option<&str>| OtherTurn {
+        reported: set(paths),
+        recorded: Some(
+            recorded
+                .map(|after| ("a.md".to_owned(), Some(after.to_owned())))
+                .into_iter()
+                .collect(),
+        ),
+    };
+    let (mine, none): (&[&str], &[&str]) = (&["/spec/a.md"], &[]);
+    let other_file = &["/spec/b.md"];
+    for (own, others, expected) in [
+        (none, vec![], Certain),
+        (mine, vec![], Certain),
+        (
+            mine,
+            vec![running(other_file), ended(other_file, None)],
+            Certain,
+        ),
+        (mine, vec![running(mine)], Uncertain),
+        (mine, vec![ended(mine, Some("then"))], Uncertain),
+        (mine, vec![ended(mine, None)], Uncertain),
+        // Recorded though never reported: a command of the other turn wrote it.
+        (mine, vec![ended(none, Some("then"))], Uncertain),
+        (none, vec![running(none)], Uncertain),
+        (none, vec![ended(none, None)], Uncertain),
+        (none, vec![running(mine)], Leave),
+        (none, vec![running(&["/spec"])], Leave),
+        (none, vec![ended(mine, Some("then"))], Leave),
+        (none, vec![ended(none, Some("now"))], Leave),
+        (none, vec![ended(none, Some("then"))], Uncertain),
+        // The other turn did not record what it reported.
+        (none, vec![ended(mine, None)], Uncertain),
+        (none, vec![ended(mine, None), running(mine)], Leave),
+    ] {
+        let found = verdict(&set(own), &others, "/spec/a.md", &entry);
+        assert_eq!(found, expected, "{own:?} beside {}", others.len());
+    }
+}
+
+/// Separate sessions: both discussions' agents work before either ends, each change holds only its
+/// own files, and Undo waits for every turn and then keeps the other's change.
+#[test]
+fn two_discussions_of_one_specification_edit_at_the_same_time() {
+    let (fixture, app) = in_place_setup();
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &second, "rules.yaml", "enabled: true\n");
+    let first = finish_turn(&app, first, &[("README.md", "# First\n")]);
+    assert_eq!(paths_of(&app, &first), ["README.md"]);
+    assert_eq!(first.error, None);
+    let refused = undo_with(&app, &first, &[], &UndoChoices::default());
+    assert!(matches!(refused, Err(WorkbenchError::Conflict(_))));
+
+    let second = finish_turn(&app, second, &[("notes.md", "# Second\n")]);
+    assert_eq!(paths_of(&app, &second), ["notes.md", "rules.yaml"]);
+    assert_eq!(second.error, None);
+
+    assert!(undo(&app, &first).is_empty());
+    assert!(read(&fixture, "README.md").starts_with("# Original"));
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+    assert_eq!(read(&fixture, "notes.md"), "# Second\n");
+}
+
+/// A file both agents edited is in both changes, and Undo of either asks before it removes the
+/// other's text; the files that are certainly the turn's own need no question.
+#[test]
+fn undo_asks_about_a_file_two_turns_edited() {
+    let (fixture, app) = in_place_setup();
+    let original = read(&fixture, "README.md");
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &second, "README.md", "# Second\n");
+    let first = finish_turn(
+        &app,
+        first,
+        &[
+            ("README.md", "# Both\n"),
+            ("rules.yaml", "enabled: true\n"),
+            ("notes.md", "n\n"),
+        ],
+    );
+    let second = finish_turn(&app, second, &[]);
+    assert_eq!(
+        paths_of(&app, &first),
+        ["README.md", "notes.md", "rules.yaml"]
+    );
+    assert_eq!(paths_of(&app, &second), ["README.md"]);
+
+    assert_eq!(undo(&app, &first), ["README.md"]);
+    let one = |paths: &[&str]| undo_with(&app, &first, paths, &UndoChoices::default());
+    assert_eq!(asked(one(&["README.md"])), ["README.md"]);
+    assert_eq!(read(&fixture, "README.md"), "# Both\n");
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");
+    assert!(asked(one(&["notes.md"])).is_empty());
+
+    assert!(asked(undo_with(&app, &first, &[], &keep("README.md"))).is_empty());
+    assert_eq!(read(&fixture, "README.md"), "# Both\n");
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: false\n");
+    // Kept, so not undone: Undo again asks again.
+    assert_eq!(undo(&app, &first), ["README.md"]);
+    assert!(asked(undo_with(&app, &first, &[], &restore("README.md"))).is_empty());
+    assert_eq!(read(&fixture, "README.md"), original);
+}
+
+/// The person's edit in another program between two turns' starts: the later turn's change starts
+/// from its own snapshot, so its Undo brings that edit back.
+#[test]
+fn a_hand_edit_between_two_snapshots_survives_undo_of_the_later_turn() {
+    let (fixture, app) = in_place_setup();
+    let other = discussion(&app, &fixture);
+    let first = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
+    write(&fixture.root.join("spec/README.md"), "# Mine\n");
+    let second = start_turn_in(&app, &other, AgentActionIntent::RequestEdit);
+    let second = finish_turn(&app, second, &[("README.md", "# Second\n")]);
+    finish_turn(&app, first, &[]);
+    assert!(undo(&app, &second).is_empty());
+    assert_eq!(read(&fixture, "README.md"), "# Mine\n");
+}
+
+/// A command's write is reported by nobody: the turn that ends first records it as uncertain. It
+/// is not the other's too, unless that turn then edits it, whose Undo must not remove it unasked.
+#[test]
+fn an_unreported_write_is_uncertain_and_recorded_once() {
+    let (fixture, app) = in_place_setup();
+    let (first, second) = two_turns(&app, &fixture);
+    let script = json!({
+        "write": [{"path": "README.md", "text": "# First\n"}],
+        "unreported": [
+            {"path": "generated.md", "text": "generated\n"},
+            {"path": "rules.yaml", "text": "enabled: true\n"},
+        ],
+    });
+    let first = finish_turn_with(&app, first, script);
+    let second = finish_turn(&app, second, &[("rules.yaml", "enabled: maybe\n")]);
+    assert_eq!(
+        paths_of(&app, &first),
+        ["README.md", "generated.md", "rules.yaml"]
+    );
+    assert_eq!(paths_of(&app, &second), ["rules.yaml"]);
+    assert_eq!(undo(&app, &first), ["generated.md", "rules.yaml"]);
+    assert_eq!(undo(&app, &second), ["rules.yaml"]);
+
+    // An answer that reported no edit takes no part, so nothing is uncertain beside it.
+    let answering = start_turn(&app, &fixture, AgentActionIntent::Answer);
+    let other = discussion(&app, &fixture);
+    let editing = start_turn_in(&app, &other, AgentActionIntent::RequestEdit);
+    let script = json!({"unreported": [{"path": "generated.md", "text": "again\n"}]});
+    let editing = finish_turn_with(&app, editing, script);
+    finish_turn(&app, answering, &[]);
+    assert!(undo(&app, &editing).is_empty());
+    assert_eq!(read(&fixture, "generated.md"), "generated\n");
+}
+
+/// An answer-only turn that edits all the same records nothing: its file is in the edit turn's
+/// change, as uncertain, whether the answer still runs or has ended.
+#[test]
+fn a_file_an_answer_turn_edited_is_uncertain_in_the_edit_turn() {
+    for answer_ends_first in [false, true] {
+        let (fixture, app) = in_place_setup();
+        let other = discussion(&app, &fixture);
+        let editing = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
+        let answering = start_turn_in(&app, &other, AgentActionIntent::Answer);
+        edit_meanwhile(&app, &fixture, &answering, "notes.md", "# Answer\n");
+        edit_meanwhile(&app, &fixture, &answering, "rules.yaml", "enabled: true\n");
+        let writes = [
+            ("README.md", "# Edit\n"),
+            ("rules.yaml", "enabled: maybe\n"),
+        ];
+        let editing = if answer_ends_first {
+            finish_turn(&app, answering, &[]);
+            finish_turn(&app, editing, &writes)
+        } else {
+            let editing = finish_turn(&app, editing, &writes);
+            finish_turn(&app, answering, &[]);
+            editing
+        };
+        assert_eq!(
+            paths_of(&app, &editing),
+            ["README.md", "notes.md", "rules.yaml"]
+        );
+        assert_eq!(undo(&app, &editing), ["notes.md", "rules.yaml"]);
+        assert_eq!(read(&fixture, "notes.md"), "# Answer\n");
+    }
+}
+
+/// A file left to the turn that reported it is in that turn's change, as uncertain, also when its
+/// edit was then declined.
+#[test]
+fn an_edit_declined_after_the_other_turn_ended_leaves_its_file_uncertain() {
+    let (fixture, app) = in_place_setup();
+    let (first, second) = two_turns(&app, &fixture);
+    reports(&app, &second, "README.md");
+    let script = json!({"unreported": [{"path": "README.md", "text": "# By a command\n"}]});
+    let first = finish_turn_with(&app, first, script);
+    assert!(app.agent_run_proposal(&first.run_id).unwrap().is_none());
+    report(
+        &app.core,
+        &second.run_id,
+        "README.md",
+        &FileEdits::NotWritten,
+    )
+    .unwrap();
+    let second = finish_turn(&app, second, &[]);
+    assert_eq!(paths_of(&app, &second), ["README.md"]);
+    assert_eq!(undo(&app, &second), ["README.md"]);
+}
+
+#[test]
+fn an_edit_reverted_before_the_end_does_not_make_the_file_another_turns() {
+    let (fixture, app) = in_place_setup();
+    let original = read(&fixture, "README.md");
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &second, "README.md", "# Tried\n");
+    write(&fixture.root.join("spec/README.md"), &original);
+    let second = finish_turn(&app, second, &[]);
+    assert!(app.agent_run_proposal(&second.run_id).unwrap().is_none());
+    let script = json!({"unreported": [{"path": "README.md", "text": "# By a command\n"}]});
+    let first = finish_turn_with(&app, first, script);
+    assert_eq!(undo(&app, &first), ["README.md"]);
+}
+
+/// What a turn could not record (a change too large, a failed recording) is not taken for
+/// recorded: the turn beside it has the file, as uncertain.
+#[test]
+fn a_file_the_other_turn_could_not_record_is_uncertain() {
+    let (fixture, app) = in_place_setup();
+    let (first, second) = two_turns(&app, &fixture);
+    let many = fixture.root.join("spec/many");
+    edit_meanwhile(&app, &fixture, &second, "README.md", "# Second\n");
+    for index in 0..=PROPOSAL_ENTRY_LIMIT {
+        write(&many.join(format!("{index}.txt")), "x");
+    }
+    let second = finish_turn(&app, second, &[]);
+    assert!(second.error.unwrap().contains("too large to record"));
+    std::fs::remove_dir_all(&many).unwrap();
+    let first = finish_turn(&app, first, &[]);
+    assert_eq!(paths_of(&app, &first), ["README.md"]);
+    assert_eq!(undo(&app, &first), ["README.md"]);
+
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &second, "rules.yaml", "enabled: true\n");
+    // As the turn's hold does when its recording failed.
+    let turns = app.core.in_place_turns();
+    turns.finish(&fixture.specification_id, &second.run_id, Recorded::new());
+    let first = finish_turn(&app, first, &[]);
+    assert_eq!(undo(&app, &first), ["rules.yaml"]);
+}
+
+/// A turn stopped while its snapshot was read has no part of the files as "absent" before.
+#[test]
+fn a_cancelled_snapshot_does_not_change_the_other_turns_change() {
+    let (fixture, app) = in_place_setup();
+    let original = read(&fixture, "README.md");
+    let first = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
+    let turns = app.core.in_place_turns();
+    let stopped = acquire(turns, &fixture.specification_id, "stopped");
+    let cancelled = Cancellation::new();
+    cancelled.cancel();
+    let root = root_of(&fixture.root.join("spec"));
+    assert!(
+        stopped
+            .snapshot_and_track(root, Outside::Nothing, app.core.objects(), &cancelled)
+            .is_err()
+    );
+    let first = finish_turn(&app, first, &[("README.md", "# First\n")]);
+    drop(stopped);
+    assert!(undo(&app, &first).is_empty());
+    assert_eq!(read(&fixture, "README.md"), original);
+}
+
+/// A command moves the file the other agent edited: its new name holds the text of both, so
+/// nothing removes it unasked.
+#[test]
+fn a_shell_move_of_a_file_the_other_turn_edited_keeps_its_text() {
+    let (fixture, app) = in_place_setup();
+    let original = read(&fixture, "README.md");
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &first, "README.md", "# First\n");
+    let spec = fixture.root.join("spec");
+    std::fs::rename(spec.join("README.md"), spec.join("moved.md")).unwrap();
+    let second = finish_turn(&app, second, &[]);
+    let first = finish_turn(&app, first, &[]);
+    assert_eq!(paths_of(&app, &second), ["moved.md"]);
+    assert_eq!(paths_of(&app, &first), ["README.md"]);
+    assert!(undo(&app, &first).is_empty());
+    assert_eq!(read(&fixture, "README.md"), original);
+    assert_eq!(undo(&app, &second), ["moved.md"]);
+    assert_eq!(read(&fixture, "moved.md"), "# First\n");
+}
+
+/// Puts the ended `run` back among the running turns, with `outside` stamped now.
+fn rejoin<'a>(
+    app: &'a Workbench,
+    fixture: &ProposalFixture,
+    run: &AgentRun,
+    outside: Outside,
+) -> (InPlaceHold<'a>, Arc<TurnBaseline>) {
+    let hold = acquire(
+        app.core.in_place_turns(),
+        &fixture.specification_id,
+        &run.run_id,
+    );
+    let root = SpecificationRoot {
+        specification_id: fixture.specification_id.clone(),
+        ..root_of(&fixture.root.join("spec"))
+    };
+    let (baseline, _) = hold
+        .snapshot_and_track(root, outside, app.core.objects(), &Cancellation::new())
+        .unwrap();
+    (hold, baseline)
+}
+
+/// A file outside the specification that only the other turn reported is not listed as this
+/// turn's, whether that turn still runs or has ended.
+#[test]
+fn outside_files_of_a_concurrent_turn_are_not_listed() {
+    let (fixture, app) = in_place_setup();
+    let other = discussion(&app, &fixture);
+    let first = edit_turn(&app, &fixture, &[]);
+    let second = start_turn_in(&app, &other, AgentActionIntent::RequestEdit);
+    let second = finish_turn(&app, second, &[]);
+    write(&fixture.root.join("src/shared.rs"), "// before\n");
+    let stamped = || {
+        let scope = OutsideScope::of(
+            &canonical(&fixture.root),
+            &canonical(&fixture.root.join("spec")),
+        );
+        Outside::before_turn(scope, app.core.directory(), &Cancellation::new()).unwrap()
+    };
+    let (_first_hold, first_baseline) = rejoin(&app, &fixture, &first, stamped());
+    let (_second_hold, second_baseline) = rejoin(&app, &fixture, &second, stamped());
+    for (run, path) in [(&first, "first.rs"), (&second, "second.rs")] {
+        let file = fixture.root.join("src").join(path);
+        let edits = FileEdits::paths([file.to_str().unwrap()]);
+        report(&app.core, &run.run_id, path, &edits).unwrap();
+        write(&file, "// new\n");
+    }
+    write(&fixture.root.join("src/shared.rs"), "// by a command\n");
+    record(&app.core, &first.run_id, &first_baseline).unwrap();
+    record(&app.core, &second.run_id, &second_baseline).unwrap();
+    for (run, own) in [(&first, "src/first.rs"), (&second, "src/second.rs")] {
+        let run = app.agent_run(&run.run_id).unwrap();
+        let listed: Vec<_> = run
+            .excluded_files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(listed, [own, "src/shared.rs"]);
+    }
+}
+
+/// Leaves `run` as the app leaves it when it stops while the turn runs.
+fn interrupt(app: &Workbench, run: &AgentRun) {
+    let state = app.writer().unwrap();
+    let db = &state.store.connection;
+    let mut stored = persistence::load(db, &run.run_id).unwrap().unwrap();
+    stored.status = AgentRunStatus::Interrupted;
+    persistence::save(db, &stored).unwrap();
+}
+
+/// One agent moves the file the other edited: the new file holds the other's text too, so Undo asks
+/// about it like about the old one.
+#[test]
+fn a_reported_move_of_a_file_the_other_turn_edited_is_uncertain_at_both_names() {
+    let (fixture, app) = in_place_setup();
+    let (first, second) = two_turns(&app, &fixture);
+    edit_meanwhile(&app, &fixture, &first, "README.md", "# First\n");
+    let script = json!({"rename": [["README.md", "moved.md"]]});
+    let second = finish_turn_with(&app, second, script);
+    finish_turn(&app, first, &[]);
+    assert_eq!(undo(&app, &second), ["README.md", "moved.md"]);
+    assert_eq!(read(&fixture, "moved.md"), "# First\n");
+}
+
+/// Choices that leave nothing to change end the Undo quietly; without a choice it stays refused.
+#[test]
+fn an_undo_whose_choices_leave_nothing_to_change_succeeds() {
+    let (fixture, app) = in_place_setup();
+    let original = read(&fixture, "README.md");
+    let run = edit_turn(&app, &fixture, &[("README.md", "# Agent\n")]);
+    let spec = fixture.root.join("spec");
+    write(&spec.join("README.md"), "# Mine\n");
+    let kept = undo_with(&app, &run, &[], &keep("README.md")).unwrap();
+    assert!(matches!(kept, TurnUndo::Unchanged));
+    assert_eq!(read(&fixture, "README.md"), "# Mine\n");
+    write(&spec.join("README.md"), &original);
+    let restored = undo_with(&app, &run, &[], &restore("README.md")).unwrap();
+    assert!(matches!(restored, TurnUndo::Unchanged));
+
+    write(&spec.join("README.md"), "# Agent\n");
+    assert!(undo(&app, &run).is_empty());
+    let again = undo_with(&app, &run, &[], &UndoChoices::default());
+    assert!(matches!(again, Err(WorkbenchError::Conflict(_))));
+}
+
+/// The app stopped during a turn in which the person saved a file in it: the capture does not hold
+/// that save, so Undo of the recovered change asks about it. What the turn reported is certain. A
+/// turn that settled after it was listed is not recorded again.
+#[test]
+fn a_recovered_turn_is_certain_only_of_what_it_reported() {
+    let (fixture, app) = in_place_setup();
+    let run = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
+    let rules = b"enabled: false\n";
+    crate::own_changes::write_own_change(
+        &app.core,
+        &fixture.specification_id,
+        "rules.yaml",
+        &files::digest(rules),
+        b"enabled: mine\n",
+        crate::own_changes::OwnChangeRecord {
+            kind: crate::own_changes::OwnChangeKind::OwnChange,
+            summary: "Mine".into(),
+            undoes: None,
+        },
+    )
+    .unwrap();
+    edit_meanwhile(&app, &fixture, &run, "notes.md", "# Agent\n");
+    // The held turn's own worker must not record: the app stopped with it.
+    crate::execution::recover_lock(&app.core.in_place_turns().held).clear();
+    interrupt(&app, &run);
+    assert!(interrupted_turn(&app.core, &run.run_id).unwrap().is_some());
+    record_unsettled(&app.core);
+    assert!(interrupted_turn(&app.core, &run.run_id).unwrap().is_none());
+    assert_eq!(paths_of(&app, &run), ["notes.md", "rules.yaml"]);
+    assert_eq!(undo(&app, &run), ["rules.yaml"]);
+    assert!(asked(undo_with(&app, &run, &[], &keep("rules.yaml"))).is_empty());
+    assert_eq!(read(&fixture, "rules.yaml"), "enabled: mine\n");
+    assert!(!fixture.root.join("spec/notes.md").exists());
+}
+
+/// The app stopped while two turns ran, after a third had recorded its change beside them. Their
+/// steps are labelled as Codex (a moved file by its old name), OpenCode (the tool and its path)
+/// and ACP (a title) label them, so only the kept reports say whose a file is.
+#[test]
+fn overlapping_interrupted_turns_are_recovered_by_their_kept_reports() {
+    let (fixture, app) = in_place_setup();
+    let conversations = [
+        fixture.conversation_id.clone(),
+        discussion(&app, &fixture),
+        discussion(&app, &fixture),
+    ];
+    let [first, second, ended] =
+        conversations.map(|id| start_turn_in(&app, &id, AgentActionIntent::RequestEdit));
+    let step = |run: &AgentRun, id: &str, label: &str, edits| {
+        let update = StepUpdate {
+            kind: RunWorkStepKind::FileEdit,
+            subagents: None,
+            edits,
+            ..StepUpdate::subagent(id, label, None, true)
+        };
+        let mut steps = work_steps::begin(&app.core, &run.run_id).unwrap();
+        steps.record(&app.core, &run.run_id, vec![update]).unwrap();
+    };
+    let spec = fixture.root.join("spec");
+    let paths = |paths: &[&str]| FileEdits::paths(paths.iter().copied());
+    step(
+        &first,
+        "patch:0",
+        "rules.yaml",
+        paths(&["rules.yaml", "moved.yaml"]),
+    );
+    std::fs::rename(spec.join("rules.yaml"), spec.join("moved.yaml")).unwrap();
+    step(&first, "declined", "README.md", paths(&["README.md"]));
+    step(&first, "declined", "README.md", FileEdits::NotWritten);
+    step(&second, "call", "edit second.md", paths(&["second.md"]));
+    write(&spec.join("second.md"), "second\n");
+    step(&second, "acp", "Edit the notes", paths(&["notes.md"]));
+    write(&spec.join("notes.md"), "notes\n");
+    write(&spec.join("generated.md"), "generated\n");
+    let ended = finish_turn(&app, ended, &[("README.md", "# Ended\n")]);
+    // What a command wrote went into the change of the turn that ended.
+    assert_eq!(paths_of(&app, &ended), ["README.md", "generated.md"]);
+    write(&spec.join("later.md"), "later\n");
+
+    // The held turns' own workers must not record: the app stopped with them.
+    let turns = app.core.in_place_turns();
+    crate::execution::recover_lock(&turns.held).clear();
+    interrupt(&app, &first);
+    interrupt(&app, &second);
+    record_unsettled(&app.core);
+    assert_eq!(
+        paths_of(&app, &first),
+        ["later.md", "moved.yaml", "rules.yaml"]
+    );
+    assert_eq!(paths_of(&app, &second), ["notes.md", "second.md"]);
+    turns.require_free(&fixture.specification_id).unwrap();
+    assert_eq!(undo(&app, &first), ["later.md"]);
+    assert!(undo(&app, &second).is_empty());
+    assert_eq!(read(&fixture, "README.md"), "# Ended\n");
+}
+
+/// Turns that end at once and PeerSpec's own writes beside them take the same locks.
+#[test]
+fn simultaneous_recordings_and_own_writes_do_not_deadlock() {
+    let (fixture, app) = in_place_setup();
+    let mut runs = vec![edit_turn(&app, &fixture, &[])];
+    for _ in 0..3 {
+        let other = discussion(&app, &fixture);
+        let run = start_turn_in(&app, &other, AgentActionIntent::RequestEdit);
+        runs.push(finish_turn(&app, run, &[]));
+    }
+    let app = Arc::new(app);
+    let (done, finished) = std::sync::mpsc::channel();
+    let turns: Vec<_> = runs
+        .iter()
+        .enumerate()
+        .map(|(index, run)| {
+            let (hold, baseline) = rejoin(&app, &fixture, run, Outside::Nothing);
+            // The recording releases the turn; the hold cannot follow it to its thread.
+            std::mem::forget(hold);
+            let path = format!("turn-{index}.md");
+            edit_meanwhile(&app, &fixture, run, &path, "text\n");
+            (run.run_id.clone(), baseline)
+        })
+        .collect();
+    for (run_id, baseline) in turns {
+        let (app, done) = (app.clone(), done.clone());
+        std::thread::spawn(move || {
+            record(&app.core, &run_id, &baseline).unwrap();
+            done.send(()).unwrap();
+        });
+    }
+    let (writer, specification) = (app.clone(), fixture.specification_id.clone());
+    std::thread::spawn(move || {
+        let mut text = b"enabled: false\n".to_vec();
+        for index in 0..5 {
+            let next = format!("count: {index}\n").into_bytes();
+            crate::own_changes::write_own_change(
+                &writer.core,
+                &specification,
+                "rules.yaml",
+                &files::digest(&text),
+                &next,
+                crate::own_changes::OwnChangeRecord {
+                    kind: crate::own_changes::OwnChangeKind::OwnChange,
+                    summary: "Mine".into(),
+                    undoes: None,
+                },
+            )
+            .unwrap();
+            text = next;
+        }
+        done.send(()).unwrap();
+    });
+    for _ in 0..runs.len() + 1 {
+        finished
+            .recv_timeout(Duration::from_secs(60))
+            .expect("a recording or a write is stuck");
+    }
+    for (index, run) in runs.iter().enumerate() {
+        assert_eq!(paths_of(&app, run), [format!("turn-{index}.md")]);
+        assert!(undo(&app, run).is_empty());
+    }
+}
+
+/// Edits in order: the queue, not this module, keeps the second edit waiting until the first
+/// turn's change is recorded.
+#[test]
+fn ordered_sessions_still_edit_one_after_another() {
+    use crate::agent::scheduling::EditingMode;
+    let (fixture, app) = in_place_setup();
+    let other = discussion(&app, &fixture);
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    app.select_editing_mode(
+        &fixture.specification_id,
+        EditingMode::SequentialSessions,
+        activity.revision,
+    )
+    .unwrap();
+    let enqueue = |conversation: &str| {
+        let message = app.latest_human_message(conversation).unwrap().unwrap();
+        app.enqueue_editing_action(
+            conversation,
+            &uuid::Uuid::new_v4().to_string(),
+            app.read_conversation(conversation).unwrap().message_version,
+            &message.id,
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    let waits = |run: &AgentRun| run.status == AgentRunStatus::WaitingForAnswers;
+    let first = enqueue(&fixture.conversation_id);
+    let second = enqueue(&other);
+    let first = await_run(&app, &first.run_id, waits);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        app.agent_run(&second.run_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+    let script = json!({
+        "write": [{"path": "README.md", "text": "# First\n"}],
+        "unreported": [{"path": "generated.md", "text": "generated\n"}],
+    });
+    let first = finish_turn_with(&app, first, script);
+    let second = await_run(&app, &second.run_id, waits);
+    let second = finish_turn(&app, second, &[("README.md", "# Second\n")]);
+    assert_eq!(paths_of(&app, &first), ["README.md", "generated.md"]);
+    assert_eq!(paths_of(&app, &second), ["README.md"]);
+    assert_eq!((first.error, second.error), (None, None));
+}
+
+/// Reported paths are whole and comparable: past the retained steps and the label's bound, in any
+/// spelling of the folder, for a folder's files, and not once the edit is known to have failed.
+#[test]
+fn reported_edits_are_exact() {
+    let (fixture, app) = in_place_setup();
+    let run = start_turn(&app, &fixture, AgentActionIntent::RequestEdit);
+    let long = format!("{}/{}.md", "folder".repeat(20), "name".repeat(50));
+    let edit = |id: String, edits| StepUpdate {
+        kind: RunWorkStepKind::FileEdit,
+        subagents: None,
+        edits,
+        ..StepUpdate::subagent(&id, "edit", None, true)
+    };
+    let mut steps = work_steps::begin(&app.core, &run.run_id).unwrap();
+    let mut updates: Vec<_> = (0..work_steps::STEP_LIMIT + 10)
+        .map(|index| edit(index.to_string(), FileEdits::None))
+        .collect();
+    updates.push(edit("long".into(), FileEdits::paths([long.as_str()])));
+    let inside = fixture.root.join("spec/./moved/../moved");
+    let folder = edit(
+        "folder".into(),
+        FileEdits::paths([inside.to_str().unwrap()]),
+    );
+    updates.push(folder.of("an unannounced subagent"));
+    updates.push(edit("failed".into(), FileEdits::paths(["README.md"])));
+    updates.push(edit("failed".into(), FileEdits::ended(true)));
+    steps.record(&app.core, &run.run_id, updates).unwrap();
+
+    let (_, baseline) = app
+        .core
+        .in_place_turns()
+        .tracked(&fixture.specification_id)
+        .remove(0);
+    let reported = baseline.reported();
+    let root = canonical(&fixture.root.join("spec"));
+    let reports = |path: &str| names(&reported, &path_key(&root, Path::new(path)));
+    assert!(reports(&long));
+    assert!(reports("Moved/File.md"));
+    assert!(!reports("moved.md"));
+    assert!(!reports("README.md"));
+    finish_turn(&app, run, &[]);
+}
+
+/// Another agent writes while the snapshot is read: the file is read again, not left out.
+#[test]
+fn a_file_that_changes_while_it_is_read_stays_in_the_snapshot() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let folder = fixture.root.join("work");
+    let file = folder.join("busy.md");
+    write(&file, vec![b'x'; 16 * 1024 * 1024]);
+    let root = root_of(&folder);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            use std::io::Write;
+            let mut open = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&file)
+                .unwrap();
+            for _ in 0..20 {
+                open.write_all(b"y").unwrap();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let snapshot = take_snapshot(&root, app.core.objects(), &Cancellation::new()).unwrap();
+        assert_eq!(snapshot.start.skipped, []);
+        assert_eq!(snapshot.files.len(), 1);
+    });
 }

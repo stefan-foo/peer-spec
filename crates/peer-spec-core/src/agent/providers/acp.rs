@@ -14,7 +14,7 @@
 //! (runner, steering, approvals, questions, continuity, persistence). Nothing here names a
 //! provider.
 pub(super) mod client;
-pub(super) mod file_authority;
+pub(in crate::agent) mod file_authority;
 pub(super) mod turn;
 
 #[cfg(test)]
