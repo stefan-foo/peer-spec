@@ -10,6 +10,7 @@ import { installInputModality } from "../theme/inputModality";
 import { applyPlatform } from "../theme/platform";
 import { App } from "./App";
 import { StartupGate } from "./StartupGate";
+import { WindowFailureBoundary } from "./WindowFailureBoundary";
 import { windowRouteFrom } from "./windowRoute";
 
 // The per-OS conventions (font, focus ring) apply before the first render.
@@ -26,10 +27,12 @@ if (container === null) {
 const route = windowRouteFrom(window.location.search);
 createRoot(container).render(
   <StrictMode>
-    {route.kind === "discussion" ? (
-      <DiscussionWindow conversationId={route.conversationId} />
-    ) : (
-      <StartupGate>{(appearance) => <App appearance={appearance} />}</StartupGate>
-    )}
+    <WindowFailureBoundary main={route.kind !== "discussion"}>
+      {route.kind === "discussion" ? (
+        <DiscussionWindow conversationId={route.conversationId} />
+      ) : (
+        <StartupGate>{(appearance) => <App appearance={appearance} />}</StartupGate>
+      )}
+    </WindowFailureBoundary>
   </StrictMode>,
 );

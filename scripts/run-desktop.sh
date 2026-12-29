@@ -58,7 +58,10 @@ python3 scripts/release-inventory.py verify-renderer
 if "$skip_frontend"; then
   test -f desktop/dist/index.html || { printf 'No built frontend; run without --skip-frontend first.\n' >&2; exit 2; }
 else
+  # Without the earlier build, an npm that does nothing cannot pass it off as a new one.
+  rm -rf desktop/dist
   (cd desktop && npm ci --ignore-scripts --no-fund --no-audit && npm run build)
+  test -f desktop/dist/index.html || { printf 'The frontend build left no desktop/dist; check %s.\n' "$(command -v npm)" >&2; exit 2; }
 fi
 
 target=aarch64-apple-darwin

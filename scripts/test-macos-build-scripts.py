@@ -166,6 +166,22 @@ printf x >> "$CALLS"
         self.assertEqual(self.run_script('prepare-sqlite.sh').returncode, 0)
         self.assertEqual(self.calls.read_text(), 'xx')
 
+    def test_a_frontend_build_that_does_nothing_never_packages_the_earlier_one(self):
+        self.copy_script('run-desktop.sh')
+        self.cargo_stub()
+        for name in ('dependency-gate.py', 'release-inventory.py'):
+            (self.root / 'scripts' / name).write_text('')
+        self.executable('uname', '#!/bin/bash\ntest "$1" = -s && echo Darwin || echo arm64\n')
+        self.environment['NODE_BIN'] = str(self.executable('node', '#!/bin/bash\n'))
+        self.executable('npm', '')
+        earlier = self.root / 'desktop/dist/index.html'
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text('earlier build')
+        result = self.run_script('run-desktop.sh', '--build-only')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('left no desktop/dist', result.stderr)
+        self.assertFalse(self.calls.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

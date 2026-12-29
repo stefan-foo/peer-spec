@@ -36,23 +36,26 @@ export function requestQuitFlow(purpose: QuitPurpose): void {
 export function QuitFlowDialogs() {
   const composers = useComposerRegistry();
   const questions = useQuestionRegistry();
+  const prepareDrafts = useCallback(async () => {
+    const [composed, answered] = await Promise.all([composers.prepareToQuit(), questions.prepareToQuit()]);
+    return composed && answered;
+  }, [composers, questions]);
+  return <QuitDialogs prepareDrafts={prepareDrafts} />;
+}
+
+/** The quit flow with its dialogs; `prepareDrafts` saves open drafts and says whether all were saved. */
+export function QuitDialogs({ prepareDrafts }: { prepareDrafts: () => Promise<boolean> }) {
   const flow = useMemo(
     () =>
       new QuitFlow({
         prepareShutdown,
         stopAllAgents,
-        prepareDrafts: async () => {
-          const [composed, answered] = await Promise.all([
-            composers.prepareToQuit(),
-            questions.prepareToQuit(),
-          ]);
-          return composed && answered;
-        },
+        prepareDrafts,
         releaseAndQuit,
         installUpdate,
         quitNow: quitApplication,
       }),
-    [composers, questions],
+    [prepareDrafts],
   );
   const stage = useSyncExternalStore(flow.subscribe, flow.getSnapshot);
   const request = useCallback(() => {
