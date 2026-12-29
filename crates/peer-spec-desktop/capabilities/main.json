@@ -227,6 +227,7 @@
     "allow-update-draft-excerpt-reply-note",
     "allow-remove-draft-excerpt-reply",
     "allow-start-side-chat-draft",
+    "allow-fork-discussion",
     "allow-read-attachment-bytes",
     "allow-open-attachment",
     "allow-configure-agent",
