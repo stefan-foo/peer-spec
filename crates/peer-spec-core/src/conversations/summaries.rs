@@ -227,6 +227,8 @@ pub struct DiscussionPreview {
     pub author: Actor,
     /// Who wrote it, or whose agent did.
     pub person: crate::people::PersonRef,
+    /// The discussion's second agent wrote it, or was sent it.
+    pub second_agent: bool,
     pub text: String,
 }
 
@@ -574,6 +576,8 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 pv.actor AS side_chat_parent_author,pp.id AS side_chat_parent_person_id,
                 pp.label AS side_chat_parent_person_label,pp.is_self AS side_chat_parent_person_is_self,
                 pp.pin AS side_chat_parent_person_pin,
+                m.companion_id IS NOT NULL AS preview_second_agent,
+                pm.companion_id IS NOT NULL AS side_chat_parent_second_agent,
                 EXISTS(SELECT 1 FROM discussion_forks WHERE conversation_id=c.id) AS is_fork
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN side_chats sc ON sc.conversation_id=c.id
@@ -610,6 +614,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
                 is_self: row.get("preview_person_is_self")?,
                 pin: row.get("preview_person_pin")?,
             },
+            second_agent: row.get("preview_second_agent")?,
             text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
         }),
         _ => None,
@@ -664,6 +669,7 @@ fn side_chat_parent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<super::S
                     is_self: row.get("side_chat_parent_person_is_self")?,
                     pin: row.get("side_chat_parent_person_pin")?,
                 },
+                second_agent: row.get("side_chat_parent_second_agent")?,
             }),
             None => None,
         },

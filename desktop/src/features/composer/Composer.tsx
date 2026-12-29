@@ -49,7 +49,7 @@ import {
   discussionTurnRunId,
   stoppableRunId,
 } from "./composerAdvice";
-import { personColor, personColorOf } from "../collaboration/personColor";
+import { personColor, personColorOf, secondAgentColor } from "../collaboration/personColor";
 import { useOwnKeyPin } from "../collaboration/useSharing";
 import {
   type Addressed,
@@ -168,9 +168,11 @@ export function Composer({
   const tint =
     snapshot.to.kind === "own_agent"
       ? personColor(ownPin ?? "self")
-      : toOwner === null
-        ? null
-        : personColorOf(toOwner, ownPin);
+      : snapshot.to.kind === "second_agent"
+        ? secondAgentColor(ownPin)
+        : toOwner === null
+          ? null
+          : personColorOf(toOwner, ownPin);
   const activeRunId = snapshot.activeRunId;
   const turnRunId = discussionTurnRunId(snapshot);
   // The ask your agent is answering beside the discussion's turn; its end changes what Send does.
@@ -241,6 +243,8 @@ export function Composer({
   // The send button is Stop while the turn or the second agent runs (or `/compact` compacts) and nothing is written or attached.
   const compacting = snapshot.compactionOperation !== null;
   const stoppableRun = stoppableRunId(snapshot);
+  const stopsSecond =
+    !compacting && secondName !== null && stoppableRun !== null && stoppableRun === second?.working_run_id;
   const stoppable = stoppableRun !== null || compacting;
   const stopsTurn = stoppable && !hasContent(snapshot);
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
@@ -754,7 +758,7 @@ export function Composer({
                   to={snapshot.to}
                   name={toName}
                   choices={choices}
-                  tint={audience === "Shared" ? tint : null}
+                  tint={audience === "Shared" || snapshot.to.kind === "second_agent" ? tint : null}
                   answerOnly={snapshot.answerOnly}
                   disabled={modeLocked}
                   onChoose={(to) => {
@@ -771,7 +775,7 @@ export function Composer({
                 <IconButton
                   variant="prominent"
                   size="small"
-                  label={stopping ? "Stopping…" : "Stop"}
+                  label={stopping ? "Stopping…" : stopsSecond ? `Stop ${secondName}` : "Stop"}
                   {...(stopping ? {} : { shortcut: "Esc" })}
                   icon={<span className="agent-stop-glyph" aria-hidden="true" />}
                   disabled={stopping}

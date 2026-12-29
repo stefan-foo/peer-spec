@@ -442,6 +442,7 @@ fn discussion_inputs_round_trip() {
                         is_self: true,
                         pin: None,
                     },
+                    second_agent: false,
                     text: "Done".into(),
                 }),
                 starter: Some(crate::people::PersonRef {
@@ -474,7 +475,8 @@ fn discussion_inputs_round_trip() {
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}},
-                "person": {"id": "self", "label": "", "is_self": true, "pin": null}, "text": "Done"},
+                "person": {"id": "self", "label": "", "is_self": true, "pin": null},
+                "second_agent": false, "text": "Done"},
             "starter": {"id": "p1", "label": "Ana", "is_self": false, "pin": "a".repeat(64)},
             "attention": "RunFailed", "group": "NeedsInput",
             "design_request": {"places": 3, "whole_design": false, "state": "Ready"},

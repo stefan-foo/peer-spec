@@ -222,6 +222,8 @@ pub struct CompanionState {
     pub providers: Vec<ProviderKind>,
     /// Its run in progress: it reads the latest answer, or answers a message sent to it.
     pub working_run_id: Option<String>,
+    /// Whether that run answers the person, rather than reads.
+    pub answering: bool,
     /// The newest failure to show: the second agent's latest answer to the person, its latest
     /// reading, or the main agent's failed automatic answer while the discussion shows it. Dismissed
     /// as any failed run ([`Workbench::dismiss_run_failure`]).
@@ -262,19 +264,21 @@ pub(crate) fn state(
             may_add,
             providers,
             working_run_id: None,
+            answering: false,
             failed_run: None,
             can_continue: false,
         });
     };
-    let run = |sql: &str| {
-        connection
-            .query_row(sql, [&companion.id], |row| row.get::<_, String>(0))
-            .optional()
-    };
-    let working_run_id = run(&format!(
-        "SELECT r.id FROM agent_runs r JOIN companion_runs q ON q.run_id=r.id
-         WHERE q.companion_id=?1 AND {ACTIVE_RUN} ORDER BY r.ordinal DESC LIMIT 1"
-    ))?;
+    let working: Option<(String, bool)> = connection
+        .query_row(
+            &format!(
+                "SELECT r.id,q.kind='reply' FROM agent_runs r JOIN companion_runs q ON q.run_id=r.id
+                 WHERE q.companion_id=?1 AND {ACTIVE_RUN} ORDER BY r.ordinal DESC LIMIT 1"
+            ),
+            [&companion.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
     let failed_run = connection
         .query_row(
             // Its answer to the person fails until it answers the person again; what nobody asked for
@@ -304,7 +308,7 @@ pub(crate) fn state(
         .optional()?;
     Ok(CompanionState {
         can_continue: may_add
-            && working_run_id.is_none()
+            && working.is_none()
             && !asks::turn_reserved(connection, conversation_id)?
             && companion.state == ExchangeState::Paused,
         companion: Some(InlineChatDefaults {
@@ -313,7 +317,8 @@ pub(crate) fn state(
         }),
         may_add,
         providers,
-        working_run_id,
+        answering: working.as_ref().is_some_and(|(_, answers)| *answers),
+        working_run_id: working.map(|(run_id, _)| run_id),
         failed_run,
     })
 }

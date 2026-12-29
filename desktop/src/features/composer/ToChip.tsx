@@ -81,6 +81,7 @@ export function ToChip({
         type="button"
         className="composer-chip composer-to-chip"
         data-tinted={tint === null ? undefined : true}
+        data-second={to.kind === "second_agent" || undefined}
         style={style}
         aria-haspopup="menu"
         aria-expanded={open}

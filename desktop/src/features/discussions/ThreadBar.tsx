@@ -26,9 +26,9 @@ export interface SideChatBar {
 
 /**
  * The one-line bar of a thread (proposal section 6.2): Back (while the list is not beside it), the
- * title, the `participants` of a shared discussion, the `actions` such as Archive, the thread's
- * `menu` and, at the right end after a divider, the panel's own controls (Pin, Expand, and Close
- * while the panel floats). The detached window shows the same bar without the panel's controls.
+ * title, its `participants` (people of a shared discussion, a second agent), the `actions` such as
+ * Archive, the thread's `menu` and, at the right end after a divider, the panel's own controls (Pin,
+ * Expand, and Close while the panel floats). The detached window shows the same bar without them.
  * An expanded browser shows the list beside the thread, so it offers no Back. A side chat's bar
  * (`sideChat`) has no Pin, Expand or Open in window in the card; see {@link SideChatBar}.
  */

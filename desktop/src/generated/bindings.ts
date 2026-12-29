@@ -1371,6 +1371,8 @@ export type CompanionState = {
 	providers: ProviderKind[],
 	/**  Its run in progress: it reads the latest answer, or answers a message sent to it. */
 	working_run_id: string | null,
+	/**  Whether that run answers the person, rather than reads. */
+	answering: boolean,
 	/**
 	 *  The newest failure to show: the second agent's latest answer to the person, its latest
 	 *  reading, or the main agent's failed automatic answer while the discussion shows it. Dismissed
@@ -2887,6 +2889,8 @@ export type DiscussionPreview = {
 	author: Actor,
 	/**  Who wrote it, or whose agent did. */
 	person: PersonRef,
+	/**  The discussion's second agent wrote it, or was sent it. */
+	second_agent: boolean,
 	text: string,
 };
 
@@ -6435,6 +6439,8 @@ export type SideChatParent = {
 export type SideChatParentAuthor = {
 	author: Actor,
 	person: PersonRef,
+	/**  The parent's second agent wrote it, or was sent it. */
+	second_agent: boolean,
 };
 
 /**  How a provider's program is signed in, as it reports it. */

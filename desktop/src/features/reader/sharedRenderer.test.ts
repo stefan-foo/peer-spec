@@ -578,7 +578,7 @@ describe("Forks", () => {
 describe("Options", () => {
   it("offers the main agent's cards also after the second agent wrote, and never the second agent's", async () => {
     const answer = (id: string, second: boolean) =>
-      `<article id="message-${id}" class="discussion-message is-agent is-own${second ? " is-second" : ""}"><div class="discussion-bubble">` +
+      `<article id="message-${id}" class="discussion-message ${second ? "is-person is-second" : "is-agent is-own"}"><div class="discussion-bubble">` +
       '<div class="discussion-message-body"><div class="peer-options" data-ps-options="single"><p class="peer-options-question">Which?</p>' +
       '<div class="peer-options-cards"><div class="peer-option" data-ps-option="0">One</div></div></div></div></div></article>';
     const open = () =>
@@ -597,6 +597,23 @@ describe("Options", () => {
 });
 
 describe("Failed agent turn", () => {
+  it("offers the second agent's failure actions too", async () => {
+    const failed = {
+      runId: "run-2",
+      work: workLineModel("Failed", null, 0, "", "Out of credit."),
+      actions: ["retry", "dismiss"] as const,
+    };
+    const markup = transcriptMarkup([], new Map(), new Map(), false, {
+      working: null,
+      second: { provider: "claude", model_id: "opus" },
+      secondFailed: failed,
+      secondFailedReading: true,
+    });
+    await render(markup);
+    const buttons = [...documentRoot().querySelectorAll("button.discussion-work-action")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Retry", "Dismiss"]);
+  });
+
   it("keeps the failure reason inline and turns its actions into buttons that ask the host", async () => {
     const post = vi.fn();
     const bridgePost = rendererWindow.peerSpecPostToHost;

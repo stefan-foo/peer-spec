@@ -83,6 +83,8 @@ pub struct SideChatParent {
 pub struct SideChatParentAuthor {
     pub author: Actor,
     pub person: crate::people::PersonRef,
+    /// The parent's second agent wrote it, or was sent it.
+    pub second_agent: bool,
 }
 
 /// A posted side chat of a message, as the message's reader may see it (REQ-256): an owner-only
@@ -120,7 +122,7 @@ fn parent(
         })?;
     let parent_author = connection
         .query_row(
-            "SELECT v.actor,p.id,p.label,p.is_self,p.pin
+            "SELECT v.actor,p.id,p.label,p.is_self,p.pin,m.companion_id IS NOT NULL
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
              JOIN people p ON p.id=v.person_id
              WHERE m.id=?1 AND m.conversation_id=?2",
@@ -129,6 +131,7 @@ fn parent(
                 Ok(SideChatParentAuthor {
                     author: row.get(0)?,
                     person: crate::people::person_ref(row, 1)?,
+                    second_agent: row.get(5)?,
                 })
             },
         )

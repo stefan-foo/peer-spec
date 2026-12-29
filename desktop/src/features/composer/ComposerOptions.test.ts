@@ -355,6 +355,7 @@ describe("a second agent in the model menu", () => {
     may_add: true,
     providers: ["codex", "claude"],
     working_run_id: null,
+    answering: false,
     failed_run: null,
     can_continue: false,
   };

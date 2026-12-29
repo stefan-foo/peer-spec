@@ -7,7 +7,7 @@ use crate::agent::{
     AgentRun, AgentRunStatus, FollowUpReceipt, FollowUpRequest, ModelRef, ProviderKind,
     SubmitAction, SubmitReceipt, SubmitRequest,
 };
-use crate::conversations::{ComposerRecipient, DiscussionOwner};
+use crate::conversations::{ComposerRecipient, DiscussionFilter, DiscussionOwner, DiscussionSort};
 use crate::preferences::InlineChatDefaults;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -374,6 +374,7 @@ fn a_silent_reading_leaves_nothing_in_the_discussion() {
                 ProviderKind::Fake
             ],
             working_run_id: None,
+            answering: false,
             failed_run: None,
             can_continue: false,
         }
@@ -492,7 +493,11 @@ fn stop_ends_the_exchange_and_continue_takes_it_up_again() {
         .continue_exchange(&fixture.discussion)
         .unwrap();
     let reading = fixture.running(Purpose::Reading, 2);
-    assert_eq!(fixture.state().working_run_id.as_ref(), Some(&reading));
+    let state = fixture.state();
+    assert_eq!(
+        (state.working_run_id.as_ref(), state.answering),
+        (Some(&reading), false)
+    );
     fixture.stop(&reading);
     assert_eq!(fixture.who(), ["person", "main", "second", "main"]);
     assert!(fixture.state().can_continue);
@@ -1036,7 +1041,11 @@ fn an_answer_the_person_asked_the_second_agent_for_can_be_stopped_or_fail() {
     let fixture = Fixture::new([], [hold(say("never")), Line::Fail, say("Now it works.")]);
     let reply = fixture.ask_second("What do you think?");
     fixture.running(Purpose::Reply, 1);
-    assert_eq!(fixture.state().working_run_id.as_ref(), Some(&reply));
+    let state = fixture.state();
+    assert_eq!(
+        (state.working_run_id.as_ref(), state.answering),
+        (Some(&reply), true)
+    );
     let refused = fixture.submit("And this?", ComposerRecipient::SecondAgent, true);
     assert!(
         matches!(refused, Err(WorkbenchError::Conflict(_))),
@@ -1337,6 +1346,42 @@ fn a_second_agent_is_offered_only_where_it_can_take_part() {
     assert!(
         matches!(refused, Err(WorkbenchError::InvalidInput(_))),
         "{refused:?}"
+    );
+}
+
+/// The list, a side chat about its message and the copied discussion tell the second agent from the
+/// person's own.
+#[test]
+fn its_message_is_told_from_the_main_agents_outside_the_discussion() {
+    let fixture = Fixture::new([], [say("No.")]);
+    let answer = fixture.ask_second("Right?");
+    fixture.quiet();
+    let app = fixture.app();
+    let specification = app
+        .conversation_snapshot(&fixture.discussion)
+        .unwrap()
+        .conversation
+        .specification_id
+        .unwrap();
+    let page = app
+        .discussion_summaries(
+            &specification,
+            None,
+            DiscussionFilter::All,
+            DiscussionSort::LatestActivity,
+            None,
+        )
+        .unwrap();
+    assert!(page.items[0].preview.as_ref().unwrap().second_agent);
+    let side_chat = app
+        .start_side_chat_draft(&fixture.discussion, &answer, "No")
+        .unwrap();
+    let parent = side_chat.side_chat_parent.unwrap();
+    assert!(parent.parent_author.unwrap().second_agent);
+    let copied = app.export_discussion(&fixture.discussion).unwrap();
+    assert!(
+        copied.contains("## Comment to the second agent\n\nRight?\n\n## Second agent\n\nNo."),
+        "{copied}"
     );
 }
 

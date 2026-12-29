@@ -81,9 +81,10 @@ import { PausedExchange } from "./PausedExchange";
 import { PeerActivityLines } from "./PeerActivityLines";
 import { type PeerAgentTurn, peerAgentTurns, peopleNames } from "./peerActivityModel";
 import { ThreadComposer } from "./ThreadComposer";
-import { ThreadParticipants } from "./ThreadParticipants";
+import { SecondAgentAvatar, ThreadParticipants } from "./ThreadParticipants";
 import {
   advertisedModelNames,
+  type SecondAgentActivity,
   transcriptMarkup,
   transcriptWorkUpdates,
   unsentMessages,
@@ -246,7 +247,19 @@ export function DiscussionThread({
     transcript?.snapshot.latest_run_id ?? null,
     transcript?.snapshot.companion ?? null,
   );
+  const secondAgent = transcript?.snapshot.companion ?? null;
   const secondWorking = work?.secondWorking ?? null;
+  const answering = secondAgent?.answering === true;
+  const secondDoing = useMemo(
+    (): SecondAgentActivity | null =>
+      secondWorking === null
+        ? null
+        : {
+            doing: secondWorking.work.waiting ? "waiting for you" : answering ? "answering" : "reading",
+            model: secondWorking.model,
+          },
+    [secondWorking, answering],
+  );
   const conversation = transcript?.snapshot.conversation ?? null;
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
   const Title = presentation === "page" ? "h1" : "h2";
@@ -454,10 +467,10 @@ export function DiscussionThread({
       ? null
       : transcriptMarkup(messages, workLines, messageSpans, shared, {
           working,
-          second: transcript?.snapshot.companion.companion?.model ?? null,
-          secondWorking,
+          second: secondAgent?.companion?.model ?? null,
+          secondDoing,
           secondFailed: secondFailure.working,
-          secondFailedReading: transcript?.snapshot.companion.failed_run?.can_retry === false,
+          secondFailedReading: secondAgent?.failed_run?.can_retry === false,
           reasoning,
           steeredMessages,
           questionAnswers: work?.questionAnswers,
@@ -474,8 +487,8 @@ export function DiscussionThread({
     [selectedId, markup],
   );
   const workUpdates = useMemo(
-    () => transcriptWorkUpdates(workLines, working, messages, steeredMessages, secondWorking),
-    [workLines, working, messages, steeredMessages, secondWorking],
+    () => transcriptWorkUpdates(workLines, working, messages, steeredMessages),
+    [workLines, working, messages, steeredMessages],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -897,23 +910,28 @@ export function DiscussionThread({
         panel={panel}
         sideChat={sideChatParts.bar}
         participants={
-          showPeople ? (
-            <>
-              {participants.length > 0 && (
-                <ThreadParticipants
-                  participants={participants}
-                  specificationId={shared ? specificationId : null}
-                />
-              )}
-              {shared && (
-                <WorkspaceContextIndicator
-                  specificationId={specificationId}
-                  context={codeContext}
-                  allowMatch={presentation === "pane"}
-                />
-              )}
-            </>
-          ) : undefined
+          <>
+            {secondAgent?.may_add === true && secondAgent.companion !== null && (
+              <SecondAgentAvatar model={secondAgent.companion.model} names={modelNames} ownPin={ownPin} />
+            )}
+            {showPeople && (
+              <>
+                {participants.length > 0 && (
+                  <ThreadParticipants
+                    participants={participants}
+                    specificationId={shared ? specificationId : null}
+                  />
+                )}
+                {shared && (
+                  <WorkspaceContextIndicator
+                    specificationId={specificationId}
+                    context={codeContext}
+                    allowMatch={presentation === "pane"}
+                  />
+                )}
+              </>
+            )}
+          </>
         }
         title={
           renaming !== null ? (

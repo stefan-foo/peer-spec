@@ -137,6 +137,12 @@ body {
   color: var(--person-on, Canvas); background: var(--person, LinkText);
 }
 .discussion-message.is-continued .discussion-avatar { visibility: hidden; }
+/* A discussion's second agent sits among the messages like another person, tinted with its colour. Its answers hold
+   code and tables, so its bubble may take the whole width. */
+.discussion-message.is-person.is-second { max-width: 100%; }
+.discussion-message.is-person.is-second .discussion-bubble { background: color-mix(in srgb, var(--person) 9%, Canvas); }
+.discussion-message.is-own.is-second header .discussion-addressed { color: color-mix(in srgb, var(--person) 88%, CanvasText); }
+.discussion-second-doing { margin: 0; color: color-mix(in srgb, CanvasText 58%, Canvas); font-size: 12px; line-height: 22px; }
 .discussion-message-meta { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 11px; }
 /* SPEC-020 D5: whom an agent answer replies to, quiet beside the agent's name. */
 .discussion-replying { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 11px; white-space: nowrap; }

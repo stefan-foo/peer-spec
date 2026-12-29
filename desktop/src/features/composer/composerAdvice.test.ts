@@ -297,13 +297,19 @@ describe("attachments", () => {
   });
 
   it("offers Ask beside a running edit when the provider only answers", () => {
-    const waiting = { activeRunId: "r1", state: {
-      ...readyState, turn_run_id: "r1", agent_mode_unavailable: "ProviderAnswersOnly" as const,
-    } };
+    const waiting = {
+      activeRunId: "r1",
+      state: {
+        ...readyState,
+        turn_run_id: "r1",
+        agent_mode_unavailable: "ProviderAnswersOnly" as const,
+      },
+    };
     expect(advise(waiting).help).toBe("Ask now; the turn continues");
     expect(steerable(waiting)).toBe(false);
-    expect(advise({ ...waiting, state: { ...waiting.state, turn_answers_only: true } }).help)
-      .toBe("Queue for the next turn");
+    expect(advise({ ...waiting, state: { ...waiting.state, turn_answers_only: true } }).help).toBe(
+      "Queue for the next turn",
+    );
   });
 
   it("does not offer Play beside attachments, and allows them to steer a turn", () => {
@@ -435,6 +441,7 @@ describe("the run Stop ends", () => {
     may_add: true,
     providers: [],
     working_run_id: "second",
+    answering: false,
     failed_run: null,
     can_continue: false,
   };

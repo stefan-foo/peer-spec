@@ -1598,14 +1598,14 @@
     return true;
   };
 
-  // The failed state of the person's own agent turn that has not answered (`.discussion-work.is-failed` in the
-  // turn's article, which has no message id yet): "Failed" and the error as its last row, with the actions the
+  // The failed state of a turn that has not answered, of the person's own agent or of the discussion's second one
+  // (`.discussion-work.is-failed` in the turn's article, which has no message id yet): "Failed" and the error as its last row, with the actions the
   // host offers as `span.discussion-work-action` marked `action-<name>`. Content carries no buttons, so the
   // renderer makes them; a click posts runFailureAction for the run the element names, and the host acts on it.
   const failureActionNames = ["retry", "newSession", "openSettings", "dismiss"];
   function ownFailedWork(message, work) {
     return work.matches("div.discussion-work.is-failed[id^='work-']")
-      && message.matches("article.discussion-message.is-agent.is-own") && message.id === ""
+      && message.matches("article.discussion-message:is(.is-agent.is-own, .is-second)") && message.id === ""
       && identifierPattern.test(work.id.slice("work-".length));
   }
 

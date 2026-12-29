@@ -432,6 +432,7 @@ describe("the second agent's work", () => {
     may_add: true,
     providers: ["codex", "claude"],
     working_run_id: "r1",
+    answering: false,
     failed_run: null,
     can_continue: false,
   };

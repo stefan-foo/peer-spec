@@ -50,7 +50,7 @@ impl Workbench {
             output.push('\n');
         }
         let mut query = transaction.prepare(
-            "SELECT v.actor,v.body,p.label,p.is_self,m.id FROM messages m
+            "SELECT v.actor,v.body,p.label,p.is_self,m.id,m.companion_id IS NOT NULL FROM messages m
             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
             JOIN people p ON p.id=v.person_id
             WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 2001",
@@ -64,11 +64,12 @@ impl Workbench {
             let person: String = row.get(2)?;
             let by_self: bool = row.get(3)?;
             let message_id: String = row.get(4)?;
+            let second_agent: bool = row.get(5)?;
             let quoted = excerpt_replies::markdown(&excerpt_replies::list(
                 &transaction,
                 crate::attachments::Holder::Message(&message_id),
             )?);
-            if count > 2000 || output.len() + quoted.len() + body.len() + 32 > 8 * 1024 * 1024 {
+            if count > 2000 || output.len() + quoted.len() + body.len() + 64 > 8 * 1024 * 1024 {
                 return Err(WorkbenchError::Limit(
                     "Discussion export exceeds 2,000 messages or 8 MiB. Nothing was copied.".into(),
                 ));
@@ -77,6 +78,10 @@ impl Workbench {
             let person = person.replace(['\r', '\n'], " ");
             let label = match (&author, by_self) {
                 (Actor::PeerSpec, _) => "PeerSpec".to_owned(),
+                (Actor::LocalHuman, true) if second_agent => {
+                    "Comment to the second agent".to_owned()
+                }
+                (Actor::Provider { .. }, true) if second_agent => "Second agent".to_owned(),
                 (Actor::LocalHuman, true) => "Comment".to_owned(),
                 (Actor::Provider { .. }, true) => "Agent".to_owned(),
                 (Actor::LocalHuman, false) => format!("Comment · {person}"),
