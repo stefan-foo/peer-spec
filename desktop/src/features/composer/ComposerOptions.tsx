@@ -1,8 +1,9 @@
 import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, SegmentedControl } from "../../components";
-import type { AgentModel } from "../../generated/bindings";
+import type { AgentModel, InlineChatDefaults } from "../../generated/bindings";
 import {
+  advertisedModel,
   agentModelKey,
   hasReasoningLevels,
   levelForChosenModel,
@@ -13,7 +14,7 @@ import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 import { shortModelName } from "./modelLabel";
-import { selectedModel } from "./selectedModel";
+import { modelName, selectedModel } from "./selectedModel";
 
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
@@ -28,22 +29,27 @@ import { selectedModel } from "./selectedModel";
  * discovery settled with models the menu offers to load them. Discovery never happens because a
  * composer rendered. The composer shows it only when the message goes to an agent. One model at one
  * level is plain text without a menu.
+ *
+ * The menu's last entry is the discussion's second agent, or **Add a second agent** where it can have
+ * one: a submenu with the same choice for it, which ends with **Remove second agent**.
  */
 export function ComposerOptions({ session }: { session: ComposerSession }): ReactElement {
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const focusAfterChoice = useRef(false);
+  const [levelChoices, setLevelChoices] = useState(0);
   const close = useCallback(() => {
     setOpen(false);
   }, []);
+  const closeAfterLevel = () => {
+    setOpen(false);
+    setLevelChoices((count) => count + 1);
+  };
+  // Restores focus after the segmented control finished its arrow-key handling.
   useLayoutEffect(() => {
-    if (!open && focusAfterChoice.current) {
-      focusAfterChoice.current = false;
-      button.current?.focus();
-    }
-  }, [open]);
+    if (levelChoices > 0) button.current?.focus();
+  }, [levelChoices]);
 
   const modelsBusy =
     models.discovering || snapshot.posting || snapshot.activeRunId !== null || snapshot.continuing;
@@ -56,6 +62,10 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
   const effort =
     selection?.reasoning_effort ?? explicit?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.pickable?.models ?? null;
+  const companion = snapshot.secondAgent?.companion ?? null;
+  const { may_add: mayChoose = false, providers = [] } = snapshot.secondAgent ?? {};
+  const partners = mayChoose ? (available?.filter((model) => providers.includes(model.provider)) ?? []) : [];
+  const showsSecondAgent = companion !== null || partners.length > 0;
 
   const fullName =
     selected?.display_name ??
@@ -99,13 +109,6 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
     </>
   );
 
-  const choose = (model: AgentModel, reasoning: string) => {
-    session.setModel({
-      model: { provider: model.provider, model_id: model.id },
-      reasoning_effort: reasoning,
-    });
-  };
-
   // One shown model, or one shown level, leaves nothing to choose: the chip is plain text for it (D12).
   const onlyModel = available?.length === 1 && selected !== undefined;
   const onlyEffort =
@@ -122,78 +125,68 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
       },
     });
   } else {
-    // A sole shown model is not a choice: its name is the chip, and the menu starts at Reasoning.
-    // Models of two or more providers sit under a heading each, in the order the core reports them.
-    const providers = [...new Set(available.map((model) => model.provider))];
-    const modelAction = (model: AgentModel): MenuItemAction => ({
-      id: `model:${agentModelKey(model)}`,
-      label: model.display_name,
-      checked: selected !== undefined && agentModelKey(model) === agentModelKey(selected),
-      keepOpen: true,
-      disabled: modelsBusy,
-      onSelect: () => {
-        choose(model, levelForChosenModel(model, effort));
-      },
-    });
-    if (onlyModel) {
-      // The chip names it; the menu lists no models.
-    } else if (providers.length > 1) {
-      providers.forEach((provider, index) => {
-        actions.push({
-          kind: "group",
-          id: `provider:${provider}`,
-          label: providerNames[provider],
-          separated: index > 0,
-          items: available.filter((model) => model.provider === provider).map(modelAction),
-        });
-      });
-    } else {
-      actions.push({ kind: "header", label: "Model" }, ...available.map(modelAction));
-    }
-    if (selected !== undefined && hasReasoningLevels(selected)) {
-      const levels = selected.reasoning_efforts;
-      actions.push(
-        { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
-        {
-          id: "reasoning-control",
-          kind: "control",
-          label: "Reasoning",
-          content: (
-            <div className="ps-menu-reserve">
-              <SegmentedControl
-                label="Reasoning"
-                segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
-                value={effort}
-                disabled={modelsBusy}
-                // A lone level is shown selected, not offered as a choice.
-                readOnly={levels.length === 1}
-                onChange={(level) => {
-                  choose(selected, level);
-                  // Restore focus after the segmented control finishes its arrow-key handling.
-                  focusAfterChoice.current = true;
-                  close();
-                }}
-              />
-              <LevelSetReservations models={available} />
-            </div>
-          ),
+    actions.push(
+      ...choiceEntries({
+        models: available,
+        selected,
+        effort,
+        disabled: modelsBusy,
+        onChoose: (choice) => {
+          session.setModel(choice);
         },
-      );
-    }
-    actions.push({
-      label: "Refresh models",
-      separated: true,
-      disabled: modelsBusy,
-      onSelect: () => {
-        models.discover();
+        onLevelChosen: closeAfterLevel,
+      }),
+      {
+        label: "Refresh models",
+        separated: true,
+        disabled: modelsBusy,
+        onSelect: () => {
+          models.discover();
+        },
       },
+    );
+  }
+  if (showsSecondAgent) {
+    const choice =
+      partners.length === 0
+        ? []
+        : choiceEntries({
+            models: partners,
+            selected: companion === null ? undefined : advertisedModel(partners, companion.model),
+            effort: companion?.reasoning_effort ?? "",
+            disabled: models.discovering || snapshot.posting,
+            onChoose: (chosen) => {
+              void session.setSecondAgent(chosen);
+            },
+            onLevelChosen: closeAfterLevel,
+          });
+    // One entry before and after adding, so its submenu stays open for the reasoning level.
+    actions.push({
+      id: "second-agent",
+      label: companion === null ? "Add a second agent" : "Second agent",
+      detail: companion === null ? undefined : modelName(companion.model, models),
+      separated: true,
+      submenu:
+        companion === null
+          ? choice
+          : [
+              ...choice,
+              {
+                label: "Remove second agent",
+                separated: choice.length > 0,
+                disabled: snapshot.posting,
+                onSelect: () => {
+                  void session.removeSecondAgent();
+                },
+              },
+            ],
     });
   }
   // A separator only divides two groups, so the first entry never has one.
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  if (onlyModel && onlyEffort && !models.discovering) {
+  if (onlyModel && onlyEffort && !showsSecondAgent && !models.discovering) {
     return (
       <span className="composer-options">
         <span
@@ -245,6 +238,86 @@ export function ComposerOptions({ session }: { session: ComposerSession }): Reac
       )}
     </span>
   );
+}
+
+/** The entries that choose one of `models` and its reasoning level for an agent. */
+function choiceEntries({
+  models,
+  selected,
+  effort,
+  disabled,
+  onChoose,
+  onLevelChosen,
+}: {
+  models: readonly AgentModel[];
+  selected: AgentModel | undefined;
+  effort: string;
+  disabled: boolean;
+  onChoose: (choice: InlineChatDefaults) => void;
+  onLevelChosen: () => void;
+}): MenuAction[] {
+  const choose = (model: AgentModel, reasoning: string) => {
+    onChoose({ model: { provider: model.provider, model_id: model.id }, reasoning_effort: reasoning });
+  };
+  const onlyModel = models.length === 1 && selected !== undefined;
+  const actions: MenuAction[] = [];
+  // A sole shown model is not a choice: its agent already names it, and the entries start at Reasoning.
+  // Models of two or more providers sit under a heading each, in the order the core reports them.
+  const providers = [...new Set(models.map((model) => model.provider))];
+  const modelAction = (model: AgentModel): MenuItemAction => ({
+    id: `model:${agentModelKey(model)}`,
+    label: model.display_name,
+    checked: selected !== undefined && agentModelKey(model) === agentModelKey(selected),
+    keepOpen: true,
+    disabled,
+    onSelect: () => {
+      choose(model, levelForChosenModel(model, effort));
+    },
+  });
+  if (onlyModel) {
+    // No models are listed.
+  } else if (providers.length > 1) {
+    providers.forEach((provider, index) => {
+      actions.push({
+        kind: "group",
+        id: `provider:${provider}`,
+        label: providerNames[provider],
+        separated: index > 0,
+        items: models.filter((model) => model.provider === provider).map(modelAction),
+      });
+    });
+  } else {
+    actions.push({ kind: "header", label: "Model" }, ...models.map(modelAction));
+  }
+  if (selected !== undefined && hasReasoningLevels(selected)) {
+    const levels = selected.reasoning_efforts;
+    actions.push(
+      { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
+      {
+        id: "reasoning-control",
+        kind: "control",
+        label: "Reasoning",
+        content: (
+          <div className="ps-menu-reserve">
+            <SegmentedControl
+              label="Reasoning"
+              segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
+              value={effort}
+              disabled={disabled}
+              // A lone level is shown selected, not offered as a choice.
+              readOnly={levels.length === 1}
+              onChange={(level) => {
+                choose(selected, level);
+                onLevelChosen();
+              }}
+            />
+            <LevelSetReservations models={models} />
+          </div>
+        ),
+      },
+    );
+  }
+  return actions;
 }
 
 /**

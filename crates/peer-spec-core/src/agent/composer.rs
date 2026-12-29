@@ -855,6 +855,9 @@ impl Workbench {
                     }),
             )
             .flatten(),
+            ComposerRecipient::SecondAgent => self
+                .second_agent_missing(rows.conversation_id.as_deref())?
+                .then_some(RecipientUnavailable::NoSecondAgent),
             _ => None,
         };
         Ok(compose(&ComposerFacts {

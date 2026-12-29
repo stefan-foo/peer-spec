@@ -96,7 +96,7 @@ pub(super) fn origin(
 
 /// A fork as its agent turns read it.
 pub(crate) struct ForkPoint {
-    /// The agent run whose answer is the last copied message.
+    /// The run of the main agent's last copied answer.
     pub run_id: String,
     /// The fork's first agent context was already established.
     pub started: bool,
@@ -109,11 +109,13 @@ pub(crate) fn point(
 ) -> Result<Option<ForkPoint>, WorkbenchError> {
     Ok(connection
         .query_row(
-            // An agent's answer has the identity of its run.
+            // An agent's answer has the identity of its run. The second agent's messages after it
+            // are not of that session.
             "SELECT json_extract(k.sources,'$[0][0]'),f.context_start IS NOT NULL
              FROM discussion_forks f JOIN messages m ON m.conversation_id=f.conversation_id
              JOIN forked_messages k ON k.message_id=m.id
-             WHERE f.conversation_id=?1 ORDER BY m.ordinal DESC LIMIT 1",
+             WHERE f.conversation_id=?1 AND m.companion_id IS NULL
+               AND m.actor NOT IN ('local-human','peer-spec') ORDER BY m.ordinal DESC LIMIT 1",
             [conversation_id],
             |row| {
                 Ok(ForkPoint {
@@ -135,6 +137,26 @@ pub(super) fn forget(connection: &Connection, conversation_id: &str) -> Result<(
     Ok(())
 }
 
+/// SQL condition, for a `conversations` row aliased `c`, that its specification or project is or
+/// was shared, or joined.
+const REACHES_OTHERS: &str =
+    "(EXISTS(SELECT 1 FROM shares s JOIN specifications p ON p.id=s.specification_id
+                WHERE p.id=c.specification_id OR p.project_id=c.project_id)
+             OR EXISTS(SELECT 1 FROM replica_bindings b
+                WHERE b.specification_id=c.specification_id OR b.project_id=c.project_id))";
+
+/// Whether the specification or project of `conversation_id` is or was shared, or joined.
+pub(crate) fn reaches_others(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        &format!("SELECT {REACHES_OTHERS} FROM conversations c WHERE c.id=?1"),
+        [conversation_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether copying the discussion `conversation_id` up to `last_message_id` could show other people
 /// something again, or for the first time: a share in any state, or a joined specification or
 /// project, takes new discussions along (a project's also with any of its specifications).
@@ -144,14 +166,13 @@ fn may_reach_others(
     last_message_id: &str,
 ) -> Result<bool, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM shares s JOIN specifications p ON p.id=s.specification_id
-                WHERE p.id=c.specification_id OR p.project_id=c.project_id)
-             OR EXISTS(SELECT 1 FROM replica_bindings b
-                WHERE b.specification_id=c.specification_id OR b.project_id=c.project_id)
+        &format!(
+            "SELECT {REACHES_OTHERS}
              OR EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id
                 AND m.ordinal<=(SELECT ordinal FROM messages WHERE id=?2)
                 AND (m.person_id<>?3 OR m.requested_by IS NOT NULL))
-         FROM conversations c WHERE c.id=?1",
+         FROM conversations c WHERE c.id=?1"
+        ),
         params![
             conversation_id,
             last_message_id,
@@ -206,8 +227,8 @@ fn copy_messages(
             .as_deref()
             .and_then(|source| copies.get(source));
         connection.execute(
-            "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync,replies_to,suggested_replies,requested_by)
-             SELECT ?1,?2,1,v.actor,v.person_id,'committed',?5,m.suggested_replies,m.requested_by
+            "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync,replies_to,suggested_replies,requested_by,companion_id)
+             SELECT ?1,?2,1,v.actor,v.person_id,'committed',?5,m.suggested_replies,m.requested_by,m.companion_id
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=?4 WHERE m.id=?3",
             params![copy, fork, message.id, message.version, replies_to],
         )?;

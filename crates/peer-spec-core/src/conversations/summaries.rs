@@ -156,7 +156,9 @@ impl rusqlite::types::FromSql for DiscussionAttention {
 /// Each condition comes from the module owning that state; attention and group only order them.
 static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(|| {
     use crate::agent::{
-        ACTIVE_RUN, AWAITING_ANSWER, WAITING_FOLLOW_UP, latest_personal_run_failed,
+        ACTIVE_RUN, AWAITING_ANSWER, WAITING_FOLLOW_UP,
+        companion::COMPANION_RUN,
+        latest_personal_run_failed,
         scheduling::{HOLDS_PAUSED_QUEUE, WORKING_JOB},
     };
     use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
@@ -167,7 +169,7 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
         latest_personal_run_failed(),
         format!("EXISTS(SELECT 1 FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id
                  WHERE j.specification_id=c.specification_id AND j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})"),
-        format!("(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})
+        format!("(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND NOT {COMPANION_RUN})
                  OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=c.specification_id
                            AND j.conversation_id=c.id AND {WORKING_JOB})
                  OR EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=c.id AND {WAITING_FOLLOW_UP}))"),

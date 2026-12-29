@@ -64,6 +64,33 @@ pub(crate) fn post(url: &str, token: &str, message: Value) -> (u16, Value) {
     (status, body)
 }
 
+/// The tools an ordinary turn is offered, word for word.
+#[test]
+fn an_ordinary_turn_is_offered_exactly_these_tools() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let (url, token) = offered(&app.core, "context-a");
+    let turn = LiveTurn {
+        run_id: fixture.run_id.clone(),
+        specification_id: Some(fixture.specification_id.clone()),
+        folder: fixture.root.join("spec"),
+        viewport: None,
+        plugin_sessions: Vec::new(),
+        purpose: crate::agent::companion::Purpose::Ordinary,
+        cancellation: Cancellation::new(),
+    };
+    let _hold = app.core.peer_spec_tools().hold("context-a", turn);
+    let (_, listed) = post(
+        &url,
+        &token,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    assert_eq!(
+        format!("{:#}\n", listed["result"]),
+        include_str!("testdata/ordinary-tools.json")
+    );
+}
+
 #[test]
 fn the_server_speaks_json_rpc_over_post_only_with_the_contexts_token_from_loopback() {
     let fixture = ProposalFixture::new();
@@ -233,6 +260,7 @@ fn a_tool_call_acts_for_the_contexts_single_live_turn_only() {
         folder: fixture.root.join("spec"),
         viewport: None,
         plugin_sessions: Vec::new(),
+        purpose: crate::agent::companion::Purpose::Ordinary,
         cancellation: Cancellation::new(),
     };
     {
@@ -378,6 +406,7 @@ impl VisualTurn {
             folder: fixture.root.join("spec"),
             viewport: None,
             plugin_sessions: Vec::new(),
+            purpose: crate::agent::companion::Purpose::Ordinary,
             cancellation: Cancellation::new(),
         };
         Self {
@@ -733,4 +762,65 @@ fn a_chunk_size_too_large_to_add_is_refused_without_panicking() {
             );
         }
     }
+}
+
+/// A tool call can carry the longest message of an agent, and not much more.
+#[test]
+fn a_tool_call_can_carry_a_whole_message() {
+    let longest = crate::conversations::MAXIMUM_AGENT_BODY_BYTES;
+    let send = |text: &str, sent_as: &str| {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"contribute","arguments":{"text":text}}})
+        .to_string()
+        .replace("aaaa", sent_as);
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        http::read_from(&mut std::io::BufReader::new(request.as_bytes())).is_ok()
+    };
+    let read = |text: &str| send(text, "aaaa");
+    assert!(send(&"a".repeat(longest), &"\\u0061".repeat(4)));
+    assert!(read(&"a".repeat(longest)));
+    assert!(read(&"\"".repeat(longest)));
+    assert!(!read(&"a".repeat(7 * longest)));
+}
+
+/// The main agent's automatic turn is offered the ordinary turn's tools, but only those that read
+/// work in it: it leaves no hints and asks nothing of the person's window.
+#[test]
+fn an_automatic_turn_calls_only_the_tools_that_read() {
+    use crate::agent::companion::Purpose;
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let (url, token) = offered(&app.core, "context-a");
+    let refused = |purpose, tool: &str| {
+        let _hold = app.core.peer_spec_tools().hold(
+            "context-a",
+            LiveTurn {
+                run_id: fixture.run_id.clone(),
+                specification_id: Some(fixture.specification_id.clone()),
+                folder: fixture.root.join("spec"),
+                viewport: None,
+                plugin_sessions: Vec::new(),
+                purpose,
+                cancellation: Cancellation::new(),
+            },
+        );
+        let (_, reply) = post(
+            &url,
+            &token,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":{}}}),
+        );
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Nobody asked for this turn"))
+    };
+    for tool in ["set_reply_metadata", APP_VIEW_TOOL] {
+        assert!(refused(Purpose::Exchange, tool), "{tool}");
+    }
+    for tool in [LOOK_TOOL, VIEW_TOOL, REQUEST_PICTURE_TOOL] {
+        assert!(!refused(Purpose::Exchange, tool), "{tool}");
+    }
+    assert!(!refused(Purpose::Ordinary, "set_reply_metadata"));
 }

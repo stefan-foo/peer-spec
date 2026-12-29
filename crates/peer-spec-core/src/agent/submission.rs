@@ -23,6 +23,7 @@
 //! written in one transaction; every refusal rolls all of them back. After
 //! [`WorkbenchError::OutcomeUnknown`] the interface calls [`Workbench::submission_receipt`] before
 //! submitting again; `None` means nothing was posted.
+use super::companion::Companion;
 use super::{
     Admitted, AgentActionIntent, AgentChoice, CapturedRequest, PendingStart, TurnPreparation,
     capture, persistence,
@@ -330,6 +331,29 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
+        // The agent the person addressed, whatever becomes of it while this is prepared.
+        let addressee = match &request.to {
+            ComposerRecipient::SecondAgent => {
+                let draft =
+                    crate::conversations::required_draft(&*self.core.reads()?, &request.draft_id)?;
+                draft
+                    .conversation_id
+                    .map_or(Ok(None), |id| self.addressee(&id))?
+            }
+            _ => None,
+        };
+        self.before_automatic_runs(|| self.submit_once(&request, addressee.as_ref(), posted_hook))
+    }
+
+    fn submit_once(
+        &self,
+        request: &SubmitRequest,
+        addressee: Option<&Companion>,
+        posted_hook: &mut dyn FnMut(
+            &Connection,
+            &crate::conversations::Submission,
+        ) -> Result<(), WorkbenchError>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         // Project turns run from the repository root; their admission selects creation authority.
         let (owner, conversation_id) = {
             let reads = self.core.reads()?;
@@ -343,14 +367,15 @@ impl Workbench {
         }
         // Preparation (repository walk, templates, settings, cached discovery) runs without the
         // writer.
-        let turn = request.runs_agent().then(|| {
-            TurnPreparation::prepare(
+        let turn = match &request.to {
+            ComposerRecipient::OwnAgent => Some(TurnPreparation::prepare(
                 &self.core,
                 capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
                 request.choice.clone(),
-            )
-        });
-        self.commit_submission(&request, turn, posted_hook)
+            )),
+            _ => addressee.map(|companion| self.prepare_reply(&owner, companion)),
+        };
+        self.commit_submission(request, turn, posted_hook)
     }
 
     /// Sends suggested reply `index` of the agent answer `message_id` (SPEC-026 D15): in one
@@ -462,12 +487,31 @@ impl Workbench {
         message_id: &str,
         submission_id: &str,
         digest: &str,
-        offered: impl FnOnce(&Connection) -> Result<(String, Option<Vec<u32>>), WorkbenchError>,
+        offered: impl Fn(&Connection) -> Result<(String, Option<Vec<u32>>), WorkbenchError>,
     ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
         if let Some(receipt) = stored_reply_receipt(&*self.core.reads()?, submission_id, digest)? {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(submission_id);
+        self.before_automatic_runs(|| {
+            self.send_offered_reply_once(
+                conversation_id,
+                message_id,
+                submission_id,
+                digest,
+                &offered,
+            )
+        })
+    }
+
+    fn send_offered_reply_once(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        submission_id: &str,
+        digest: &str,
+        offered: impl Fn(&Connection) -> Result<(String, Option<Vec<u32>>), WorkbenchError>,
+    ) -> Result<SuggestedReplyReceipt, WorkbenchError> {
         let (owner, choice) = {
             let reads = self.core.reads()?;
             (
@@ -672,6 +716,27 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(action.submission_id);
+        self.before_automatic_runs(|| {
+            self.submit_built_once(
+                &action,
+                owner,
+                draft,
+                phone_guard,
+                phone_conversation_id,
+                admission,
+            )
+        })
+    }
+
+    fn submit_built_once(
+        &self,
+        action: &SubmissionAction<'_>,
+        owner: &crate::conversations::DiscussionOwner,
+        draft: &mut dyn BuiltDraft,
+        phone_guard: bool,
+        phone_conversation_id: Option<&str>,
+        admission: Option<&dyn SubmissionAdmission>,
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         if let Some(conversation_id) = phone_conversation_id {
             self.await_ended_turns(conversation_id)?;
         }
@@ -793,6 +858,16 @@ impl Workbench {
                     action,
                 )?;
                 (SubmitAction::None, Effect::None)
+            }
+            ComposerRecipient::SecondAgent => {
+                let pending = self.admit_reply(
+                    state,
+                    transaction,
+                    (&posted.conversation_id, &posted.message_id),
+                    &request.submission_id,
+                    turn,
+                )?;
+                started_or_queued(Acted::Started(pending), None)
             }
             ComposerRecipient::OwnAgent => {
                 let intent = if answer_only {

@@ -21,9 +21,12 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
  * verified location to the renderer's source spans (`reader/anchoredSpans`).
  */
 
-/** The latest own-agent answer's first suggested reply, or none once anyone writes again. */
+/**
+ * The latest own-agent answer's first suggested reply, or none once anyone writes again. What the
+ * second agent wrote or was asked leaves the offer as it is.
+ */
 export function suggestedPromptFor(messages: readonly Message[]): string | null {
-  const latest = messages.at(-1);
+  const latest = messages.filter((message) => !message.second_agent).at(-1);
   if (latest === undefined || latest.author === "LocalHuman" || !latest.person.is_self) return null;
   return latest.suggested_replies[0] ?? null;
 }

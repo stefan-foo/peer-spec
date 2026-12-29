@@ -65,6 +65,8 @@ pub(in crate::agent) struct SessionTarget<'a> {
     /// The extensions' MCP servers of the session (SPEC-031 §5): a turn's and Compact now's;
     /// none for a refinement.
     pub mcp_servers: &'a [McpServer],
+    /// Whether the session may start agents of its own; the second agent's may not.
+    pub subagents: bool,
 }
 
 /// A provider process that passed every setup check, ready for `thread/start` or
@@ -77,10 +79,13 @@ pub(in crate::agent) struct OpenedSession {
     /// The configuration the session runs with: the target's, with the level the model offers.
     pub configuration: AgentConfiguration,
     pub transport: Transport,
-    /// The exact `-c` overrides the process was started with (continuity records them).
+    /// The `-c` overrides the process was started with (continuity records them), without the
+    /// person's MCP servers that [`policy::start`] switched off: `integration_settings` has these.
     pub overrides: Vec<(String, String)>,
     /// The redacted integration settings the process reported (`config/read`).
     pub integration_settings: Value,
+    /// [`policy::IntegrationSettings::tool_approvals`].
+    pub(super) tool_approvals: Option<Vec<policy::ToolApproval>>,
     /// Enforcement available in the turn, including whether exceptions can leave the sandbox.
     pub properties: Vec<PropertyRecord>,
     /// The integrations the process reported, for the run's containment record (D19).
@@ -139,7 +144,7 @@ pub(super) fn open_session(
     cache.protocol(configuration, target.contract, target.scratch, stop)?;
     stop.check()?;
     let baseline = match target.permissions {
-        policy::Permissions::Sandboxed => cache.runtime(
+        policy::Permissions::Sandboxed | policy::Permissions::ReadOnly => cache.runtime(
             configuration,
             target.policy,
             &probe::program()?,
@@ -171,6 +176,9 @@ pub(super) fn open_session(
         target.mcp_servers,
         configuration.mcp_servers_enabled,
     )?;
+    if !target.subagents {
+        policy::switch_subagents_off(&mut overrides);
+    }
     let launch = if discussion.is_some() {
         LaunchIdentity::for_turn(cache, target, configuration, scratch, &overrides)?
     } else {
@@ -197,18 +205,25 @@ pub(super) fn open_session(
     let (transport, settings, attached) = if let Some(session) = reused {
         session
     } else {
-        let mut transport = Transport::spawn_with_environment(
-            executable,
-            target.working_directory,
-            scratch,
-            target.scratch,
+        let (transport, settings) = policy::start(
             &overrides,
-            &crate::agent::extensions::McpServer::token_environment(target.mcp_servers),
-            stop,
-            configuration.debug_diagnostics,
+            target.mcp_servers,
+            configuration.mcp_servers_enabled,
+            target.working_directory,
+            |overrides| {
+                Transport::spawn_with_environment(
+                    executable,
+                    target.working_directory,
+                    scratch,
+                    target.scratch,
+                    overrides,
+                    &McpServer::token_environment(target.mcp_servers),
+                    stop,
+                    configuration.debug_diagnostics,
+                )
+            },
         )?;
-        let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
-        (transport, settings, None)
+        (transport, policy::integration_settings(&settings), None)
     };
     policy::verify_disabled_integrations(
         configuration,
@@ -220,6 +235,9 @@ pub(super) fn open_session(
         target.mcp_servers,
         configuration.mcp_servers_enabled,
     )?;
+    if !target.subagents {
+        policy::verify_subagents_off(&settings.boundary["features"])?;
+    }
     Ok(OpenedSession {
         launch,
         attached,
@@ -227,6 +245,7 @@ pub(super) fn open_session(
         transport,
         overrides,
         integration_settings: settings.boundary,
+        tool_approvals: settings.tool_approvals,
         properties,
         integrations: settings.integrations,
     })

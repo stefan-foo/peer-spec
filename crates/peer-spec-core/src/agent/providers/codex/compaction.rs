@@ -145,6 +145,7 @@ pub(in crate::agent) fn compact_context(
             approvals,
             permissions,
             mcp_servers: &mcp_servers,
+            subagents: true,
         },
         stop,
     )?;
@@ -169,7 +170,7 @@ pub(in crate::agent) fn compact_context(
     let resumed = Boundary::from_response(requested, &response, configuration, place, approvals)
         .map_err(|_| continuity::refused())?;
     if response["thread"]["id"].as_str() != Some(target.thread_id.as_str())
-        || resumed.effective_boundary() != previous.effective_boundary()
+        || !resumed.same_effective(&previous)
     {
         return Err(continuity::refused());
     }

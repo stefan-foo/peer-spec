@@ -20,7 +20,7 @@
 //! and the follow-up list shows that reason on Steer now.
 use super::{
     AgentRun, AgentRunStatus, AgentSteering, AgentSteeringStatus, Capability, ProviderKind,
-    persistence,
+    companion, persistence,
 };
 use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -338,12 +338,18 @@ pub(super) fn admit(
     }
     // Steering bypasses turn capture, so the excerpts the message replies to precede its text.
     // The follow-up's stored source stays untouched for the transcript.
-    let quoted = crate::conversations::excerpt_replies::markdown(
-        &crate::conversations::excerpt_replies::list(
-            db,
-            crate::attachments::Holder::FollowUp(follow_up_id),
-        )?,
-    );
+    let mut quoted = String::new();
+    for reply in crate::conversations::excerpt_replies::list(
+        db,
+        crate::attachments::Holder::FollowUp(follow_up_id),
+    )? {
+        // Only what the second agent wrote needs its author: the session knows the rest.
+        let (excerpt, note) = (&reply.excerpt, &reply.note);
+        quoted.push_str(&match companion::author_of(db, &reply.source_message_id)? {
+            Some(author) => super::capture::quote_of(&author, excerpt, note),
+            None => crate::conversations::excerpt_replies::quote(excerpt, note),
+        });
+    }
     let context = crate::plugins::ask_context::steering_text(
         db,
         crate::attachments::Holder::FollowUp(follow_up_id),

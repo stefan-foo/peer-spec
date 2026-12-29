@@ -1,5 +1,6 @@
 //! Bounded source comparisons shared by core state reconciliation and native presentation.
 use similar::{Algorithm, ChangeTag, TextDiff};
+use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 /// Maximum UTF-8 bytes per side, matching the editable document boundary.
@@ -60,6 +61,47 @@ pub struct ProposalDiffOutput {
 /// Tokenization and row materialization remain bounded by the document byte limit.
 pub fn proposal_diff(before: &str, after: &str) -> ProposalDiffOutput {
     proposal_diff_with_deadline(before, after, Instant::now() + PROPOSAL_DIFF_BUDGET)
+}
+
+/// The changed passages of [`proposal_diff`] as unified difference text, at most `limit` bytes of
+/// sources and of text. Refuses the entire comparison instead of dropping changes from it.
+pub(crate) fn unified(before: &str, after: &str, limit: usize) -> Option<String> {
+    if before.len() + after.len() > limit
+        || before.lines().chain(after.lines()).take(10_001).count() > 10_000
+    {
+        return None;
+    }
+    let mut text = String::new();
+    for hunk in proposal_diff(before, after).hunks? {
+        let old = hunk
+            .rows
+            .iter()
+            .find_map(|row| row.before_line_number)
+            .unwrap_or(0);
+        let new = hunk
+            .rows
+            .iter()
+            .find_map(|row| row.after_line_number)
+            .unwrap_or(0);
+        writeln!(text, "@@ -{old} +{new} @@").ok()?;
+        for row in hunk.rows {
+            text.push(match row.kind {
+                ProposalDiffRowKind::Added => '+',
+                ProposalDiffRowKind::Removed => '-',
+                ProposalDiffRowKind::Context => ' ',
+            });
+            text.push_str(&row.source);
+            match row.line_ending {
+                ProposalDiffLineEnding::Lf => text.push('\n'),
+                ProposalDiffLineEnding::Crlf => text.push_str("\r\n"),
+                ProposalDiffLineEnding::None => text.push_str("\n\\ No newline at end of file\n"),
+            }
+        }
+        if text.len() > limit {
+            return None;
+        }
+    }
+    Some(text)
 }
 
 fn proposal_diff_with_deadline(before: &str, after: &str, deadline: Instant) -> ProposalDiffOutput {

@@ -3,7 +3,12 @@ import { act, createElement as h, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
-import type { AgentRunStatus, ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
+import type {
+  AgentRunStatus,
+  CompanionFailure,
+  ConversationSnapshot,
+  RunFailureKind,
+} from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { useTranscriptFailure } from "./useTranscriptFailure";
 
@@ -38,11 +43,13 @@ function Probe({
   dismissed = false,
   contextRefused = false,
   failureKind = null,
+  failedRun = null,
 }: {
   status: AgentRunStatus;
   dismissed?: boolean;
   contextRefused?: boolean;
   failureKind?: RunFailureKind | null;
+  failedRun?: CompanionFailure | null;
 }) {
   const working = {
     runId: "r1",
@@ -51,7 +58,11 @@ function Probe({
     failureKind,
     work: workLineModel(status, null, 0, "", "The provider stopped"),
   };
-  const snapshot = { latest_run_id: "r1", latest_run_failure_dismissed: dismissed } as ConversationSnapshot;
+  const snapshot = {
+    latest_run_id: "r1",
+    latest_run_failure_dismissed: dismissed,
+    companion: { failed_run: failedRun },
+  } as ConversationSnapshot;
   const result = useTranscriptFailure("spec", "c1", working, snapshot, vi.fn());
   useEffect(() => {
     report(result);
@@ -85,6 +96,16 @@ describe("the transcript's failed agent turn", () => {
     expect(mocks.session.retryFailedRun).toHaveBeenCalledExactlyOnceWith("r1");
     expect(mocks.session.dismissRunFailure).toHaveBeenCalledExactlyOnceWith("r1");
     expect(mocks.runAppCommand).toHaveBeenCalledExactlyOnceWith("open_settings");
+    view.unmount();
+  });
+
+  it("offers no Retry for what the two agents did by themselves", () => {
+    const view = mount(h(Probe, { status: "Failed", failedRun: { run_id: "r1", can_retry: false } }));
+    expect(actions()).toEqual(["dismiss"]);
+    view.rerender(h(Probe, { status: "Failed", failedRun: { run_id: "r1", can_retry: true } }));
+    expect(actions()).toEqual(["retry", "dismiss"]);
+    view.rerender(h(Probe, { status: "Failed", failedRun: { run_id: "r0", can_retry: false } }));
+    expect(actions()).toEqual(["retry", "dismiss"]);
     view.unmount();
   });
 

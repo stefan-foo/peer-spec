@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount } from "../../components/mountForTest";
 import { EntityCache } from "../../app/entityCache";
-import type { AgentRun, ConversationRunWorkSteps, Message } from "../../generated/bindings";
+import type { AgentRun, CompanionState, ConversationRunWorkSteps, Message } from "../../generated/bindings";
 import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { useTranscriptWork } from "./useTranscriptWork";
 
@@ -67,6 +67,7 @@ const answer: Message = {
   suggested_replies: [],
   attachments: [],
   design_pictures: [],
+  second_agent: false,
   excerpt_replies: [],
   viewer_contexts: [],
   side_chats: [],
@@ -78,13 +79,15 @@ function Probe({
   messages = noMessages,
   activeRunId = null,
   latestRunId = null,
+  second = null,
 }: {
   id?: string;
   messages?: Message[];
   activeRunId?: string | null;
   latestRunId?: string | null;
+  second?: CompanionState | null;
 }) {
-  const state = useTranscriptWork(id, messages, activeRunId, latestRunId);
+  const state = useTranscriptWork(id, messages, activeRunId, latestRunId, second);
   return h(
     "pre",
     null,
@@ -419,6 +422,92 @@ describe("transcript work and streamed activity", () => {
     reads.run = { ...run, run_id: "r2", conversation_id: "c1", provisional_text: "Wrong discussion." };
     view.rerender(h(Probe, { id: "c2", activeRunId: "r2" }));
     expect(view.container.textContent).not.toContain("Wrong discussion.");
+    view.unmount();
+  });
+});
+
+describe("the second agent's work", () => {
+  const second: CompanionState = {
+    companion: { model: { provider: "claude", model_id: "opus" }, reasoning_effort: "high" },
+    may_add: true,
+    providers: ["codex", "claude"],
+    working_run_id: "r1",
+    failed_run: null,
+    can_continue: false,
+  };
+  const secondBatch: ConversationRunWorkSteps = { ...batch, by_second_agent: true };
+  beforeEach(() => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([secondBatch]);
+  });
+  const shown = (view: ReturnType<typeof mount>) =>
+    JSON.parse(view.container.textContent) as Record<
+      "working" | "secondWorking" | "secondFailed",
+      { runId: string } | null
+    >;
+
+  it("is never taken for the main agent's, and a silent reading leaves nothing", async () => {
+    const view = mount(h(Probe, { second }));
+    await settle();
+    expect(shown(view)).toMatchObject({ working: null, secondWorking: { runId: "r1" } });
+    vi.mocked(conversationWorkSteps).mockResolvedValue([]);
+    reads.run = { ...run, status: "Completed" };
+    view.rerender(h(Probe, { second: { ...second, working_run_id: null } }));
+    await settle();
+    expect(shown(view)).toMatchObject({ working: null, secondWorking: null, secondFailed: null });
+    view.unmount();
+  });
+
+  it("is told apart before the snapshot names it, and while it ends after its removal", async () => {
+    const view = mount(h(Probe, {}));
+    await settle();
+    expect(shown(view).working).toBeNull();
+    view.rerender(h(Probe, { second: { ...second, companion: null, working_run_id: null }, messages: [] }));
+    await settle();
+    expect(shown(view).working).toBeNull();
+    view.unmount();
+  });
+
+  it("does not hide a turn of the main agent the snapshot does not name yet", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...secondBatch, run_id: "r2" }, batch]);
+    const view = mount(h(Probe, { second: { ...second, working_run_id: "r2" } }));
+    await settle();
+    expect(shown(view)).toMatchObject({ working: { runId: "r1" }, secondWorking: { runId: "r2" } });
+    view.unmount();
+  });
+
+  it("shows its failed answer to the person", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...secondBatch, status: "Failed" }]);
+    reads.run = { ...run, status: "Failed", error: "Out of credit", context_refused: true };
+    const view = mount(
+      h(Probe, {
+        second: { ...second, working_run_id: null, failed_run: { run_id: "r1", can_retry: true } },
+      }),
+    );
+    await settle();
+    expect(shown(view)).toMatchObject({
+      working: null,
+      secondFailed: { runId: "r1", contextRefused: false },
+    });
+    view.unmount();
+  });
+
+  it("shows its failed reading, which the work steps leave out", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([]);
+    reads.run = { ...run, status: "Failed", error: "Out of credit" };
+    const failed = { ...second, working_run_id: null, failed_run: { run_id: "r1", can_retry: false } };
+    const view = mount(h(Probe, { latestRunId: "r0", second: failed }));
+    await settle();
+    expect(shown(view)).toMatchObject({ working: null, secondFailed: { runId: "r1" } });
+    view.unmount();
+  });
+
+  it("shows the main agent's failed automatic answer once, as the main agent's", async () => {
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, status: "Failed" }]);
+    reads.run = { ...run, status: "Failed", error: "Out of credit" };
+    const failed = { ...second, working_run_id: null, failed_run: { run_id: "r1", can_retry: false } };
+    const view = mount(h(Probe, { latestRunId: "r1", second: failed }));
+    await settle();
+    expect(shown(view)).toMatchObject({ working: { runId: "r1" }, secondFailed: null });
     view.unmount();
   });
 });

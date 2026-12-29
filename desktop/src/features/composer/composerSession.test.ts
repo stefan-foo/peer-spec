@@ -87,6 +87,7 @@ const comment = {
   recorded_at: "2026-10-06T10:00:00Z",
   attachments: [],
   design_pictures: [],
+  second_agent: false,
   excerpt_replies: [],
   viewer_contexts: [],
   side_chats: [],
@@ -153,6 +154,8 @@ function fakeApi() {
       return Promise.resolve(null);
     },
     stopAgent: never,
+    setSecondAgent: never,
+    removeSecondAgent: never,
     locateSkillMentions: () => Promise.resolve([]),
     locateExtensionCommands: () => Promise.resolve([]),
     locatePeerTokens: () => Promise.resolve([]),
@@ -620,6 +623,35 @@ describe("Stopping the discussion's turn", () => {
     session.requestState();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(session.getSnapshot().stopFailure).toBeNull();
+  });
+
+  it("stops the second agent too while the turn's stop is still in flight", async () => {
+    const host = fakeApi();
+    host.api.conversationSnapshot = () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: "main",
+        latest_run_id: "main",
+        companion: {
+          companion: { model: { provider: "claude", model_id: "opus" }, reasoning_effort: null },
+          may_add: true,
+          providers: ["claude"],
+          working_run_id: "second",
+          failed_run: null,
+          can_continue: false,
+        },
+      } as unknown as ConversationSnapshot);
+    const stopped: string[] = [];
+    host.api.stopAgent = (runId) => {
+      stopped.push(runId);
+      return new Promise(() => undefined);
+    };
+    const session = await readySession(host);
+    void session.stopRun();
+    void session.stopRun();
+    session.setTo({ kind: "second_agent" });
+    void session.stopRun();
+    expect(stopped).toEqual(["main", "second"]);
   });
 });
 
@@ -1371,5 +1403,94 @@ describe("Excerpt reply chips", () => {
     await session.addExcerptReply("m1", "one too many", "");
     expect(session.getSnapshot().draft.excerpt_replies).toHaveLength(1);
     expect(session.getSnapshot().attachmentFailure).toMatch(/at most 20/);
+  });
+});
+
+describe("the second agent of a discussion", () => {
+  const second = {
+    companion: { model: { provider: "claude", model_id: "opus" }, reasoning_effort: "high" },
+    may_add: true,
+    working_run_id: "second",
+    failed_run: null,
+    can_continue: false,
+  };
+  function secondHost() {
+    const host = fakeApi();
+    host.api.conversationSnapshot = () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: null,
+        latest_run_id: null,
+        companion: second,
+      } as ConversationSnapshot);
+    return host;
+  }
+
+  it("is stopped by its own run and says why it could not be removed", async () => {
+    const host = secondHost();
+    const stopped: string[] = [];
+    host.api.stopAgent = (runId) => {
+      stopped.push(runId);
+      return Promise.resolve(null);
+    };
+    host.api.removeSecondAgent = () => Promise.reject(failure("conflict", "The discussion changed."));
+    const session = await readySession(host);
+    expect(session.getSnapshot().secondAgent).toEqual(second);
+    await session.stopRun();
+    expect(stopped).toEqual(["second"]);
+    await session.removeSecondAgent();
+    expect(session.getSnapshot().failure).toBe("The second agent was not removed: The discussion changed.");
+  });
+
+  it("leaves To to your agent when it is gone, but not a recipient chosen meanwhile", async () => {
+    for (const [chosen, expected] of [
+      [null, "own_agent"],
+      ["chat", "chat"],
+    ] as const) {
+      const host = secondHost();
+      host.api.saveDraft = (_id, revision, title, body) =>
+        Promise.resolve({ ...draft, revision: revision + 1, title, body });
+      const saved: string[] = [];
+      host.api.saveComposerPreferences = (_id, preferences) => {
+        saved.push(preferences.to.kind);
+        return Promise.resolve(null);
+      };
+      const session = await readySession(host);
+      session.setTo({ kind: "second_agent" });
+      session.setProjection({ text: "What do you think?", mentions: [] });
+      await session.save();
+      host.api.conversationSnapshot = () =>
+        Promise.resolve({
+          conversation: { message_version: 7 },
+          active_run_id: null,
+          latest_run_id: null,
+          companion: { ...second, companion: null, working_run_id: null },
+        } as unknown as ConversationSnapshot);
+      session.requestState();
+      if (chosen !== null) session.setTo({ kind: chosen });
+      await vi.waitFor(() => {
+        expect(session.getSnapshot().secondAgent?.companion).toBeNull();
+      });
+      expect(session.getSnapshot().to.kind).toBe(expected);
+      expect(session.getSnapshot().projection.text).toBe("What do you think?");
+      await session.save();
+      expect(saved.at(-1)).toBe(expected);
+    }
+  });
+
+  it("keeps the draft when a message to it is refused", async () => {
+    const host = secondHost();
+    host.api.saveDraft = (_id, revision, title, body) =>
+      Promise.resolve({ ...draft, revision: revision + 1, title, body });
+    host.api.saveComposerPreferences = () => Promise.resolve(null);
+    host.api.submitAndAct = () => Promise.reject(failure("conflict", "It still answers another message."));
+    const session = await readySession(host);
+    session.setTo({ kind: "second_agent" });
+    session.setProjection({ text: "What do you think?", mentions: [] });
+    void session.submit();
+    await vi.waitFor(() => {
+      expect(session.getSnapshot().failure).toContain("It still answers another message.");
+    });
+    expect(session.getSnapshot().projection.text).toBe("What do you think?");
   });
 });

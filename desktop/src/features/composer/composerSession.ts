@@ -5,6 +5,7 @@ import type {
   AgentChoice,
   AgentRun,
   CompactionOutcome,
+  CompanionState,
   ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
@@ -42,9 +43,9 @@ import {
   answersOnly as sendsAnswer,
   attachmentsBlockedReason,
   canResumeConversation,
-  discussionTurnRunId,
   resumeIntent,
   steersTurn,
+  stoppableRunId,
 } from "./composerAdvice";
 import { type ComposerRecipient, ownAgent, sameRecipient } from "./recipient";
 import {
@@ -146,6 +147,10 @@ export interface ComposerApi extends SubmissionApi {
   /** `compact_agent_context`: compacts the discussion's own agent context now, as a long operation. */
   compactAgentContext: (operationId: string, conversationId: string) => Promise<CompactionOutcome>;
   stopAgent: (runId: string) => Promise<unknown>;
+  /** `set_second_agent`: brings a second agent into the discussion, or changes its model or level. */
+  setSecondAgent: (conversationId: string, choice: InlineChatDefaults) => Promise<unknown>;
+  /** `remove_second_agent`: takes the second agent out of the discussion; its messages stay. */
+  removeSecondAgent: (conversationId: string) => Promise<unknown>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   locateExtensionCommands: (body: string) => Promise<LocatedExtensionCommand[]>;
   locatePeerTokens: (body: string) => Promise<LocatedPeerToken[]>;
@@ -298,6 +303,8 @@ export interface ComposerSnapshot {
   runFailureBusy: boolean;
   /** Why the last Continue conversation, or Retry, Start new session or Dismiss of the failed run, did not take effect. */
   runFailureActionFailure: string | null;
+  /** The discussion's second agent, or whether it can have one; `null` before the discussion is posted or read. */
+  secondAgent: CompanionState | null;
   /** The discussion revision the state was read at; the displayed version an explicit action captures. */
   messageVersion: number | null;
   /** The newest posted comment of a person, the target of Continue conversation. */
@@ -306,8 +313,8 @@ export interface ComposerSnapshot {
   continuing: boolean;
   /** Why the last Stop could not be requested. */
   stopFailure: string | null;
-  /** A stop request is in flight; the run's own state then settles it. */
-  stopping: boolean;
+  /** The run whose stop request is in flight; the run's own state then settles it. */
+  stoppingRunId: string | null;
   /** Sending or taking a message back owns the draft until the core's new revision is shown. */
   posting: boolean;
   /** A submission whose outcome is not known is retained, so the next send can only replay it. */
@@ -465,11 +472,12 @@ export class ComposerSession {
       latestRunFailureDismissed: false,
       runFailureBusy: false,
       runFailureActionFailure: null,
+      secondAgent: null,
       messageVersion: null,
       latestHuman: null,
       continuing: false,
       stopFailure: null,
-      stopping: false,
+      stoppingRunId: null,
       posting: false,
       submissionPending: false,
       failure: null,
@@ -725,6 +733,34 @@ export class ComposerSession {
     this.patch({ model });
     this.scheduleSave();
     this.requestState();
+  }
+
+  /** Brings a second agent into the discussion, or gives its part to another model or level. */
+  setSecondAgent(choice: InlineChatDefaults): Promise<void> {
+    return this.changeSecondAgent("The second agent was not changed", (conversationId) =>
+      this.deps.api.setSecondAgent(conversationId, choice),
+    );
+  }
+
+  /** Takes the second agent out of the discussion; its messages stay. */
+  removeSecondAgent(): Promise<void> {
+    return this.changeSecondAgent("The second agent was not removed", (conversationId) =>
+      this.deps.api.removeSecondAgent(conversationId),
+    );
+  }
+
+  private async changeSecondAgent(
+    failure: string,
+    change: (conversationId: string) => Promise<unknown>,
+  ): Promise<void> {
+    const conversationId = this.current.draft.conversation_id;
+    if (conversationId === null) return;
+    try {
+      await change(conversationId);
+      this.requestState();
+    } catch (error: unknown) {
+      this.patch({ failure: `${failure}: ${describeFailure(error)}` });
+    }
   }
 
   /** Chooses the mode of this discussion’s next turns; other discussions keep following their defaults. */
@@ -1155,6 +1191,7 @@ export class ComposerSession {
         // Why Retry or Dismiss failed belongs to the run it was for; why a Stop failed, to the turn it was for.
         ...(discussion?.latest_run_id === this.current.latestRunId ? {} : { runFailureActionFailure: null }),
         ...(discussion?.active_run_id === this.current.activeRunId ? {} : { stopFailure: null }),
+        secondAgent: discussion?.companion ?? null,
         messageVersion: discussion?.conversation.message_version ?? null,
         latestHuman,
       });
@@ -1170,9 +1207,14 @@ export class ComposerSession {
   /**
    * The core answered an empty composer whose saved To is out of reach with your agent (D10): To
    * moves there, saved like any choice, without a notice (SPEC-035 A12). Only an answer
-   * for the saved choices and text counts, so text typed meanwhile keeps To.
+   * for the saved choices and text counts, so text typed meanwhile keeps To. A second agent that is
+   * gone, removed in any window, leaves To to your agent whatever is written, as in the core.
    */
   private adoptMovedRecipient(state: ComposerState): void {
+    if (this.current.to.kind === "second_agent" && this.current.secondAgent?.companion === null) {
+      this.setTo(ownAgent);
+      return;
+    }
     if (state.to_notice === null || this.current.state !== state || this.hasUnsaved()) return;
     if (sameRecipient(state.to, this.current.to)) return;
     this.setTo(state.to);
@@ -1544,18 +1586,17 @@ export class ComposerSession {
 
   // --- the turn in progress: stop ------------------------------------------------------------------
 
-  /** Requests a stop of the discussion's turn in progress and returns at once; the outcome is a run change. */
-  async stopRun(): Promise<void> {
-    const runId = discussionTurnRunId(this.current);
-    if (runId === null || this.current.stopping) return;
-    this.patch({ stopping: true, stopFailure: null });
+  /** Requests a stop of `runId`, else of the run Stop ends, and returns at once; the outcome is a run change. */
+  async stopRun(runId = stoppableRunId(this.current)): Promise<void> {
+    if (runId === null || this.current.stoppingRunId === runId) return;
+    this.patch({ stoppingRunId: runId, stopFailure: null });
     try {
       await this.deps.api.stopAgent(runId);
       this.requestState();
     } catch (error: unknown) {
       this.patch({ stopFailure: describeFailure(error) });
     } finally {
-      this.patch({ stopping: false });
+      if (this.current.stoppingRunId === runId) this.patch({ stoppingRunId: null });
     }
   }
 

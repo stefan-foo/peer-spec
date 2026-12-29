@@ -42,6 +42,8 @@ pub(super) struct TurnFacts<'a> {
     pub intent: AgentActionIntent,
     /// Whether the provider runs with the local user's native filesystem and network access.
     pub full_access: bool,
+    /// The turn only reads, whatever the access.
+    pub reads_only: bool,
     /// The captured auto-accept of a Request edit turn in a specification; `None` otherwise.
     pub auto_accept: Option<bool>,
     /// The private copy the turn works in, when it holds one.
@@ -76,6 +78,9 @@ pub(super) struct TurnFacts<'a> {
     /// one turn holds.
     pub omitted_messages: usize,
 }
+
+/// The access of a turn that only reads ([`crate::agent::Access::reading_only`]).
+const READS_ONLY: &str = "This turn only reads: it can change no file, also where you may write in other turns, and nobody approves requests or answers questions during it.";
 
 /// The per-turn context of a turn (`peerspec_action`): one line on people and auto-accept, the
 /// paths the context does not hold yet and the turn's own (scratch and turn context), then only
@@ -141,10 +146,11 @@ pub(super) fn turn_context(facts: &TurnFacts<'_>) -> String {
     }
     if facts.full_access {
         lines.push("Full access: commands run with your user's normal file and network access. Use it for the requested work. Keep specification edits in the designated copy or direct-write folder.".into());
-    } else if facts.means == EditingMeans::ConfinedCommands {
+    } else if facts.means == EditingMeans::ConfinedCommands && !facts.reads_only {
         lines.push("The paths above describe the sandbox defaults. When needed for the requested work (for example Git signing or credential helpers), use the provider's native approval mechanism to retry a blocked command outside the sandbox. Do not read or print credentials to diagnose it.".into());
     }
     match facts.intent {
+        _ if facts.reads_only => lines.push(READS_ONLY.into()),
         AgentActionIntent::Answer if facts.copy.is_some() => {
             lines.push("/ask: answer only. Leave the copy unchanged; edits are discarded.".into())
         }

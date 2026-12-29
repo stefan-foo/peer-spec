@@ -58,7 +58,8 @@ pub(in crate::agent) enum ApprovalDecision {
 /// `conversation_id` frozen with `access`: [`ApprovalDecision::Allow`] under full access, or for
 /// a request `for_discussion` may cover (a command no sandbox confines) while the discussion
 /// allows such commands, unless the turn answers `another_persons_request` or came from a phone;
-/// `None` when the person decides. Reads the discussion's stored choices.
+/// `None` when the person decides. A turn that only reads gets [`ApprovalDecision::Deny`]. Reads
+/// the discussion's stored choices.
 pub(in crate::agent) fn automatic_decision(
     connection: &Connection,
     conversation_id: &str,
@@ -67,6 +68,9 @@ pub(in crate::agent) fn automatic_decision(
     phone_origin: bool,
     for_discussion: bool,
 ) -> Result<Option<ApprovalDecision>, WorkbenchError> {
+    if access.reads_only() {
+        return Ok(Some(ApprovalDecision::Deny));
+    }
     let allowed = !phone_origin
         && (access.is_full()
             || (for_discussion
@@ -414,6 +418,13 @@ mod tests {
             automatic_decision(&db, "c", auto_review, false, false, false).unwrap(),
             None
         );
+        // A turn that only reads is refused, whatever the discussion allows.
+        for access in [Access::ASK, Access::FULL] {
+            assert_eq!(
+                automatic_decision(&db, "c", access.reading_only(), false, false, true).unwrap(),
+                Some(ApprovalDecision::Deny)
+            );
+        }
         assert_eq!(
             automatic_decision(&db, "c", Access::FULL, false, false, false).unwrap(),
             Some(ApprovalDecision::Allow)

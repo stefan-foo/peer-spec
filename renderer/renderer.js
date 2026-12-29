@@ -907,7 +907,7 @@
   // scripts, forms, popups or navigation, an opaque origin, and the content policy this document passes on (no
   // network, images only from the asset origin); the frame takes no pointer or focus, so the card stays the control.
   // Only the latest message of the transcript, an answer of the person's own agent not yet answered, can be chosen
-  // from: a single-choice card sends at once; with `multiple`, cards toggle and Send sends them. "Something else…"
+  // from (what the discussion's second agent wrote or was sent, `is-second`, does not count): a single-choice card sends at once; with `multiple`, cards toggle and Send sends them. "Something else…"
   // asks the host to focus the composer. The host decides again whether the choice is still offered. Arrow keys move
   // between the cards of an open block, Home and End to its first and last; Enter or Space chooses.
   //
@@ -1027,7 +1027,7 @@
   }
 
   function installOptions(root) {
-    const messages = root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-']");
+    const messages = root.querySelectorAll(":scope > .discussion-transcript > article.discussion-message[id^='message-']:not(.is-second)");
     const latest = messages[messages.length - 1] ?? null;
     root.querySelectorAll(optionsSelector).forEach(block => {
       const article = block.closest("article.discussion-message");

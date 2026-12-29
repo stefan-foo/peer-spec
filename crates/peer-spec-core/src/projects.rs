@@ -3,6 +3,7 @@
 //! short writer sections that revalidate generations and identities (prepare → commit).
 //! Every scan registers its supersession key (`operations::ScanKind`) for as long as it runs.
 mod root_completion;
+use crate::agent::companion;
 use crate::operations::ScanKind;
 use crate::spec_path::SpecPath;
 use crate::{
@@ -416,6 +417,14 @@ impl Workbench {
         expected_generation: u64,
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         self.core.operations().cancel_project_scans(project_id);
+        self.before_automatic_runs(|| self.remove_project_once(project_id, expected_generation))
+    }
+
+    fn remove_project_once(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut state = self.writer()?;
         let specification_ids = {
             let mut query = state
@@ -435,7 +444,10 @@ impl Workbench {
         // The discussions themselves are kept and hidden with the project; adding the same
         // folder again shows them (SPEC-014 REQ-079.6).
         let project_run_reserved: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE project_id=?1)",
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM agent_reservations r WHERE project_id=?1 AND NOT {})",
+                companion::automatic_run("r.run_id")
+            ),
             [project_id],
             |row| row.get(0),
         )?;
@@ -455,6 +467,9 @@ impl Workbench {
             |row| row.get(0),
         )?;
         state.checkouts.require_unreserved(Path::new(&path))?;
+        self.require_no_automatic_run(&transaction, |run| {
+            run.works_for(&specification_ids, &[project_id])
+        })?;
         transaction.execute(
             "UPDATE projects SET opened=0,catalog_generation=?1 WHERE id=?2",
             params![next_generation(expected_generation)?, project_id],

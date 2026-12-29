@@ -1,0 +1,123 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Render an HTML design from your current specification working folder and return its image. Optional visual context; this is a fresh render, not the person's saved request picture.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "description": "The window height in CSS pixels. Defaults to the size the person asked about, otherwise 10/16 of the width.",
+            "maximum": 2576,
+            "minimum": 200,
+            "type": "integer"
+          },
+          "screen": {
+            "description": "The design's path relative to the specification folder, for example designs/checkout.html.",
+            "type": "string"
+          },
+          "width": {
+            "description": "The window width in CSS pixels. Defaults to the size the person asked about, otherwise 1280.",
+            "maximum": 2576,
+            "minimum": 200,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "screen"
+        ],
+        "type": "object"
+      },
+      "name": "look_at_design",
+      "title": "Look at a design"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Shows the private viewer image captured when the person sent a request. Use a snapshot_id from that request's viewer context when seeing what the person saw would help. Optional: structured facts and ordinary conversation do not require an image. This is historical visual evidence, not a live desktop screenshot or a new render.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "snapshot_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id"
+        ],
+        "type": "object"
+      },
+      "name": "look_at_view",
+      "title": "Look at the requested view"
+    },
+    {
+      "description": "Optionally set a concise discussion title or up to three useful next replies written as the user. Replaces earlier hints for this turn. Keep your answer as ordinary text; no metadata wrapper is needed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "suggested_replies": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 80,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "set_reply_metadata"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Return the saved picture from the design request, as it looked when sent.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "attachment_id": {
+            "description": "The attachment_id from this design request's images.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment_id"
+        ],
+        "type": "object"
+      },
+      "name": "look_at_request_picture",
+      "title": "Look at a saved request picture"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Request a screenshot of PeerSpec's visible main window. Requires the person's separate permission. Does not capture the desktop or other apps.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "Why the image would help, shown to the person.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "look_at_peer_spec",
+      "title": "Look at the PeerSpec window"
+    }
+  ]
+}

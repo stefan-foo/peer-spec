@@ -24,6 +24,7 @@ fn every_error_variant_has_its_stable_code() {
             "store_refused",
         ),
         (WorkbenchError::NotAdmitted(text()), "not_admitted"),
+        (WorkbenchError::AutomaticRuns(vec![text()]), "unavailable"),
         (WorkbenchError::Cancelled(text()), "cancelled"),
         (WorkbenchError::OutcomeUnknown(text()), "outcome_unknown"),
         (

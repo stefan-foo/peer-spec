@@ -616,7 +616,7 @@ impl Workbench {
     ) -> Result<CatalogSnapshot, WorkbenchError> {
         let git = self.git()?;
         let root = PathBuf::from(&snapshot.root);
-        let (affected, reservation) = {
+        let (affected, reservation) = self.before_automatic_runs(|| {
             let mut state = self.writer()?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
@@ -648,6 +648,9 @@ impl Workbench {
             for id in &affected {
                 crate::creation::require_no_creation_in_progress(&state.store, id)?;
             }
+            self.require_no_automatic_run(&transaction, |run| {
+                run.works_for(&specifications, &affected)
+            })?;
             cancellation.check()?;
             // Advance all overlapping project generations even after a refused/partial checkout.
             // Filesystem changes cannot be rolled back by a SQLite transaction.
@@ -667,8 +670,8 @@ impl Workbench {
                 .retain(|_, p| !affected.contains(&p.project_id));
             state.publish_catalog()?;
             // Still under the same writer section, so the root checked above is free.
-            (affected, state.reserve_checkout(&root)?)
-        };
+            Ok((affected, state.reserve_checkout(&root)?))
+        })?;
         // Scans under the root can no longer publish; stop them instead of letting them fail late.
         self.core.operations().cancel_scans_under(&root);
         #[cfg(test)]

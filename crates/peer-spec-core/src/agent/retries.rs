@@ -29,6 +29,7 @@
 //!
 //! Depends on `capture` for the repeated request, `submission` for admission and `follow_ups` for
 //! the waiting person's messages.
+use super::companion::{self, COMPANION_RUN};
 use super::{
     AgentChoice, AgentIntegrations, AgentRun, AgentRunStatus, RunFailureKind, TurnPreparation,
     capture, persistence,
@@ -67,10 +68,12 @@ struct Origin {
 impl Workbench {
     /// Retry on the discussion's failed run `failed_run_id`: its action runs again as the new run
     /// `run_id`, with the person's words resent (see the module documentation). An identity that
-    /// was already admitted returns its run.
+    /// was already admitted returns its run. The second agent's failed answer to the person is
+    /// answered again by that agent.
     ///
     /// Errors: `Conflict` when the run did not fail, is a queued editing request (its queue runs
-    /// it again on Dismiss) or a newer run of the discussion exists; every refusal of an admission.
+    /// it again on Dismiss), nobody asked for it, its second agent is gone, or a newer run of the
+    /// discussion (of the second agent, for its own) exists; every refusal of an admission.
     pub fn retry_failed_run(
         &self,
         failed_run_id: &str,
@@ -78,7 +81,22 @@ impl Workbench {
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(failed_run_id)?;
         crate::conversations::valid_id(run_id)?;
-        let origin = {
+        let addressee = {
+            let failed = persistence::load(&*self.core.reads()?, failed_run_id)?;
+            failed.map_or(Ok(None), |run| self.addressee(&run.conversation_id))?
+        };
+        self.before_automatic_runs(|| {
+            self.retry_failed_run_once(addressee.as_ref(), failed_run_id, run_id)
+        })
+    }
+
+    fn retry_failed_run_once(
+        &self,
+        addressee: Option<&companion::Companion>,
+        failed_run_id: &str,
+        run_id: &str,
+    ) -> Result<AgentRun, WorkbenchError> {
+        let (origin, purpose) = {
             let state = self.writer()?;
             if let Some(admitted) = persistence::load(&state.store.connection, run_id)? {
                 let failed = persistence::load(&state.store.connection, failed_run_id)?;
@@ -100,9 +118,20 @@ impl Workbench {
                     "A queued request runs again when you dismiss its failure.".into(),
                 ));
             }
-            require_latest(&state.store.connection, &origin.run)?;
-            origin
+            let purpose = companion::purpose(&state.store.connection, failed_run_id)?;
+            if purpose.is_automatic() {
+                return Err(WorkbenchError::Conflict(
+                    "The agents' own exchange is continued, not retried.".into(),
+                ));
+            }
+            if purpose.is_ordinary() {
+                require_latest(&state.store.connection, &origin.run)?;
+            }
+            (origin, purpose)
         };
+        if purpose.is_companion() {
+            return self.retry_reply(&origin.run, addressee, &origin.trigger_message_id, run_id);
+        }
         self.await_ended_turns(&origin.run.conversation_id)?;
         let turn = self.prepare_retry(&origin);
         let state = self.writer()?;
@@ -207,28 +236,38 @@ fn origin(state: &WriterSection<'_>, run_id: &str) -> Result<Origin, WorkbenchEr
     let run = persistence::load(connection, run_id)?
         .ok_or_else(|| WorkbenchError::NotFound("This agent turn no longer exists.".into()))?;
     let action = capture::identity(state, &run)?.action;
-    let configuration = persistence::admission(connection, run_id)?.configuration;
     Ok(Origin {
         trigger_message_id: action.trigger_message_id,
         intent: action.intent,
-        choice: AgentChoice {
-            model: configuration.model,
-            reasoning_effort: configuration.reasoning_effort,
-            integrations: Some(AgentIntegrations {
-                mcp_servers_enabled: configuration.mcp_servers_enabled,
-                plugins_enabled: configuration.plugins_enabled,
-                skills_enabled: configuration.skills_enabled,
-            }),
-        },
+        choice: choice_of(connection, run_id)?,
         run,
+    })
+}
+
+/// The choice that the run `run_id` was admitted with.
+pub(super) fn choice_of(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<AgentChoice, WorkbenchError> {
+    let configuration = persistence::admission(connection, run_id)?.configuration;
+    Ok(AgentChoice {
+        model: configuration.model,
+        reasoning_effort: configuration.reasoning_effort,
+        integrations: Some(AgentIntegrations {
+            mcp_servers_enabled: configuration.mcp_servers_enabled,
+            plugins_enabled: configuration.plugins_enabled,
+            skills_enabled: configuration.skills_enabled,
+        }),
     })
 }
 
 /// Refuses a retry of `run` once a newer run of its discussion exists.
 fn require_latest(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
     let newer: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_runs r JOIN agent_runs failed ON failed.id=?2
-             WHERE r.conversation_id=?1 AND r.ordinal>failed.ordinal)",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_runs r JOIN agent_runs failed ON failed.id=?2
+             WHERE r.conversation_id=?1 AND r.ordinal>failed.ordinal AND NOT {COMPANION_RUN})"
+        ),
         params![run.conversation_id, run.run_id],
         |row| row.get(0),
     )?;
@@ -294,6 +333,7 @@ pub(super) fn can_repeat_action(
     if run.status != AgentRunStatus::Failed
         || !run.provisional_text.trim().is_empty()
         || super::asks::is_ask(connection, run_id)?
+        || !companion::purpose(connection, run_id)?.is_ordinary()
     {
         return Ok(false);
     }
@@ -313,7 +353,8 @@ pub(super) fn can_repeat_action(
                        AND json_extract(a.input,'$.manifest.action.intent')=json_extract(current.input,'$.manifest.action.intent')))
                  AND (?3 OR NOT EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=r.conversation_id AND {waiting}))
                  AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.conversation_id=r.conversation_id AND j.state IN('Queued','NeedsResubmission'))
-                 AND NOT EXISTS(SELECT 1 FROM agent_runs newer WHERE newer.conversation_id=r.conversation_id AND newer.ordinal>r.ordinal)
+                 AND NOT EXISTS(SELECT 1 FROM agent_runs newer WHERE newer.conversation_id=r.conversation_id AND newer.ordinal>r.ordinal
+                     AND NOT EXISTS(SELECT 1 FROM companion_runs q WHERE q.run_id=newer.id))
              FROM agent_runs r WHERE r.id=?1",
             waiting = super::follow_ups::WAITING_FOLLOW_UP
         ),

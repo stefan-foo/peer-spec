@@ -84,6 +84,11 @@ pub(super) struct PreparedChoice {
 }
 
 impl PreparedChoice {
+    /// Whether this was prepared for `choice` rather than for another one or a default.
+    pub(super) fn is(&self, choice: &AgentChoice) -> bool {
+        self.explicit.as_ref() == Some(choice)
+    }
+
     /// Reads the defaults and looks up cached discovery for the turn's working directory.
     pub(super) fn prepare(
         core: &CoreState,

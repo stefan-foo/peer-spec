@@ -33,6 +33,7 @@ mod http;
 mod request_picture;
 pub(crate) mod view;
 
+use super::companion;
 use super::extensions::{McpServer, McpTransport};
 use crate::execution::recover_lock;
 use crate::{Cancellation, CoreState, WorkbenchError};
@@ -111,12 +112,14 @@ pub(crate) struct LiveTurn {
     /// The design request's viewport the turn acts on, if any: the default size of a look.
     pub viewport: Option<(u32, u32)>,
     pub plugin_sessions: Vec<String>,
+    /// What the turn is for, which decides the tools it has.
+    pub purpose: companion::Purpose,
     pub cancellation: Cancellation,
 }
 
 /// Checks current run authority before a tool starts or commits visual evidence. Callers that
 /// commit use their writer transaction, so a durable Stop or deletion cannot race the check.
-fn require_live_turn(
+pub(super) fn require_live_turn(
     connection: &rusqlite::Connection,
     turn: &LiveTurn,
 ) -> Result<(), WorkbenchError> {
@@ -411,7 +414,7 @@ fn answer(core: &CoreState, request: &http::Request) -> http::Response {
 
 /// The JSON-RPC reply to `message` from the context of `token`; `None` for a notification or a
 /// response, which are accepted without a reply.
-fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
+pub(super) fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
     let Some(object) = message.as_object() else {
         return Some(error(Value::Null, -32600, "Invalid Request"));
     };
@@ -457,7 +460,29 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
             Err(message) => json!({"error": {"message": message}}),
         },
         Some("tools/list") => {
-            json!({"tools": [look_tool(), view_tool(), metadata_tool(), request_picture_tool(), app_view_tool()]})
+            let tools = if second_agent_turn(core, token).is_some() {
+                json!([companion::contribute_tool()])
+            } else {
+                json!([
+                    look_tool(),
+                    view_tool(),
+                    metadata_tool(),
+                    request_picture_tool(),
+                    app_view_tool()
+                ])
+            };
+            json!({"tools": tools})
+        }
+        Some("tools/call") if let Some(turn) = second_agent_turn(core, token) => {
+            if params["name"] != "contribute" {
+                return Some(error(id, -32602, "Unknown tool"));
+            }
+            companion::contribute(core, &turn, &params["arguments"]).unwrap_or_else(|error| {
+                json!({"content":[{"type":"text","text":error.to_string()}],"isError":true})
+            })
+        }
+        Some("tools/call") if refuses_automatic_turn(core, token, &params["name"]) => {
+            json!({"content":[{"type":"text","text":"Nobody asked for this turn, so it can only read."}],"isError":true})
         }
         Some("tools/call") => match params["name"].as_str() {
             Some("set_reply_metadata") => match core
@@ -479,6 +504,28 @@ fn dispatch(core: &CoreState, token: &str, message: &Value) -> Option<Value> {
         _ => return Some(error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// The live turn of the context of `token` when it is the second agent's, whose only tool is its
+/// own: the same in every turn, so its session's cached beginning stays.
+fn second_agent_turn(core: &CoreState, token: &str) -> Option<LiveTurn> {
+    let turn = core.peer_spec_tools().live_turn(token).ok()?;
+    turn.purpose.is_companion().then_some(turn)
+}
+
+/// Whether the call of `tool` needs a turn that somebody asked for, and the live turn of the
+/// context of `token` is the main agent's automatic one: it changes nothing and asks nothing of the
+/// person's window.
+fn refuses_automatic_turn(core: &CoreState, token: &str, tool: &Value) -> bool {
+    let only_reads = matches!(
+        tool.as_str().and_then(VisualTool::named),
+        Some(VisualTool::Design | VisualTool::RequestPicture | VisualTool::ViewerSnapshot)
+    );
+    !only_reads
+        && core
+            .peer_spec_tools()
+            .live_turn(token)
+            .is_ok_and(|turn| turn.purpose.is_automatic())
 }
 
 fn metadata_tool() -> Value {

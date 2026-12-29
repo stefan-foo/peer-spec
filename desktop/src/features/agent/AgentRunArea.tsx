@@ -2,6 +2,7 @@ import { type ReactElement, useLayoutEffect, useRef } from "react";
 
 import { InlineNotice, WorkingText } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
+import { isStopping } from "../composer/composerAdvice";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
 import { CapacityRetryNotice } from "./CapacityRetryNotice";
@@ -99,9 +100,9 @@ export function AgentRunArea({
         <QuestionForm
           key={question.key}
           session={question}
-          stopDisabled={snapshot.stopping}
+          stopDisabled={isStopping(snapshot, run?.run_id ?? null)}
           onStop={() => {
-            void session.stopRun();
+            void session.stopRun(run?.run_id);
           }}
         />
       ))}

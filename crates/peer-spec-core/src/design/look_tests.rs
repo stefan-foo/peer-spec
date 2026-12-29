@@ -49,6 +49,7 @@ impl Looking {
             folder,
             viewport,
             plugin_sessions: Vec::new(),
+            purpose: crate::agent::companion::Purpose::Ordinary,
             cancellation: cancellation.clone(),
         };
         Self {

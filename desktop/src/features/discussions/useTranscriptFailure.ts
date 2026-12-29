@@ -1,7 +1,12 @@
 import { useCallback, useMemo } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import type { AgentRunStatus, ConversationSnapshot, RunFailureKind } from "../../generated/bindings";
+import type {
+  AgentRunStatus,
+  ConversationSnapshot,
+  ModelRef,
+  RunFailureKind,
+} from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import type { RunFailureAction } from "../agent/runPresentation";
 import type { WorkLineModel } from "../agent/workLineModel";
@@ -26,6 +31,7 @@ export function useTranscriptFailure(
   working: {
     runId: string;
     status: AgentRunStatus;
+    model?: ModelRef | null;
     contextRefused: boolean;
     failureKind: RunFailureKind | null;
     work: WorkLineModel;
@@ -39,16 +45,20 @@ export function useTranscriptFailure(
   const job = editing.activity?.jobs.find((entry) => entry.job_id === working?.runId);
   const dismissed =
     working !== null && snapshot?.latest_run_id === working.runId && snapshot.latest_run_failure_dismissed;
+  // What the two agents do by themselves is not retried.
+  const failedRun = snapshot?.companion.failed_run ?? null;
+  const unasked = failedRun !== null && failedRun.run_id === working?.runId && !failedRun.can_retry;
   const shown = useMemo((): TranscriptMarkers["working"] => {
     if (working === null || working.work.failure === null) return working;
     if (dismissed) return null;
     const actions: RunFailureAction[] = [];
     if (working.contextRefused) actions.push("newSession");
-    else if ((job === undefined && working.status === "Failed") || job?.can_retry) actions.push("retry");
+    else if (!unasked && ((job === undefined && working.status === "Failed") || job?.can_retry))
+      actions.push("retry");
     if (working.failureKind === "ProviderSetup") actions.push("openSettings");
     if (!job?.can_retry) actions.push("dismiss");
-    return { runId: working.runId, work: working.work, actions };
-  }, [working, dismissed, job]);
+    return { runId: working.runId, model: working.model, work: working.work, actions };
+  }, [working, dismissed, unasked, job]);
   const act = useCallback(
     (runId: string, action: RunFailureAction) => {
       if (conversationId === null || shown?.runId !== runId || !shown.actions?.includes(action)) return;

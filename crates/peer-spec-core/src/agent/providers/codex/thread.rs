@@ -116,6 +116,7 @@ pub(in crate::agent) fn turn(
             approvals,
             permissions,
             mcp_servers: &mcp_servers,
+            subagents: !capture.purpose.is_companion(),
         },
         stop,
         Some(Discussion {
@@ -163,6 +164,7 @@ pub(in crate::agent) fn turn(
             &place,
             &opened.overrides,
             &opened.integration_settings,
+            opened.tool_approvals.as_deref(),
             &policy,
             web,
             approvals,
@@ -218,7 +220,9 @@ pub(in crate::agent) fn turn(
     let prompt = capture.turn_prompt()?;
     let input = turn_input(&prompt, &capture.image_inputs()?, &capture.skill_inputs);
     let means = match permissions {
-        policy::Permissions::Sandboxed => EditingMeans::ConfinedCommands,
+        policy::Permissions::Sandboxed | policy::Permissions::ReadOnly => {
+            EditingMeans::ConfinedCommands
+        }
         policy::Permissions::FullAccess => EditingMeans::UnconfinedCommands,
     };
     let additional_context = capture.additional_context(
@@ -327,6 +331,7 @@ fn open_thread(
     place: &SessionPlace<'_>,
     overrides: &[(String, String)],
     integration_settings: &Value,
+    tool_approvals: Option<&[policy::ToolApproval]>,
     policy: &ContainmentPolicy,
     web: bool,
     approvals: policy::Approvals,
@@ -357,6 +362,9 @@ fn open_thread(
         }
     }
     let mut params = thread_params(configuration, place, web, approvals)?;
+    if place.access.reads_only() {
+        policy::read_only_config(&mut params["config"], tool_approvals, &place.mcp_servers()?)?;
+    }
     // A side chat's first context forks the parent's session when admission planned it; the turn
     // context is written once the outcome is known (SPEC-033 REQ-255.4).
     if continuation.thread_id.is_none()
@@ -438,7 +446,7 @@ fn open_thread(
         .is_some_and(|id| id != &thread_id)
         || previous
             .as_ref()
-            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
+            .is_some_and(|previous| !previous.same_effective(&boundary))
     {
         return Err(continuity::refused());
     }

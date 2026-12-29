@@ -153,7 +153,7 @@ fn held(
         "SELECT k.message_id,k.sources,m.ordinal<=(
              SELECT asked.ordinal FROM messages asked JOIN messages answer ON answer.replies_to=asked.id
              JOIN forked_messages copied ON copied.message_id=answer.id
-             WHERE answer.conversation_id=?1 ORDER BY answer.ordinal DESC LIMIT 1)
+             WHERE answer.conversation_id=?1 AND answer.companion_id IS NULL ORDER BY answer.ordinal DESC LIMIT 1)
          FROM forked_messages k JOIN messages m ON m.id=k.message_id WHERE m.conversation_id=?1",
     )?;
     let copies = copies.query_map([conversation_id], |row| {

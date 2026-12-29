@@ -34,6 +34,7 @@ const message = (overrides: Partial<Message>): Message => ({
   suggested_replies: [],
   attachments: [],
   design_pictures: [],
+  second_agent: false,
   excerpt_replies: [],
   viewer_contexts: [],
   side_chats: [],
@@ -1456,5 +1457,78 @@ describe("attachment markup", () => {
       "No close-up of place 1 on designs/ride &lt;2&gt;.html: there was no visible area to capture",
     );
     expect(html).not.toContain("No picture of designs/ride &lt;2&gt;.html");
+  });
+});
+
+describe("a discussion with two agents", () => {
+  const codex = { Provider: { provider: "codex", model: "astra" } };
+  const claude = { Provider: { provider: "claude", model: "opus" } };
+  const second = { provider: "claude", model_id: "opus" } as const;
+  const modelNames = new Map([
+    [authorModelKey("codex", "astra"), "Astra"],
+    [authorModelKey("claude", "opus"), "Opus"],
+  ]);
+  const exchange = [
+    message({ id: "p1" }),
+    message({ id: "a1", author: codex }),
+    message({ id: "g1", author: claude, second_agent: true, replies_to: "a1" }),
+    message({ id: "p2", second_agent: true }),
+  ];
+  const render = (messages: Message[], markers: Partial<Parameters<typeof transcriptMarkup>[4]> = {}) =>
+    transcriptMarkup(messages, new Map(), new Map(), true, { working: null, modelNames, ...markers });
+  const names = (markup: string) => [...markup.matchAll(/<strong[^>]*>([^<]*)</g)].map((match) => match[1]);
+
+  it("names each agent by its model and says which message went to the second one", () => {
+    const answered = [
+      ...exchange,
+      message({ id: "g2", author: claude, second_agent: true, replies_to: "p2" }),
+    ];
+    const markup = render(answered, { second });
+    expect(names(markup)).toEqual(["You", "Astra", "Opus", "You", "Opus"]);
+    expect(
+      [...markup.matchAll(/id="message-(\w+)" class="[^"]*is-second/g)].map((match) => match[1]),
+    ).toEqual(["g1", "p2", "g2"]);
+    expect(markup.match(/discussion-addressed">([^<]*)</)?.[1]).toBe("to the second agent");
+    expect(names(render(exchange.slice(0, 2)))).toEqual(["You", "Agent"]);
+  });
+
+  it("tells the second agent apart when both have the same model", () => {
+    const messages = [exchange[1], { ...exchange[2], author: codex }] as Message[];
+    expect(names(render(messages, { second: { provider: "codex", model_id: "astra" } }))).toEqual([
+      "Astra",
+      "Astra (second)",
+    ]);
+  });
+
+  it("shows its work by name, and its failed answer under the message it was for", () => {
+    const live = { runId: "g2", model: second, work: workLineModel("Running", [], Date.now()) };
+    const working = render(exchange, { second, secondWorking: live });
+    expect(names(working)).toEqual(["You", "Astra", "Opus", "You", "Opus"]);
+    expect(working).toContain("The second agent is cooking");
+    const failed = {
+      ...live,
+      work: workLineModel("Failed", [], Date.now(), "", "Out of credit"),
+      actions: ["retry", "dismiss"] as const,
+    };
+    const after = render([...exchange, message({ id: "a2", author: codex })], {
+      second,
+      secondFailed: failed,
+    });
+    expect(names(after)).toEqual(["You", "Astra", "Opus", "You", "Opus", "Astra"]);
+    expect(after).toContain("Out of credit");
+    expect(after).toContain("action-retry");
+    expect(after).toContain("action-dismiss");
+    const reading = render([...exchange, message({ id: "a2", author: codex })], {
+      second,
+      secondFailed: { ...failed, actions: ["dismiss"] },
+      secondFailedReading: true,
+    });
+    expect(names(reading)).toEqual(["You", "Astra", "Opus", "You", "Astra", "Opus"]);
+  });
+
+  it("keeps the main agent's suggested reply when the second agent writes after it", () => {
+    const suggesting = message({ id: "a1", author: codex, suggested_replies: ["Go on"] });
+    const heard = message({ id: "g1", author: claude, second_agent: true });
+    expect(suggestedPromptFor([suggesting, heard])).toBe(suggestedPromptFor([suggesting]));
   });
 });

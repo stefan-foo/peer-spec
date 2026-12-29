@@ -67,6 +67,7 @@ use super::live::{LiveProcess, SessionLaunch, SessionPurpose};
 use super::session_history;
 use super::stream::{Expected, Line, MessageProgress, Stream, ToolKind, tool_kind};
 use super::turn_folder;
+use crate::agent::companion::{self, Purpose};
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
     IntegrationState, PropertyRecord, RunContainment, ToolClass,
@@ -77,7 +78,7 @@ use crate::agent::{
     AgentConfiguration, AgentQuestion, AgentQuestionOption, AgentQuestionRequest, AgentRun,
     AgentRunStatus, AgentSteeringStatus, Capability, InputSupport, ModelRef, ProviderKind,
     approvals,
-    capture::{Capture, TurnPaths},
+    capture::{Capture, SessionPlace, TurnPaths},
     choice, continuity,
     extensions::{self, McpServer},
     fork_start, instructions,
@@ -110,6 +111,13 @@ const ASK_HOOK: &str = "ask_hook";
 const PROJECT_WRITE_HOOK: &str = "project_write_hook";
 /// The callback of the hook that keeps subagents in the foreground.
 const SUBAGENT_HOOK: &str = "subagent_hook";
+/// The callback of the hook that keeps the main agent's automatic turns reading only.
+const READING_HOOK: &str = "reading_hook";
+/// The tool calls that [`READING_HOOK`] is asked about: all but those that only read.
+const READING_HOOK_MATCHER: &str = "^(?!(Read|Grep|Glob|WebSearch|WebFetch)$)";
+/// What an automatic turn learns about a call that does more than read.
+const READING_REFUSED: &str =
+    "Nobody asked for this turn, so it can only read. Say in your answer what you would do.";
 /// The run-details notice, and the denial reason, when Claude Code refuses the question hook.
 const HOOK_REFUSED_NOTICE: &str = "Claude Code did not accept PeerSpec's question hook, so the agent could not ask questions in this turn.";
 /// The response to a malformed or protected file edit request.
@@ -154,20 +162,35 @@ pub(in crate::agent) fn turn(
         .find(|model| model.is(&configuration.model))
         .map_or(InputSupport::Unknown, |model| model.image_input);
     let web = settings.claude_web;
-    let permission_mode = PermissionMode::for_turn(capture.access);
-    let policy = {
+    // An automatic turn is started exactly like the turn it follows, so the session's cached
+    // beginning stays; what it may do is decided per tool call ([`READING_HOOK`]).
+    let automatic = capture.purpose == Purpose::Exchange;
+    let access = if automatic {
+        crate::agent::Access::new(capture.access.mode())
+    } else {
+        capture.access
+    };
+    let place = SessionPlace {
+        access,
+        ..capture.place()
+    };
+    let permission_mode = PermissionMode::for_turn(access);
+    let (policy, has_second_agent) = {
         let reads = state.reads()?;
         let version = continuity::policy_version(&reads, &run.context_id)?;
-        ContainmentPolicy::for_version(version, state.directory())?
+        (
+            ContainmentPolicy::for_version(version, state.directory())?,
+            companion::is_with_main_agent(&reads, &run.context_id)?,
+        )
     };
-    let mcp_servers = capture.place().mcp_servers()?;
+    let mcp_servers = place.mcp_servers()?;
     let requested = boundary(
         capture.working_directory(),
         &capture.repository.root,
         capture.project_directory.as_deref(),
         &policy,
         &mcp_servers,
-        capture.access,
+        access,
     );
     let continuation =
         continuity::load(&*state.reads()?, run)?.for_extension_boundary(&requested)?;
@@ -237,18 +260,19 @@ pub(in crate::agent) fn turn(
         },
         (None, None) => Session::New(uuid::Uuid::new_v4().to_string()),
     };
-    let launch = SessionLaunch::new(
+    let mut launch = SessionLaunch::new(
         state.claude_models(),
         &executable,
         configuration,
         &session,
-        &capture.place(),
+        &place,
         &folder,
         &policy,
         &settings,
         &mcp_servers,
         SessionPurpose::Turn,
     )?;
+    launch.identity.keeps_automatic_turns_reading = automatic || has_second_agent;
     let grant = launch.invocation.grant;
     let project_write_hook = launch.invocation.uses_project_write_hook();
     // Restricted file tools may not edit the canonical repository of a specification turn,
@@ -288,9 +312,23 @@ pub(in crate::agent) fn turn(
     let delivered = (|| {
         model_request = lease.start(launch, stop)?;
         let live = lease.live.as_mut().expect("the process was started");
+        if automatic && !live.keeps_reading(stop)? {
+            return Err(unavailable(
+                "This Claude Code cannot keep an automatic answer from changing anything. Update Claude Code. Nothing was sent.",
+            ));
+        }
         live.process.send(&message, stop.cancellation())
     })();
     if let Err(error) = delivered {
+        if automatic
+            && lease
+                .live
+                .as_ref()
+                .is_some_and(|live| live.hook_registered && live.reading_enforced == Some(false))
+        {
+            // Nothing was written: the process stays for the person's next turn.
+            lease.keep();
+        }
         let guard = state.writer()?;
         continuity::clear_pending(&guard.store.connection, run)?;
         return Err(error);
@@ -323,7 +361,7 @@ pub(in crate::agent) fn turn(
                     vec![project.clone(), folder.scratch.clone()],
                     protected.clone(),
                     &policy,
-                    capture.access,
+                    access,
                 )
             }),
         writable: FileAuthority::new(
@@ -334,9 +372,10 @@ pub(in crate::agent) fn turn(
                 .collect(),
             protected,
             &policy,
-            capture.access,
+            access,
         ),
-        access: capture.access,
+        access,
+        purpose: capture.purpose,
         another_persons_request: capture.another_persons_request,
         phone_origin: approvals::is_phone_origin(
             &*state.reads()?,
@@ -559,6 +598,15 @@ pub(super) fn hook_registration(project: bool) -> Value {
         "subtype": "initialize", "hooks": {"PreToolUse": hooks}}})
 }
 
+/// Adds to `registration` the hook that decides each tool call that does more than read. Claude Code
+/// refuses the call when that hook fails.
+pub(super) fn add_reading_hook(registration: &mut Value) {
+    if let Some(hooks) = registration["request"]["hooks"]["PreToolUse"].as_array_mut() {
+        hooks.push(json!({"matcher": READING_HOOK_MATCHER,
+            "hookCallbackIds": [READING_HOOK], "onFailure": "block"}));
+    }
+}
+
 /// A direct project file edit decided by its canonical path: within the selected project or
 /// scratch, outside them (asked, or allowed under full access), or refused.
 fn project_write_decision(authority: &FileAuthority, input: &Value) -> FileDecision {
@@ -601,9 +649,22 @@ fn project_write_response(request_id: &str, decision: FileDecision) -> Value {
         FileDecision::Allow => json!({"type":"control_response", "response":{"subtype":"success",
             "request_id":request_id, "response":{"hookSpecificOutput":{"hookEventName":"PreToolUse",
             "permissionDecision":"allow"}}}}),
-        FileDecision::Ask => json!({"type":"control_response", "response":{"subtype":"success",
-            "request_id":request_id, "response":{}}}),
+        FileDecision::Ask => no_decision(request_id),
     }
+}
+
+/// A hook's answer that leaves the call to Claude Code's own permission flow.
+fn no_decision(request_id: &str) -> Value {
+    json!({"type":"control_response", "response":{"subtype":"success",
+        "request_id":request_id, "response":{}}})
+}
+
+/// Whether `tool` is one of PeerSpec's own, which decide themselves what an automatic turn may call.
+fn is_peer_spec_tool(tool: &Value) -> bool {
+    tool.as_str()
+        .and_then(|name| name.strip_prefix("mcp__"))
+        .and_then(|name| name.strip_prefix(crate::agent::tools::SERVER_NAME))
+        .is_some_and(|name| name.starts_with("__"))
 }
 
 /// A request of Claude Code the person has not answered yet: a question asked through the hook,
@@ -835,6 +896,7 @@ struct Live<'a> {
     writable: FileAuthority,
     /// The turn's access (SPEC-035 D1), which answers what no rule allows.
     access: Access,
+    purpose: Purpose,
     /// The turn answers another person's request: the discussion's allowed commands do not apply.
     another_persons_request: bool,
     /// Phone-origin turns require an individual computer decision for every approval.
@@ -961,6 +1023,7 @@ impl Live<'_> {
                 mcp_servers: self.mcp_servers,
                 permission_mode: self.permission_mode,
             };
+            self.live.note_hooks(&line);
             match self.stream.line(&line, &expected, self.work_steps.len())? {
                 Line::Init(init) => {
                     if self.initialized {
@@ -1027,6 +1090,10 @@ impl Live<'_> {
                     // Also an error result reports what the session holds now.
                     self.record_usage(state, run, configuration);
                     self.settle_steering(state, run, &finished.user_message_uuids)?;
+                    // A reading may end without any text.
+                    if capture.purpose == Purpose::Reading && !finished.is_error {
+                        return Ok(FinalOutput::EmptyReply);
+                    }
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
                         let ended = format!(
                             "{}{}",
@@ -1123,6 +1190,19 @@ impl Live<'_> {
         request_id: &str,
         mut request: Value,
     ) -> Result<(), WorkbenchError> {
+        let asks_reading_hook =
+            request["subtype"] == HOOK_CALLBACK && request["callback_id"] == READING_HOOK;
+        if self.purpose == Purpose::Exchange
+            && !(asks_reading_hook && is_peer_spec_tool(&request["input"]["tool_name"]))
+        {
+            return self.deny(request_id, request["subtype"].as_str(), READING_REFUSED);
+        }
+        if asks_reading_hook {
+            return self
+                .live
+                .process
+                .send(&no_decision(request_id), &Cancellation::new());
+        }
         if !self.live.hook_registered
             && request["subtype"] == HOOK_CALLBACK
             && request["callback_id"] == ASK_HOOK
@@ -1431,9 +1511,12 @@ impl Live<'_> {
 
     /// Copies the current preview into `run` before a snapshot is saved outside [`Self::flush`].
     fn preview_into(&mut self, run: &mut AgentRun) {
+        self.dirty = false;
+        if self.purpose == Purpose::Reading {
+            return;
+        }
         self.stream.preview().clone_into(&mut run.provisional_text);
         run.provisional_step = self.stream.preview_step();
-        self.dirty = false;
     }
 
     /// Records a verified session start (every turn's `system/init`): binds a new or forked
@@ -1464,9 +1547,16 @@ impl Live<'_> {
             &RunContainment::new(
                 ProviderKind::ClaudeCode,
                 self.policy,
-                matrix(self.policy, self.grant),
+                matrix(
+                    self.policy,
+                    if self.purpose == Purpose::Exchange {
+                        Grant::Reader
+                    } else {
+                        self.grant
+                    },
+                ),
                 integrations(self.web),
-                self.web || self.access.is_full(),
+                self.web || capture.access.is_full(),
             ),
         )?;
         let listed = steering::record_session(
@@ -1750,6 +1840,7 @@ impl Live<'_> {
                 mcp_servers: &[],
                 permission_mode: self.permission_mode,
             };
+            self.live.note_hooks(&line);
             match self.stream.line(&line, &expected, self.work_steps.len())? {
                 Line::Message { uuid, progress } => {
                     self.message_progress(state, run, &uuid, progress);

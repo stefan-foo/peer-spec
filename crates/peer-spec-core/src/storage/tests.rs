@@ -995,6 +995,14 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "discussion_forks_source",
             "sqlite_autoindex_forked_messages_1",
             "forked_messages_deleted",
+            "sqlite_autoindex_discussion_companions_1",
+            "discussion_companion",
+            "sqlite_autoindex_companion_runs_1",
+            "companion_runs_companion",
+            "companion_readings",
+            "sqlite_autoindex_exchange_turns_1",
+            "sqlite_autoindex_exchange_turns_2",
+            "agent_companion_reservation",
             "sqlite_autoindex_agent_looks_1",
             "agent_looks_digest",
             "agent_looks_deleted",
@@ -3098,6 +3106,68 @@ fn schema_39_upgrade_reserves_asks_apart_from_the_discussions_turn() {
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 38).unwrap(), StoreGeneration::Newer);
+}
+
+/// Schema 56 adds the second agent: no existing message or reservation is its, every existing row
+/// is kept, its reservation stands beside the discussion's own, and a schema 55 build refuses the
+/// upgraded store.
+#[test]
+fn schema_56_upgrade_adds_the_second_agent_and_keeps_every_row() {
+    let scratch = Scratch::new("companion-upgrade");
+    populated_schema_31(&scratch);
+    let db = upgraded_through(&scratch, 31, 55);
+    db.execute(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('second','d1','{}')",
+        [],
+    )
+    .unwrap();
+    let rows = |db: &Connection| {
+        let text = |sql: &str| -> Vec<String> {
+            db.prepare(sql)
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        (
+            owned_rows(db),
+            text(
+                "SELECT id||version||actor||COALESCE(replies_to,'') FROM messages ORDER BY ordinal",
+            ),
+            text(
+                "SELECT run_id||conversation_id||owner_id FROM agent_reservations ORDER BY run_id",
+            ),
+        )
+    };
+    let before = rows(&db);
+    drop(db);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(rows(db), before);
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |row| row.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM messages WHERE companion_id IS NOT NULL"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM agent_reservations WHERE companion_id IS NOT NULL"),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT COUNT(*) FROM agent_reservations WHERE conversation_id='d1' AND editing_worker=0"
+        ),
+        1
+    );
+    db.execute(
+        "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,companion_id)
+         SELECT 'second',id,specification_id,project_id,'self','guest' FROM conversations WHERE id='d1'",
+        [],
+    )
+    .expect("the second agent's run stands beside the discussion's turn");
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 55).unwrap(), StoreGeneration::Newer);
 }
 
 #[test]

@@ -78,6 +78,8 @@ const WAITING_LIMIT: usize = 32;
 const DENIED: &str = "The person denied this request. Continue without it.";
 /// The reason for a form PeerSpec cannot show.
 const UNSHOWN_FORM: &str = "PeerSpec cannot show this form. Continue without the answer.";
+/// The reason for requests of a turn that only reads.
+const READS_ONLY: &str = "This turn only reads, and nobody answers during it. Continue without it.";
 /// The reason for requests refused because the turn stopped.
 const STOPPED: &str = "The person stopped the turn.";
 
@@ -1098,6 +1100,9 @@ impl Live {
         match permissions::decide(request, input, &self.directory, &self.authority, self.web) {
             Decision::Allow => self.reply_permission(&session, &id, true, None),
             Decision::Deny(reason) => self.reply_permission(&session, &id, false, Some(reason)),
+            Decision::Command { .. } if self.access.reads_only() => {
+                self.reply_permission(&session, &id, false, Some(READS_ONLY))
+            }
             Decision::Command { .. } if self.commands_allowed(state)? => {
                 self.reply_permission(&session, &id, true, None)
             }
@@ -1157,6 +1162,9 @@ impl Live {
         let id = text(form, "id")?.to_owned();
         segment(&id)?;
         let session = text(form, "sessionID")?.to_owned();
+        if self.access.reads_only() {
+            return self.cancel_form(&session, &id, READS_ONLY);
+        }
         match question_form(&id, form) {
             Some((question, fields)) => self.ask(
                 state,
@@ -1364,8 +1372,7 @@ impl Live {
             self.another_persons_request,
             self.phone_origin,
             true,
-        )?
-        .is_some())
+        )? == Some(approvals::ApprovalDecision::Allow))
     }
 
     /// A request OpenCode settled itself (another refusal of its session, a cancelled form):

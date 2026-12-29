@@ -1,6 +1,7 @@
 //! Frozen admission owns discussion/configuration values; source copying never borrows workbench state.
 use super::{
     Access, AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
+    companion::{self, Purpose},
     extensions::{AgentExtensions, McpServer},
     fork_start,
     providers::EditingMeans,
@@ -72,6 +73,8 @@ pub(super) struct Capture {
     pub extensions: AgentExtensions,
     /// The access the run was admitted with (SPEC-035 D1), which the provider enforces.
     pub access: Access,
+    /// What the turn is for: one that has to do with the second agent only reads.
+    pub purpose: Purpose,
     /// The turn answers another person's request ([`Manifest::another_persons_request`]): its
     /// approval requests never take the discussion's allowed commands
     /// (`approvals::automatic_decision`).
@@ -144,6 +147,17 @@ struct CapturedMessage {
     /// context of its own, so the discussion's context has not received it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ask_answer: bool,
+    /// How the reading agent knows the author where `actor` and `author` do not tell the
+    /// discussion's agents apart ([`companion`]): the companion as the main agent reads it, and
+    /// both agents as the companion does. A named answer is never the reader's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// Whom the message was addressed to, when that was the companion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
+    /// The second agent that wrote the message or was sent it, for [`name_as_companion_reads`].
+    #[serde(skip)]
+    companion_id: Option<String>,
 }
 
 /// One excerpt reply of a captured message: the excerpt and note as posted, and who wrote the
@@ -162,6 +176,12 @@ struct CapturedExcerptReply {
 struct CapturedSource {
     actor: String,
     author: CapturedPerson,
+    /// See [`CapturedMessage::name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// See [`CapturedMessage::companion_id`].
+    #[serde(skip)]
+    companion_id: Option<String>,
 }
 
 /// A side chat's part of a turn's input (SPEC-033 REQ-255), frozen at admission
@@ -405,6 +425,7 @@ impl Manifest {
     fn identity(&self) -> CaptureIdentity {
         CaptureIdentity {
             action: self.action.clone(),
+            purpose: self.purpose,
             access: self.access,
             legacy_automatic_approval: self.legacy_automatic_approval,
             project: self.project.as_ref().map(|_| serde::de::IgnoredAny),
@@ -585,8 +606,11 @@ fn latest_capture(
 ) -> Result<Option<Manifest>, WorkbenchError> {
     let latest: Option<(String, String)> = connection
         .query_row(
-            "SELECT r.id,c.manifest FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id
-             WHERE r.conversation_id=?1 ORDER BY r.ordinal DESC LIMIT 1",
+            &format!(
+                "SELECT r.id,c.manifest FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id
+             WHERE r.conversation_id=?1 AND NOT {} ORDER BY r.ordinal DESC LIMIT 1",
+                companion::COMPANION_RUN
+            ),
             [conversation_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -636,6 +660,11 @@ impl CapturedMessage {
         self.actor == crate::conversations::Actor::PeerSpec.to_stored()
     }
 
+    /// Whether an agent wrote the message.
+    fn is_agents(&self) -> bool {
+        !self.is_human() && !self.is_peer_spec()
+    }
+
     /// Whether the message is an answer of the owner's own agent, which its context already
     /// holds (SPEC-026 D8). An answer whose owner was not recorded is not, nor an answer of an
     /// ask beside the turn, which another context wrote, nor a message of PeerSpec.
@@ -644,6 +673,7 @@ impl CapturedMessage {
             && !self.is_peer_spec()
             && self.author == Some(CapturedPerson::Owner)
             && !self.ask_answer
+            && self.name.is_none()
     }
 }
 
@@ -696,6 +726,9 @@ fn source_author_name(owner_name: Option<&str>, reply: &CapturedExcerptReply) ->
     let Some(source) = &reply.source else {
         return "a message that was withdrawn".into();
     };
+    if let Some(name) = &source.name {
+        return name.clone();
+    }
     if source.actor == crate::conversations::Actor::PeerSpec.to_stored() {
         PEER_SPEC_AUTHOR.into()
     } else if source.actor == crate::conversations::Actor::LocalHuman.to_stored() {
@@ -724,16 +757,21 @@ fn excerpt_reply_entries(
         .collect()
 }
 
+/// An excerpt of a message by `author` with its note, as an agent reads it in its request.
+pub(super) fn quote_of(author: &str, excerpt: &str, note: &str) -> String {
+    format!(
+        "Replying to an excerpt of {author}:\n{}",
+        crate::conversations::excerpt_replies::quote(excerpt, note)
+    )
+}
+
 /// The trigger message's text as its turn's request: each excerpt it replies to as a Markdown
 /// quote, after who wrote it and followed by the note, then the message's text (SPEC-033).
 fn request_text(owner_name: Option<&str>, trigger: &CapturedMessage) -> String {
     let mut text = String::new();
     for reply in &trigger.excerpt_replies {
-        text.push_str(&format!(
-            "Replying to an excerpt of {}:\n",
-            source_author_name(owner_name, reply)
-        ));
-        text.push_str(&crate::conversations::excerpt_replies::quote(
+        text.push_str(&quote_of(
+            &source_author_name(owner_name, reply),
             &reply.excerpt,
             &reply.note,
         ));
@@ -744,6 +782,9 @@ fn request_text(owner_name: Option<&str>, trigger: &CapturedMessage) -> String {
 
 /// Who wrote `message` as the agent reads it.
 fn author_name(owner_name: Option<&str>, message: &CapturedMessage) -> String {
+    if let Some(name) = &message.name {
+        return name.clone();
+    }
     if message.is_peer_spec() {
         return PEER_SPEC_AUTHOR.into();
     }
@@ -865,6 +906,10 @@ struct TurnDelivery {
     /// text differs from what the context holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     project: bool,
+    /// Whether the turn sends the note about the discussion's other agent
+    /// (`peerspec_companion`): when its text differs from what the context holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    companion: bool,
     /// How the side chat's context started in this turn (SPEC-033 REQ-255.7), on a turn that
     /// started one: it sends the preamble, and the parent's messages on a transcript start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1025,6 +1070,17 @@ pub(super) struct Manifest {
     /// Set on the turn that starts a forked discussion's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fork: Option<ForkCapture>,
+    /// What the turn is for, when a second agent has to do with it.
+    #[serde(default, skip_serializing_if = "Purpose::is_ordinary")]
+    purpose: Purpose,
+    /// What the turn's agent is told about the other agent of the discussion, frozen at
+    /// admission; `None` in a discussion with one agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion_note: Option<String>,
+    /// The context held the message of an automatic turn when it was admitted, so the prompt only
+    /// refers to it. A session that then has to start anew receives it with the other messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    trigger_held: bool,
 }
 /// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
 #[derive(Clone, Serialize, Deserialize)]
@@ -1127,6 +1183,8 @@ pub(super) struct CaptureIdentity {
     #[serde(default)]
     pending_review_revision: bool,
     pub action: AgentAction,
+    #[serde(default)]
+    pub purpose: Purpose,
     #[serde(default)]
     access: Option<CapturedAccess>,
     #[serde(rename = "automatically_apply_edits", default)]
@@ -1358,6 +1416,16 @@ impl FrozenInput {
             && !crate::collaboration::replica::is_joined(connection, specification_id)?)
     }
 
+    /// What the turn is for.
+    pub(super) fn purpose(&self) -> Purpose {
+        self.manifest.purpose
+    }
+
+    /// Whether the turn has to do with the second agent, so it only reads.
+    pub(super) fn reads_only(&self) -> bool {
+        !self.manifest.purpose.is_ordinary()
+    }
+
     /// In a project discussion, the Pending creation proposal this admission froze (`None`
     /// inside when there is none); `None` in a specification discussion.
     pub(super) fn project_pending_creation(
@@ -1478,7 +1546,7 @@ impl FrozenInput {
                 "Queued session lost its admitted triggering message version.".into(),
             )
         })?;
-        let received = open_context_receipts(&state.store.connection, &conversation.id)?;
+        let received = context_receipts(&state.store.connection, OPEN_CONTEXT, &conversation.id)?;
         let mut window = capture_messages(
             &state.store.connection,
             &conversation.id,
@@ -1709,15 +1777,21 @@ impl FrozenInput {
                 };
                 let author = connection
                     .query_row(
-                        "SELECT v.actor,p.is_self,p.label FROM messages m
+                        "SELECT v.actor,p.is_self,p.label,m.companion_id FROM messages m
                          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
                          JOIN people p ON p.id=v.person_id WHERE m.id=?1",
                         [&link.message_id],
                         |row| {
+                            let actor: String = row.get(0)?;
+                            let second: Option<String> = row.get(3)?;
                             Ok(CapturedMessage {
                                 id: link.message_id.clone(),
                                 version: 0,
-                                actor: row.get(0)?,
+                                name: companion::wrote(second.as_deref(), &actor)
+                                    .then(|| companion::name(&actor)),
+                                to: None,
+                                companion_id: second,
+                                actor,
                                 body: String::new(),
                                 author: Some(CapturedPerson::from_row(row, 1)?),
                                 attachments: Vec::new(),
@@ -1852,16 +1926,23 @@ pub(super) fn in_place_baseline(
     Ok(Some((root, super::in_place::Snapshot { start, files })))
 }
 
-/// The posted versions the discussion's open agent context has received; none without one.
-fn open_context_receipts(
+/// The discussion's open agent context.
+const OPEN_CONTEXT: &str =
+    "SELECT context_id FROM agent_contexts WHERE conversation_id=?1 AND closed_reason IS NULL";
+/// The context of the discussion's second agent.
+const SECOND_AGENT_CONTEXT: &str =
+    "SELECT context_id FROM discussion_companions WHERE conversation_id=?1";
+
+/// The posted versions that the context `context` selects for the discussion has received; none
+/// without one.
+fn context_receipts(
     connection: &rusqlite::Connection,
+    context: &str,
     conversation_id: &str,
 ) -> Result<HashSet<(String, i64)>, WorkbenchError> {
     let sent: Option<String> = connection
         .query_row(
-            "SELECT c.sent_messages FROM agent_continuity c
-             JOIN agent_contexts a ON a.context_id=c.context_id
-             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
+            &format!("SELECT sent_messages FROM agent_continuity WHERE context_id=({context})"),
             [conversation_id],
             |row| row.get(0),
         )
@@ -1910,7 +1991,7 @@ fn capture_messages(
     let mut query = connection.prepare(
         "SELECT m.id,m.version,v.actor,v.body,p.is_self,p.label,
                 EXISTS(SELECT 1 FROM agent_asks k WHERE k.run_id=m.id),
-                length(CAST(v.body AS BLOB)) + COALESCE((SELECT SUM(length(CAST(vc.context AS BLOB))) FROM message_viewer_contexts vc WHERE vc.message_id=m.id),0) FROM messages m
+                length(CAST(v.body AS BLOB)) + COALESCE((SELECT SUM(length(CAST(vc.context AS BLOB))) FROM message_viewer_contexts vc WHERE vc.message_id=m.id),0),m.companion_id FROM messages m
          JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
          JOIN people p ON p.id=v.person_id
          WHERE m.conversation_id=?1
@@ -1933,10 +2014,16 @@ fn capture_messages(
             continue;
         }
         let (id, version) = receipt;
+        let actor: String = row.get(2)?;
+        let second: Option<String> = row.get(8)?;
         messages.push(CapturedMessage {
             id,
             version,
-            actor: row.get(2)?,
+            name: companion::wrote(second.as_deref(), &actor).then(|| companion::name(&actor)),
+            to: companion::is_sent_to(second.as_deref(), &actor)
+                .then(|| companion::SECOND_AGENT.into()),
+            companion_id: second,
+            actor,
             body: row.get(3)?,
             author: Some(CapturedPerson::from_row(row, 4)?),
             attachments: Vec::new(),
@@ -1962,6 +2049,56 @@ fn capture_messages(
     Ok(CapturedWindow { messages, omitted })
 }
 
+/// Names the owner's agents in `messages` as the second agent `companion_id` reads them: only its own
+/// messages, and those sent to it, are "you"; those of the discussion's own agent are the main
+/// agent's.
+fn name_as_companion_reads(messages: &mut [CapturedMessage], companion_id: &str) {
+    let rename = |name: &mut Option<String>,
+                  actor: &str,
+                  author: Option<&CapturedPerson>,
+                  second: Option<&str>| {
+        if name.is_some() {
+            *name = Some(companion::own_name(actor, second == Some(companion_id)));
+        } else if author == Some(&CapturedPerson::Owner)
+            && matches!(
+                crate::conversations::Actor::from_stored(actor),
+                Ok(crate::conversations::Actor::Provider { .. })
+            )
+        {
+            *name = Some(companion::main_name(actor));
+        }
+    };
+    for message in messages {
+        let second = message.companion_id.as_deref();
+        rename(
+            &mut message.name,
+            &message.actor,
+            message.author.as_ref(),
+            second,
+        );
+        if let Some(to) = &mut message.to {
+            *to = if second == Some(companion_id) {
+                "you".into()
+            } else {
+                companion::EARLIER_SECOND_AGENT.into()
+            };
+        }
+        for source in message
+            .excerpt_replies
+            .iter_mut()
+            .filter_map(|r| r.source.as_mut())
+        {
+            let second = source.companion_id.as_deref();
+            rename(
+                &mut source.name,
+                &source.actor,
+                Some(&source.author),
+                second,
+            );
+        }
+    }
+}
+
 /// The excerpt replies of the messages of `conversation_id`, in order, keyed by message, each with
 /// the current author of the message it quotes (none for a withdrawn one).
 fn captured_excerpt_replies(
@@ -1969,7 +2106,7 @@ fn captured_excerpt_replies(
     conversation_id: &str,
 ) -> Result<std::collections::HashMap<String, Vec<CapturedExcerptReply>>, WorkbenchError> {
     let mut query = connection.prepare(
-        "SELECT e.message_id,e.excerpt,e.note,v.actor,p.is_self,p.label
+        "SELECT e.message_id,e.excerpt,e.note,v.actor,p.is_self,p.label,s.companion_id
          FROM messages m JOIN message_excerpt_replies e ON e.message_id=m.id
          LEFT JOIN messages s ON s.id=e.source_message_id
          LEFT JOIN message_versions v ON v.message_id=s.id AND v.version=s.version
@@ -1978,10 +2115,16 @@ fn captured_excerpt_replies(
     )?;
     let rows = query.query_map([conversation_id], |row| {
         let source = match row.get::<_, Option<String>>(3)? {
-            Some(actor) => Some(CapturedSource {
-                actor,
-                author: CapturedPerson::from_row(row, 4)?,
-            }),
+            Some(actor) => {
+                let second: Option<String> = row.get(6)?;
+                Some(CapturedSource {
+                    name: companion::wrote(second.as_deref(), &actor)
+                        .then(|| companion::name(&actor)),
+                    companion_id: second,
+                    actor,
+                    author: CapturedPerson::from_row(row, 4)?,
+                })
+            }
             None => None,
         };
         Ok((
@@ -2015,6 +2158,11 @@ pub(super) struct AdmissionContext {
     /// Try again on a design result (SPEC-024 D63): the turn acts on its triggering message
     /// again, its words as the request, even though its context already received it.
     repeats_request: bool,
+    purpose: Purpose,
+    /// The second agent the turn is of or answers; `None` for an ordinary turn.
+    companion_id: Option<String>,
+    /// What the turn that a reading is about changed (`companion::changes_of_run`).
+    changes: Option<String>,
 }
 
 /// The owner locator an [`AdmissionContext`] was prepared from.
@@ -2057,6 +2205,25 @@ impl AdmissionContext {
         }
     }
 
+    /// This context for a turn of `purpose` that the second agent `companion_id` has to do with.
+    pub(super) fn for_purpose(self, purpose: Purpose, companion_id: &str) -> Self {
+        Self {
+            purpose,
+            companion_id: Some(companion_id.to_owned()),
+            ..self
+        }
+    }
+
+    /// Whether the context was prepared for a turn of the second agent `companion_id`.
+    pub(super) fn is_for(&self, companion_id: &str) -> bool {
+        self.companion_id.as_deref() == Some(companion_id)
+    }
+
+    /// This context for a reading of a turn that changed files as `changes` says.
+    pub(super) fn with_changes(self, changes: Option<String>) -> Self {
+        Self { changes, ..self }
+    }
+
     /// [`Self::prepare`] for a discussion that its submission creates, by owner.
     pub(super) fn prepare_for_owner(
         core: &crate::CoreState,
@@ -2077,6 +2244,9 @@ impl AdmissionContext {
                     instructions,
                     owner_name,
                     repeats_request: false,
+                    purpose: Purpose::Ordinary,
+                    companion_id: None,
+                    changes: None,
                     owner: PreparedOwner::Specification {
                         specification_id: specification_id.clone(),
                         path,
@@ -2096,6 +2266,9 @@ impl AdmissionContext {
                     instructions,
                     owner_name,
                     repeats_request: false,
+                    purpose: Purpose::Ordinary,
+                    companion_id: None,
+                    changes: None,
                     owner: PreparedOwner::Project {
                         project_id: project_id.clone(),
                         path,
@@ -2263,14 +2436,24 @@ pub(super) fn freeze_prepared(
             .transpose()?
     };
     let (intent, trigger_id) = action_request;
+    let (purpose, companion_id) = match &admission {
+        Ok(admission) => (admission.purpose, admission.companion_id.clone()),
+        Err(_) => (Purpose::Ordinary, None),
+    };
     // An ask beside the discussion's turn starts a context of its own, which holds nothing yet.
-    let received = if in_discussion_context {
-        open_context_receipts(&state.store.connection, conversation_id)?
+    let received = if purpose.is_companion() {
+        context_receipts(
+            &state.store.connection,
+            SECOND_AGENT_CONTEXT,
+            conversation_id,
+        )?
+    } else if in_discussion_context {
+        context_receipts(&state.store.connection, OPEN_CONTEXT, conversation_id)?
     } else {
         HashSet::new()
     };
     let CapturedWindow {
-        messages,
+        mut messages,
         omitted: omitted_messages,
     } = capture_messages(
         &state.store.connection,
@@ -2279,11 +2462,28 @@ pub(super) fn freeze_prepared(
         &received,
         CaptureRoom::TURN,
     )?;
+    if purpose.is_companion()
+        && let Some(companion_id) = &companion_id
+    {
+        name_as_companion_reads(&mut messages, companion_id);
+    }
     let instruction_revisions =
         instruction_revisions(&state.store.connection, conversation_id, &messages)?;
     let trigger = messages
         .iter()
-        .find(|message| message.id == trigger_id && (message.is_human() || message.is_peer_spec()))
+        .find(|message| {
+            message.id == trigger_id
+                && match purpose {
+                    // What was sent to the second agent is only history to the main one.
+                    Purpose::Ordinary => {
+                        message.is_human() && message.companion_id.is_none()
+                            || message.is_peer_spec()
+                    }
+                    Purpose::Reply => message.is_human(),
+                    Purpose::Exchange => message.name.is_some(),
+                    Purpose::Reading => message.is_agents(),
+                }
+        })
         .ok_or_else(|| {
             WorkbenchError::InvalidInput(
                 "The triggering message must be a posted human comment in this discussion.".into(),
@@ -2308,6 +2508,7 @@ pub(super) fn freeze_prepared(
         repository,
         instructions,
         owner_name,
+        changes,
         ..
     } = admission;
     let addressed_to = state
@@ -2319,21 +2520,43 @@ pub(super) fn freeze_prepared(
             [&action.trigger_message_id],
             |row| CapturedPerson::from_row(row, 0),
         )
-        .optional()?;
-    let provisional_title: bool = state.store.connection.query_row(
-        "SELECT title_origin='fallback' FROM conversations WHERE id=?1",
-        [conversation_id],
-        |row| row.get(0),
-    )?;
+        .optional()?
+        .or(matches!(purpose, Purpose::Exchange | Purpose::Reply).then_some(CapturedPerson::Owner));
+    let companion_note = if purpose.is_companion() {
+        Some(companion::ROLE.to_owned())
+    } else {
+        companion::taking_part(&state.store.connection, conversation_id)?
+            .map(|companion| companion::main_note(&companion.model))
+    };
+    let provisional_title: bool = purpose.is_ordinary()
+        && state.store.connection.query_row(
+            "SELECT title_origin='fallback' FROM conversations WHERE id=?1",
+            [conversation_id],
+            |row| row.get(0),
+        )?;
     let already_sent = received.contains(&(trigger.id.clone(), trigger.version));
+    let trigger_held = already_sent && purpose.is_automatic();
     let request = if already_sent
+        && !trigger_held
         && !repeats_request
         && !(owner_input.single_worker && intent == AgentActionIntent::RequestEdit)
     {
         "Continue: respond to the messages since your last turn without repeating your last reply."
             .to_owned()
     } else {
-        request_text(owner_name.as_deref(), trigger)
+        let author = || author_name(owner_name.as_deref(), trigger);
+        let text = (!trigger_held).then_some(trigger.body.as_str());
+        let unposted = || companion::left_unposted(&state.store.connection, conversation_id);
+        match purpose {
+            Purpose::Ordinary => request_text(owner_name.as_deref(), trigger),
+            Purpose::Reply => {
+                companion::reply_request(&request_text(owner_name.as_deref(), trigger), unposted()?)
+            }
+            Purpose::Exchange => companion::exchange_request(&author(), text),
+            Purpose::Reading => {
+                companion::reading_request(&author(), text, changes.as_deref(), unposted()?)
+            }
+        }
     };
     let prompt_input = PromptInput::freeze(&instructions, &request);
     // Proposals, review comments and delegated editing jobs exist only in a specification.
@@ -2385,6 +2608,11 @@ pub(super) fn freeze_prepared(
     // does not offer.
     let access = if force_ask {
         Access::new(super::AgentMode::Ask)
+    } else if purpose == Purpose::Exchange {
+        let turn = companion::answered_turn(&state.store.connection, trigger_id)?;
+        super::persistence::admission(&state.store.connection, &turn)?
+            .manifest
+            .access()
     } else {
         let settings = super::persistence::settings(&state.store)?;
         let preferences = crate::conversations::preferences::for_conversation(
@@ -2465,6 +2693,9 @@ pub(super) fn freeze_prepared(
             turn_files: Vec::new(),
             side_chat: None,
             fork: None,
+            purpose,
+            companion_note,
+            trigger_held,
         },
     })
 }
@@ -2699,14 +2930,19 @@ pub(super) fn build(
         (None, None) => trigger.body.clone(),
     };
     manifest.rendered_prompt = Some(prompt.clone());
+    // Only what a person wrote names skills and references.
+    let skill_selection_source = if trigger.is_agents() {
+        String::new()
+    } else {
+        trigger.body.clone()
+    };
     let skills = super::skills::capture_mentions(
-        &trigger.body,
+        &skill_selection_source,
         &input.configuration,
         &repository,
         &directory,
         cancellation,
     )?;
-    let skill_selection_source = trigger.body.clone();
     let prompt = provider_prompt(super::skills::rewrite_mentions(
         &skill_selection_source,
         &prompt,
@@ -2784,7 +3020,13 @@ pub(super) fn build(
         new_specification: None,
         project_directory,
         extensions: AgentExtensions::default(),
-        access: manifest.access(),
+        access: match manifest.purpose {
+            Purpose::Ordinary => manifest.access(),
+            Purpose::Exchange => manifest.access().reading_only(),
+            // Not the discussion's: a change of that would replace the second agent's session.
+            Purpose::Reading | Purpose::Reply => Access::new(super::AgentMode::Ask).reading_only(),
+        },
+        purpose: manifest.purpose,
         another_persons_request: manifest.another_persons_request,
         peer_spec_tools: None,
         delivered: std::sync::OnceLock::new(),
@@ -3098,6 +3340,7 @@ impl Capture {
             people,
             intent,
             full_access: self.access.is_full(),
+            reads_only: self.access.reads_only(),
             auto_accept: (manifest.specification_id.is_some()
                 && manifest.in_place.is_none()
                 && intent == AgentActionIntent::RequestEdit)
@@ -3188,6 +3431,14 @@ impl Capture {
             context.insert(
                 "peerspec_review_comments".into(),
                 serde_json::json!({"kind":"application", "value": value}),
+            );
+        }
+        if delivery.companion
+            && let Some(note) = &manifest.companion_note
+        {
+            context.insert(
+                "peerspec_companion".into(),
+                serde_json::json!({"kind":"application","value":note}),
             );
         }
         if delivery.extensions {
@@ -3409,6 +3660,10 @@ impl Capture {
         let project_digest = self
             .project_context(&manifest)?
             .map(|text| files::digest(text.as_bytes()));
+        let companion_digest = manifest
+            .companion_note
+            .as_ref()
+            .map(|note| files::digest(note.as_bytes()));
         manifest.delivery = Some(TurnDelivery {
             inline_attachments_only: self.configuration.model.provider.answers_only(),
             instructions: if !continuing {
@@ -3429,6 +3684,7 @@ impl Capture {
             design_pictures_as_images: false,
             extensions: is_new(&extensions_digest, &held.extensions_digest),
             project: is_new(&project_digest, &held.project_digest),
+            companion: is_new(&companion_digest, &held.companion_digest),
             side_chat_start,
             omitted_messages,
         });
@@ -3455,6 +3711,7 @@ impl Capture {
             canvas_format_digest: canvas_format_digest.or(held.canvas_format_digest),
             extensions_digest,
             project_digest,
+            companion_digest,
         };
         write_captured(
             &self.directory.join("turn-context.json"),
@@ -3648,6 +3905,9 @@ fn untrusted_entries(
             "from": author_name(manifest.owner_name.as_deref(), message),
             "body": message.body,
         });
+        if let Some(to) = &message.to {
+            entry["to"] = to.as_str().into();
+        }
         if !message.excerpt_replies.is_empty() {
             entry["excerpt_replies"] = serde_json::Value::Array(excerpt_reply_entries(
                 manifest.owner_name.as_deref(),
@@ -3691,7 +3951,8 @@ fn untrusted_entries(
         .messages
         .iter()
         .filter(|message| {
-            message.id != manifest.action.trigger_message_id
+            manifest.trigger_held
+                || message.id != manifest.action.trigger_message_id
                 || message.version != manifest.action.trigger_message_version
         })
         .map(entry)
@@ -4593,6 +4854,9 @@ Later.
             excerpt_replies: Vec::new(),
             viewer_contexts: Vec::new(),
             ask_answer: false,
+            name: None,
+            to: None,
+            companion_id: None,
         };
         let anna = CapturedPerson::Other {
             name: "Anna".into(),
@@ -6147,6 +6411,74 @@ Later.
         assert_eq!(
             messages,
             serde_json::json!([{"from": "Anna's agent", "body": "Anna's agent answers"}])
+        );
+    }
+
+    /// What an ordinary turn of one agent sends, word for word: the prompt and every entry on a new
+    /// context and on a continuing one. Features that only some discussions use leave it unchanged.
+    #[test]
+    fn an_ordinary_turn_sends_exactly_this() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let first = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        post_directly(
+            &app,
+            &fixture.conversation_id,
+            "answer-",
+            1,
+            "codex:fixture",
+            "The first answer",
+        );
+        crate::agent::output::action_tests::reply(&app, &fixture.conversation_id, "And then?");
+        let frozen = frozen_input(&fixture, &app, AgentActionIntent::Answer);
+        let sent = |continuing: bool| {
+            let capture = build(
+                &fixture.root.join("state"),
+                &uuid::Uuid::new_v4().to_string(),
+                frozen.clone(),
+                None,
+                None,
+                &Cancellation::new(),
+                &|| Ok(()),
+            )
+            .unwrap();
+            let continuation = if continuing {
+                Continuation {
+                    sent_messages: serde_json::json!([[first.id, 1]]),
+                    ..Continuation::new_context()
+                }
+            } else {
+                Continuation::new_context()
+            };
+            capture
+                .write_turn_context(&continuation, continuing, true, &[])
+                .unwrap();
+            let context = capture
+                .additional_context(EditingMeans::ConfinedCommands, None)
+                .unwrap();
+            let run = capture.directory.parent().unwrap().display().to_string();
+            let mut text = format!("{}\n", capture.turn_prompt().unwrap());
+            for (name, entry) in context.as_object().unwrap() {
+                let value = if name == "peerspec_instructions" {
+                    "(the stable instructions)"
+                } else {
+                    entry["value"].as_str().unwrap()
+                };
+                text.push_str(&format!("[{name}] {value}\n"));
+            }
+            text.replace(&run, "RUN")
+                .replace(&capture.repository.root.display().to_string(), "REPOSITORY")
+        };
+        assert_eq!(
+            format!(
+                "# New context\n{}\n# Continuing context\n{}",
+                sent(false),
+                sent(true)
+            ),
+            include_str!("testdata/ordinary-turn.txt")
         );
     }
 

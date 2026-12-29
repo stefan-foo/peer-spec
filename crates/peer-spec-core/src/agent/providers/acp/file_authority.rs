@@ -120,7 +120,7 @@ impl FileAuthority {
         if self.access.is_full() {
             return FileDecision::Allow;
         }
-        if self.is_denied(&path, !write) {
+        if (write && self.access.reads_only()) || self.is_denied(&path, !write) {
             return FileDecision::Deny;
         }
         if !write || within_any(&path, &self.writes) {
@@ -275,6 +275,25 @@ mod tests {
         assert!(!full.allows(&json!({}), true));
         assert!(!full.allows(&call(&workspace.join("../repository/f.md")), true));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_turn_that_only_reads_writes_nowhere() {
+        let folder = std::env::temp_dir();
+        let policy = ContainmentPolicy {
+            denied_reads: Vec::new(),
+        };
+        let call = json!({"locations":[{"path":folder.join("f.md")}]});
+        for access in [Access::ASK, Access::FULL] {
+            let authority = FileAuthority::new(
+                vec![folder.clone()],
+                Vec::new(),
+                &policy,
+                access.reading_only(),
+            );
+            assert_eq!(authority.decide(&call, true), FileDecision::Deny);
+            assert_eq!(authority.decide(&call, false), FileDecision::Allow);
+        }
     }
 
     #[cfg(unix)] // A directory symlink fixture uses the Unix-only platform primitive.

@@ -8,6 +8,7 @@ import type {
   ForkOrigin,
   Message,
   MessageSync,
+  ModelRef,
   PersonRef,
   RunCorrection,
   SideChatLink,
@@ -308,13 +309,14 @@ function runningSummary(model: WorkLineModel, preparation: string | null): strin
  * status reads "Failed" instead of "Cooking…", and the
  * last row is the error with `actions`. A stopped turn (`model.stopped`) is a neutral muted line in the
  * same place, "Stopped after 41s", with the partial
- * answer it kept muted below; it is not a failure.
+ * answer it kept muted below; it is not a failure. `agent` is what the announcement calls the agent.
  */
 function workMarkup(
   runId: string,
   model: WorkLineModel,
   actions: readonly RunFailureAction[] = [],
   afterSteer?: string,
+  agent = "agent",
 ): string {
   if (!model.visible) return "";
   const failed = model.failure !== null;
@@ -325,18 +327,18 @@ function workMarkup(
   const doing =
     preparation ??
     (model.waiting
-      ? "The agent is waiting for you"
+      ? `The ${agent} is waiting for you`
       : model.retrying !== null
-        ? `Retrying the agent’s turn (attempt ${String(model.retrying)})`
+        ? `Retrying the ${agent}’s turn (attempt ${String(model.retrying)})`
         : model.fixing === null
-          ? "The agent is cooking"
-          : `The agent is fixing ${fixedProblems(model.fixing)}`);
+          ? `The ${agent} is cooking`
+          : `The ${agent} is fixing ${fixedProblems(model.fixing)}`);
   const status = model.active
     ? `<span class="visually-hidden" role="status">${doing}</span>`
     : failed
-      ? '<span class="visually-hidden" role="status">The agent’s turn failed</span>'
+      ? `<span class="visually-hidden" role="status">The ${agent}’s turn failed</span>`
       : stopped
-        ? '<span class="visually-hidden" role="status">The agent’s turn was stopped</span>'
+        ? `<span class="visually-hidden" role="status">The ${agent}’s turn was stopped</span>`
         : "";
   // A settled turn's own line: "Failed" for a failure, "Stopped after 41s" for a stop.
   const settledLabel = failed ? model.summary : model.stopped;
@@ -373,12 +375,14 @@ function staticWorkMarkup(
   model: WorkLineModel,
   actions: readonly RunFailureAction[] = [],
   afterSteer?: string,
+  agent?: string,
 ): string {
   return workMarkup(
     runId,
     model.active ? { ...model, steps: [], startedAt: null, interim: null, interimHtml: null } : model,
     actions,
     model.active ? afterSteer : undefined,
+    agent,
   );
 }
 
@@ -417,6 +421,7 @@ export function transcriptWorkUpdates(
   working: TranscriptMarkers["working"],
   messages: readonly Message[] = [],
   steeredMessages?: TranscriptMarkers["steeredMessages"],
+  secondWorking: AgentTurn | null = null,
 ): readonly { runId: string; markup: string }[] {
   const updates = [...(work ?? [])].flatMap(([runId, model]) =>
     model.active ? [{ runId, markup: workMarkup(runId, model) }] : [],
@@ -429,6 +434,10 @@ export function transcriptWorkUpdates(
         updates.push({ runId: `${runId}:${steer}`, markup: priorStepsMarkup(runId, steer, steps, true) });
     updates.push({ runId, markup: workMarkup(runId, remaining) });
   }
+  if (secondWorking !== null) {
+    const { runId, work: model } = secondWorking;
+    updates.push({ runId, markup: workMarkup(runId, model, [], undefined, secondAgent) });
+  }
   return updates;
 }
 
@@ -439,7 +448,8 @@ export function transcriptWorkUpdates(
 function workMeta(meta: string, model: WorkLineModel): string {
   if (model.active || !model.visible || model.stopped !== null)
     return `<span class="discussion-message-meta">${escapeText(meta)}</span>`;
-  const text = model.elapsed === null ? meta : `${meta} · Worked for ${model.elapsed}`;
+  const worked = model.elapsed === null ? [] : [`Worked for ${model.elapsed}`];
+  const text = [...(meta === "" ? [] : [meta]), ...worked].join(" · ");
   return `<span class="discussion-message-meta">${escapeText(text)}</span>`;
 }
 
@@ -451,8 +461,22 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
   if (previous === undefined || previous.person.id !== message.person.id) return false;
   if ((previous.author === "LocalHuman") !== (message.author === "LocalHuman")) return false;
   if ((previous.author === "PeerSpec") !== (message.author === "PeerSpec")) return false;
+  if (previous.second_agent !== message.second_agent) return false;
   const gap = Date.parse(message.recorded_at) - Date.parse(previous.recorded_at);
   return gap >= 0 && gap <= runGroupMinutes * 60_000;
+}
+
+/** What announcements call the discussion's second agent. */
+const secondAgent = "second agent";
+
+/** An agent's turn that has not answered yet, or that ended with an error. */
+interface AgentTurn {
+  runId: string;
+  /** The model it runs with, once its run was read. */
+  model?: ModelRef | null | undefined;
+  work: WorkLineModel;
+  /** What the host offers for its failure. */
+  actions?: readonly RunFailureAction[];
 }
 
 /**
@@ -462,7 +486,14 @@ function continuesRun(message: Message, previous: Message | undefined): boolean 
  * or that ended with an error (its failed state, with the `actions` the host offers for it).
  */
 export interface TranscriptMarkers {
-  working: { runId: string; work: WorkLineModel; actions?: readonly RunFailureAction[] } | null;
+  working: AgentTurn | null;
+  /** The discussion's second agent now, by its model. */
+  second?: ModelRef | null;
+  /** The second agent's run in progress. */
+  secondWorking?: AgentTurn | null | undefined;
+  /** The second agent's newest run, which failed: an answer to the person, or a reading. */
+  secondFailed?: AgentTurn | null | undefined;
+  secondFailedReading?: boolean;
   /**
    * The reasoning level of your own agent's answers by message identity, from their runs
    * (`ConversationRunWorkSteps.reasoning_effort`), shown after the model ("Opus 5.5 · High",
@@ -515,6 +546,40 @@ export function advertisedModelNames(models: ReadonlyArray<AgentModel>): Readonl
 }
 
 const noMarkers: TranscriptMarkers = { working: null };
+
+/** A model as a run or a message's author names it. */
+type NamedModel = Pick<ModelRef, "model_id"> & { provider: string };
+
+/** The name, in a discussion with two agents, of the one that runs, or ran, with `model`. */
+type AgentNames = (model: NamedModel, second: boolean) => string;
+
+/**
+ * The agents' names where a second agent takes part or has written: each is named by its model, and
+ * the second one is marked where both have the same. `null` with one agent, which is "Agent".
+ */
+function agentNames(messages: ReadonlyArray<Message>, markers: TranscriptMarkers): AgentNames | null {
+  if (markers.second == null && !messages.some((message) => message.second_agent)) return null;
+  const nameOf = (model: NamedModel) =>
+    markers.modelNames?.get(authorModelKey(model.provider, model.model_id)) ?? model.model_id;
+  const main = new Set(
+    messages.flatMap((message) => {
+      const model = message.second_agent ? null : authorModel(message);
+      return model === null ? [] : [nameOf(model)];
+    }),
+  );
+  if (markers.working?.model != null) main.add(nameOf(markers.working.model));
+  return (model, second) => {
+    const name = nameOf(model);
+    return second && main.has(name) ? `${name} (second)` : name;
+  };
+}
+
+/** The model that wrote `message`; `null` for a person's and PeerSpec's own. */
+function authorModel({ author }: Message): NamedModel | null {
+  return typeof author === "object"
+    ? { provider: author.Provider.provider, model_id: author.Provider.model }
+    : null;
+}
 
 /** The model of an agent answer, with its reasoning level when known: "Opus 5.5 · High". */
 export function modelMeta(model: string, effort: string | undefined): string {
@@ -775,23 +840,28 @@ function messageMarkup(
   canFork: boolean,
   /** A fork's copy of a message: its agent run, with its instructions, stays with the original. */
   copied: boolean,
+  names: AgentNames | null,
 ): string {
   // PeerSpec's own messages (stored by the removed look-again pass, REQ-185.6) sit unboxed like an agent's answer, with
   // a quiet name line and none of an agent's work, model or instructions.
   const app = message.author === "PeerSpec";
   const agent = message.author !== "LocalHuman" && !app;
   const own = message.person.is_self;
-  const author = authorLabel(message.author, message.person);
+  const written = authorModel(message);
+  // One of two agents is named by its model, which its metadata then leaves out.
+  const named = names !== null && own && written !== null;
+  const author = named ? names(written, message.second_agent) : authorLabel(message.author, message.person);
   // Only an agent's message names a model; a person's and PeerSpec's own messages do not.
-  const model =
-    typeof message.author === "object"
+  const model = named
+    ? reasoningLabel(effort ?? "")
+    : typeof message.author === "object"
       ? modelMeta(
           modelNames?.get(authorModelKey(message.author.Provider.provider, message.author.Provider.model)) ??
             message.author.Provider.model,
           own ? effort : undefined,
         )
       : null;
-  const authorTitle = model === null ? author : `${author} · ${model}`;
+  const authorTitle = model === null || model === "" ? author : `${author} · ${model}`;
   const instant = messageInstant(message.recorded_at);
   const sync = syncText(message.sync);
   // Participant layout preserves saved attribution even after sharing ends. Solo transcripts
@@ -801,6 +871,7 @@ function messageMarkup(
     app ? "is-agent is-app" : agent ? "is-agent" : own ? "is-own" : "is-person",
   ];
   if (agent && own) classes.push("is-own");
+  if (message.second_agent) classes.push("is-second");
   if (questionAnswers !== undefined) classes.push("is-question-answers");
   if (message.attachments.length > 0) classes.push("has-attachments");
   if (message.attachments.length > 0 && message.body.trim() === "") classes.push("has-no-text");
@@ -818,10 +889,15 @@ function messageMarkup(
       : `<span class="discussion-message-sync" title="${escapeText(sync.title)}">${escapeText(sync.text)}</span>`;
   // Every person's message to an agent, named for the reader by the agent's owner, at the end of the name line.
   const addressed = message.addressed;
+  const addressee = message.second_agent
+    ? `to the ${secondAgent}`
+    : addressed === null
+      ? null
+      : addressedLabel(addressed.agent_owner);
   const label =
-    agent || app || addressed === null
+    agent || app || addressee === null
       ? ""
-      : `<span class="discussion-addressed">${escapeText(addressedLabel(addressed.agent_owner))}</span>`;
+      : `<span class="discussion-addressed">${escapeText(addressee)}</span>`;
   // Whom an agent answer replies to, where there are other people to tell apart.
   const replying = agent && shared ? replyingLabel(message, byId) : null;
   const replyingMarkup =
@@ -866,21 +942,24 @@ function messageMarkup(
  * that ended with an error stays there in its failed state until the person retries or dismisses it.
  */
 function workingMarkup(
+  name: string,
   runId: string,
   work: WorkLineModel,
   actions: readonly RunFailureAction[] | undefined,
   afterSteer?: string,
+  agent?: string,
 ): string {
   const meta = work.active || work.failure !== null || work.stopped !== null ? "" : workMeta("Work", work);
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
-    `<header><strong>${escapeText(agentLabel)}</strong>${meta}</header>` +
-    `<div class="discussion-message-body">${staticWorkMarkup(runId, work, actions, afterSteer)}</div></div></article>`
+    `<header><strong>${escapeText(name)}</strong>${meta}</header>` +
+    `<div class="discussion-message-body">${staticWorkMarkup(runId, work, actions, afterSteer, agent)}</div></div></article>`
   );
 }
 
 /** Earlier steps use a separate article at the steering boundary. */
 function priorWorkMarkup(
+  name: string,
   runId: string,
   steer: string,
   steps: WorkLineModel["steps"],
@@ -888,7 +967,7 @@ function priorWorkMarkup(
 ): string {
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
-    `<header><strong>${escapeText(agentLabel)}</strong></header>` +
+    `<header><strong>${escapeText(name)}</strong></header>` +
     `<div class="discussion-message-body">${priorStepsMarkup(runId, steer, active ? [] : steps, active)}</div></div></article>`
   );
 }
@@ -941,6 +1020,9 @@ export function transcriptMarkup(
 ): string {
   const showPeople = shared || hasOtherParticipants(messages);
   const byId = new Map(messages.map((message) => [message.id, message]));
+  const names = agentNames(messages, markers);
+  const turnName = (model: NamedModel | null | undefined, second = false) =>
+    names === null || model == null ? agentLabel : names(model, second);
   const workBefore = new Map<string, string[]>();
   const remainingWork = new Map<string, WorkLineModel>();
   let liveAfterSteer: string | undefined;
@@ -949,11 +1031,13 @@ export function transcriptMarkup(
     const live = markers.working?.runId === runId ? markers.working : null;
     const model = live?.work ?? work.get(runId);
     if (model?.visible !== true) continue;
+    const answer = byId.get(runId);
+    const name = turnName(answer === undefined ? live?.model : authorModel(answer));
     const { before, remaining } = workSections(model, messages, steeredMessages);
     if (before.length === 0) continue;
     for (const { steer, steps } of before) {
       const articles = workBefore.get(steer) ?? [];
-      if (steps.length > 0) articles.push(priorWorkMarkup(runId, steer, steps, model.active));
+      if (steps.length > 0) articles.push(priorWorkMarkup(name, runId, steer, steps, model.active));
       workBefore.set(steer, articles);
     }
     if (live !== null) liveAfterSteer = before.at(-1)?.steer;
@@ -962,6 +1046,23 @@ export function transcriptMarkup(
       visible: live !== null || remaining.steps.length > 0,
     });
   }
+  const secondTurn = (turn: AgentTurn | null | undefined) =>
+    turn == null
+      ? ""
+      : workingMarkup(
+          turnName(turn.model ?? markers.second, true),
+          turn.runId,
+          turn.work,
+          turn.actions,
+          undefined,
+          secondAgent,
+        );
+  const failed = secondTurn(markers.secondFailed);
+  // A failed answer stands under the message it was for, a failed reading at the end.
+  const failedReading = markers.secondFailedReading === true;
+  const askedLast = failedReading
+    ? undefined
+    : messages.filter((message) => message.second_agent && message.author === "LocalHuman").at(-1);
   const lastCopied = messages.findIndex((message) => message.id === markers.forkedFrom?.last_message_id);
   const articles = messages
     .map(
@@ -982,7 +1083,9 @@ export function transcriptMarkup(
           remainingWork.get(message.id),
           markers.canFork ?? false,
           index <= lastCopied,
+          names,
         ) +
+        (message === askedLast ? failed : "") +
         (markers.forkedFrom?.last_message_id === message.id ? forkOriginMarkup(markers.forkedFrom) : ""),
     )
     .join("");
@@ -991,6 +1094,12 @@ export function transcriptMarkup(
   const working =
     live === null
       ? ""
-      : workingMarkup(live.runId, remainingWork.get(live.runId) ?? live.work, live.actions, liveAfterSteer);
-  return `<section class="discussion-transcript">${articles}${peers}${working}</section>`;
+      : workingMarkup(
+          turnName(live.model),
+          live.runId,
+          remainingWork.get(live.runId) ?? live.work,
+          live.actions,
+          liveAfterSteer,
+        );
+  return `<section class="discussion-transcript">${articles}${failedReading ? failed : ""}${peers}${working}${secondTurn(markers.secondWorking)}</section>`;
 }

@@ -145,9 +145,10 @@ impl Fixture {
         self.app().agents.active.lock().unwrap().insert(
             self.run.run_id.clone(),
             ActiveRun {
-                side_ask: false,
+                lane: crate::agent::RunLane::Turn,
+                project_id: None,
+                automatic: false,
                 answer: false,
-                editing_worker: false,
                 phase: Default::default(),
                 conversation_id: self.run.conversation_id.clone(),
                 specification_id: self.run.specification_id.clone(),

@@ -39,11 +39,12 @@ fn runtime_drop_is_bounded_when_a_worker_ignores_cancellation() {
     runtime.active.lock().unwrap().insert(
         "wedged-worker".into(),
         ActiveRun {
-            side_ask: false,
+            lane: crate::agent::RunLane::Turn,
+            project_id: None,
+            automatic: false,
             answer: false,
             conversation_id: "discussion".into(),
             specification_id: Some("specification".into()),
-            editing_worker: false,
             cancellation: cancellation.clone(),
             commands,
             worker,

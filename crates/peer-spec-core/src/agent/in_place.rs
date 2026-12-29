@@ -1265,7 +1265,7 @@ pub(crate) const EDITS_KEY: &str = "$.in_place_edits";
 
 /// Marks run `run_id`'s turn change settled ([`SETTLED_KEY`]) in the caller's transaction, before
 /// the run is released from `turns`.
-fn mark_settled(
+pub(super) fn mark_settled(
     connection: &rusqlite::Connection,
     turns: &InPlaceTurns,
     run_id: &str,

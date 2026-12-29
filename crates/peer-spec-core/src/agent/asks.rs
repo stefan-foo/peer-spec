@@ -162,14 +162,15 @@ pub(super) fn was_ask(connection: &Connection, run_id: &str) -> Result<bool, Wor
 }
 
 /// Whether the discussion's own turn is reserved: admitted and not yet settled, also while it
-/// stops. The Single worker's run and an ask beside the turn hold slots of their own.
+/// stops. The Single worker's run, an ask beside the turn and the companion's run hold slots of
+/// their own.
 pub(super) fn turn_reserved(
     connection: &Connection,
     conversation_id: &str,
 ) -> Result<bool, WorkbenchError> {
     Ok(connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_reservations
-             WHERE conversation_id=?1 AND editing_worker=0 AND ask=0)",
+             WHERE conversation_id=?1 AND editing_worker=0 AND ask=0 AND companion_id IS NULL)",
         [conversation_id],
         |row| row.get(0),
     )?)

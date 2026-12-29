@@ -328,9 +328,10 @@ executable_path = {:?}
     app.agents.active.lock().unwrap().insert(
         run.run_id.clone(),
         ActiveRun {
-            side_ask: false,
+            lane: crate::agent::RunLane::Turn,
+            project_id: None,
+            automatic: false,
             answer: true,
-            editing_worker: false,
             phase: phase.clone(),
             conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
@@ -566,9 +567,10 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     app.agents.active.lock().unwrap().insert(
         run.run_id.clone(),
         ActiveRun {
-            side_ask: false,
+            lane: crate::agent::RunLane::Turn,
+            project_id: None,
+            automatic: false,
             answer: false,
-            editing_worker: false,
             phase: Default::default(),
             conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
@@ -1222,9 +1224,10 @@ fn async_answers_queued_during_capacity_retry_continue_without_replaying_deliver
     app.agents.active.lock().unwrap().insert(
         run.run_id.clone(),
         ActiveRun {
-            side_ask: false,
+            lane: crate::agent::RunLane::Turn,
+            project_id: None,
+            automatic: false,
             answer: true,
-            editing_worker: false,
             phase: Default::default(),
             conversation_id: run.conversation_id.clone(),
             specification_id: run.specification_id.clone(),
@@ -1348,6 +1351,13 @@ fn async_answers_queued_during_capacity_retry_continue_without_replaying_deliver
     );
 }
 
+/// The second agent's session holds the messages that Codex acknowledged, so they are not sent to it
+/// once more.
+#[test]
+fn a_turn_of_the_second_agent_is_not_sent_again() {
+    capacity_retry_case("second agent");
+}
+
 fn capacity_retry_case(mode: &str) {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
@@ -1361,7 +1371,7 @@ fn capacity_retry_case(mode: &str) {
         skills_enabled: true,
         debug_diagnostics: false,
     };
-    let capture = {
+    let mut capture = {
         let guard = app.writer().unwrap();
         capture::prepare(
             &guard,
@@ -1372,6 +1382,9 @@ fn capacity_retry_case(mode: &str) {
         )
         .unwrap()
     };
+    if mode == "second agent" {
+        capture.purpose = crate::agent::companion::Purpose::Reply;
+    }
     run.capture = AgentCaptureState::Ready {
         digest: capture.digest.clone(),
     };
@@ -1453,6 +1466,14 @@ fn capacity_retry_case(mode: &str) {
         .map(|(answer, _)| answer);
         (run, outcome)
     });
+    if mode == "second agent" {
+        let (run, outcome) = worker.join().unwrap();
+        assert!(outcome.is_err());
+        assert_eq!(run.retry_attempt, 0);
+        let sent = std::fs::read_to_string(&requests).unwrap();
+        assert_eq!(sent.matches("\"turn/start\"").count(), 1);
+        return;
+    }
     wait_for(|| {
         app.agent_run(&fixture.run_id)
             .unwrap()

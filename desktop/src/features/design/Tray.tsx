@@ -20,6 +20,8 @@ function sendLabel(to: ComposerRecipient): string {
       return "Send to agent";
     case "person_agent":
       return "Send to their agent";
+    case "second_agent":
+      return "Send to the second agent";
   }
 }
 

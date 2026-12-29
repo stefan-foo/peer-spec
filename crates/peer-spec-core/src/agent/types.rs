@@ -213,11 +213,30 @@ impl ProviderModes {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Access {
     mode: AgentMode,
+    /// The turn only reads, whatever the mode, and asks for nothing: an automatic answer, or a
+    /// turn of the second agent. The discussion's context stays bound under its mode.
+    #[serde(skip)]
+    reads_only: bool,
 }
 
 impl Access {
     pub const fn new(mode: AgentMode) -> Self {
-        Self { mode }
+        Self {
+            mode,
+            reads_only: false,
+        }
+    }
+
+    /// This access for a turn that only reads.
+    pub(crate) fn reading_only(self) -> Self {
+        Self {
+            reads_only: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn reads_only(self) -> bool {
+        self.reads_only
     }
 
     pub fn mode(self) -> AgentMode {
@@ -226,7 +245,7 @@ impl Access {
 
     /// Whether requests outside the provider's rules run without anyone asked.
     pub fn is_full(self) -> bool {
-        self.mode == AgentMode::FullAccess
+        self.mode == AgentMode::FullAccess && !self.reads_only
     }
 
     /// A request from another person always asks this device's owner for permissions.

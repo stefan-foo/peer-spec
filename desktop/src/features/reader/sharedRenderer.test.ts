@@ -575,6 +575,27 @@ describe("Forks", () => {
   });
 });
 
+describe("Options", () => {
+  it("offers the main agent's cards also after the second agent wrote, and never the second agent's", async () => {
+    const answer = (id: string, second: boolean) =>
+      `<article id="message-${id}" class="discussion-message is-agent is-own${second ? " is-second" : ""}"><div class="discussion-bubble">` +
+      '<div class="discussion-message-body"><div class="peer-options" data-ps-options="single"><p class="peer-options-question">Which?</p>' +
+      '<div class="peer-options-cards"><div class="peer-option" data-ps-option="0">One</div></div></div></div></div></article>';
+    const open = () =>
+      [...documentRoot().querySelectorAll(".peer-options.is-open")].map(
+        (block) => block.closest("article")?.id,
+      );
+    await render(
+      `<section class="discussion-transcript">${answer("m1", false)}${answer("g1", true)}</section>`,
+    );
+    expect(open()).toEqual(["message-m1"]);
+    await render(
+      `<section class="discussion-transcript">${answer("m1", false)}${answer("m2", false)}</section>`,
+    );
+    expect(open()).toEqual(["message-m2"]);
+  });
+});
+
 describe("Failed agent turn", () => {
   it("keeps the failure reason inline and turns its actions into buttons that ask the host", async () => {
     const post = vi.fn();
