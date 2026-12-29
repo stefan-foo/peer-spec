@@ -28,6 +28,7 @@ use manifest::Manifest;
 use package::Package;
 use registry::{Registry, RegistryEntry};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -35,9 +36,11 @@ mod artifacts;
 pub(crate) mod ask_context;
 pub(crate) mod asks;
 mod edits;
+mod imports;
 pub(crate) mod manifest;
 mod package;
 mod preferences;
+pub(crate) mod private_state;
 mod program;
 mod registry;
 mod review_preview;
@@ -54,6 +57,8 @@ pub use asks::{
     ViewerUndo,
 };
 pub use edits::ViewerEditReceipt;
+pub use imports::{PluginImportDestination, PluginImportRequest, PluginImporter};
+pub use private_state::{ViewerPrivateState, ViewerPrivateTarget};
 pub use review_preview::{ReviewSide, ReviewViewerFile, ReviewViewers};
 #[cfg(test)]
 pub(crate) use validation::Finding;
@@ -68,6 +73,11 @@ const NO_PROGRAM: &str = "This extension has no program for this computer.";
 #[cfg_attr(test, derive(Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PluginPackagePreview {
+    /// Disclosure for the installation prompt, before either capability can be used.
+    #[serde(default)]
+    pub private_state: bool,
+    #[serde(default)]
+    pub import_actions: Vec<String>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -123,6 +133,9 @@ pub struct InstalledPlugin {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PluginViewer {
     pub plugin_id: String,
+    /// Identifies the installed package even if the viewer entry and document stayed the same.
+    #[serde(default)]
+    pub checksum: String,
     pub plugin_name: String,
     /// The viewer page, a path inside the extension's folder.
     pub entry: String,
@@ -140,6 +153,13 @@ pub struct PluginViewer {
     /// Native reveal of program-resolved raster artifacts; false in review and inventories.
     #[serde(default)]
     pub reveal_artifacts: bool,
+    /// A process-local fence for a viewer reinstalled after removal. The package digest alone
+    /// cannot distinguish two installations of the same bytes. Never part of the saved document.
+    #[serde(default)]
+    pub private_installation: Option<String>,
+    /// The viewer may keep device-only state for this document. Absent on older hosts.
+    #[serde(default)]
+    pub private_state: bool,
 }
 
 /// An active program extension, as viewer requests, validation and agent runs use it
@@ -173,6 +193,8 @@ pub struct PluginAsset {
     pub bytes: Vec<u8>,
     /// The media type from the file's extension; `application/octet-stream` when unknown.
     pub mime: String,
+    /// Whether this entry may run a local parser for imported or retained files.
+    pub allows_local_workers: bool,
 }
 
 /// What the active extensions claim: their viewers and validators by suffix, longest first,
@@ -202,6 +224,8 @@ struct ViewerClaim {
     edits: bool,
     /// Its manifest opts in to native artifact reveal, enabled only on live document reads.
     reveal_artifacts: bool,
+    private_state: bool,
+    importer: Option<PluginImporter>,
 }
 
 impl Claims {
@@ -215,21 +239,35 @@ impl Claims {
                 .collect();
         let mut viewers: Vec<ViewerClaim> = active
             .iter()
-            .flat_map(|(_, manifest)| {
+            .flat_map(|(entry, manifest)| {
                 manifest.viewers.iter().map(|viewer| ViewerClaim {
                     suffix: viewer.suffix.clone(),
                     viewer: PluginViewer {
                         plugin_id: manifest.id.clone(),
+                        checksum: entry.checksum.clone(),
                         plugin_name: manifest.name.clone(),
                         entry: viewer.entry.clone(),
                         requests: viewer.requests,
                         edits: false,
                         request_snapshots: viewer.request_snapshots,
                         reveal_artifacts: false,
+                        private_installation: None,
+                        private_state: false,
                     },
                     preview_methods: viewer.preview_methods.clone(),
                     edits: viewer.edits,
                     reveal_artifacts: viewer.reveal_artifacts,
+                    private_state: viewer.private_state,
+                    importer: viewer.importer.as_ref().map(|import| PluginImporter {
+                        plugin_id: manifest.id.clone(),
+                        plugin_name: manifest.name.clone(),
+                        checksum: entry.checksum.clone(),
+                        private_installation: None,
+                        entry: import.entry.clone(),
+                        label: import.label.clone(),
+                        file: import.file.clone(),
+                        private_state: viewer.private_state,
+                    }),
                 })
             })
             .collect();
@@ -299,6 +337,11 @@ impl Claims {
     /// Whether the viewer claiming `relative` opted in to edits in its manifest (`edits = true`).
     pub(crate) fn viewer_edits(&self, relative: &str) -> bool {
         self.claim(relative).is_some_and(|claim| claim.edits)
+    }
+
+    pub(crate) fn viewer_private_state(&self, relative: &str) -> bool {
+        self.claim(relative)
+            .is_some_and(|claim| claim.private_state)
     }
 
     pub(crate) fn viewer_reveal_artifacts(&self, relative: &str) -> bool {
@@ -393,20 +436,33 @@ pub(crate) struct ClaimsCache {
 #[derive(Default)]
 struct CachedClaims {
     generation: u64,
+    // Only a successful uninstall retires this plugin's in-memory work. Do not invalidate
+    // another viewer's unsaved work on a preference change or an unrelated package update.
+    retired: BTreeMap<String, String>,
     claims: Option<Arc<Claims>>,
 }
 
 impl ClaimsCache {
     /// The kept claims, or claims read from `directory` now.
     fn current(&self, directory: &Path) -> Result<Arc<Claims>, WorkbenchError> {
-        let generation = {
+        let (generation, retired) = {
             let state = self.lock();
             if let Some(claims) = &state.claims {
                 return Ok(Arc::clone(claims));
             }
-            state.generation
+            (state.generation, state.retired.clone())
         };
-        let claims = Arc::new(Claims::read(directory)?);
+        let mut claims = Claims::read(directory)?;
+        for claim in &mut claims.viewers {
+            if claim.private_state || claim.importer.is_some() {
+                let installation = retired.get(&claim.viewer.plugin_id);
+                claim.viewer.private_installation = installation.cloned();
+                if let Some(importer) = &mut claim.importer {
+                    importer.private_installation = installation.cloned();
+                }
+            }
+        }
+        let claims = Arc::new(claims);
         let mut state = self.lock();
         if state.generation == generation {
             state.claims = Some(Arc::clone(&claims));
@@ -415,9 +471,13 @@ impl ClaimsCache {
     }
 
     /// Forgets the kept claims, after the registry or an installed folder changed.
-    fn invalidate(&self) {
+    fn invalidate(&self, uninstalled: Option<&str>) {
         let mut state = self.lock();
         state.generation += 1;
+        if let Some(id) = uninstalled {
+            let generation = state.generation.to_string();
+            state.retired.insert(id.to_owned(), generation);
+        }
         state.claims = None;
     }
 
@@ -573,13 +633,15 @@ fn save_registry(
     core: &CoreState,
     state: &WriterSection<'_>,
     registry: &Registry,
+    uninstalled: Option<&str>,
 ) -> Result<(), WorkbenchError> {
     let written = storage::write_personal_settings(
         core.directory(),
         registry::REGISTRY_NAME,
         &registry.to_bytes()?,
     );
-    core.plugin_claims_cache().invalidate();
+    core.plugin_claims_cache()
+        .invalidate(uninstalled.filter(|_| written.is_ok()));
     written?;
     state.publish_settings_changed(SettingsArea::Plugins)
 }
@@ -613,6 +675,12 @@ impl Workbench {
             .and_then(|_| registry::installed_manifest(directory, &manifest.id).ok())
             .map(|installed| installed.version);
         Ok(PluginPackagePreview {
+            private_state: manifest.viewers.iter().any(|viewer| viewer.private_state),
+            import_actions: manifest
+                .viewers
+                .iter()
+                .filter_map(|viewer| viewer.importer.as_ref().map(|import| import.label.clone()))
+                .collect(),
             viewers: manifest.suffixes().map(str::to_owned).collect(),
             program: manifest.program.is_some(),
             agent_tools: manifest.agent_tools,
@@ -690,7 +758,7 @@ impl Workbench {
             return Err(restore(&target, replaced, error.into()));
         }
         staging.disarm();
-        if let Err(error) = save_registry(&self.core, &state, &saved) {
+        if let Err(error) = save_registry(&self.core, &state, &saved, None) {
             let installed = WorkFolder::reserve(&plugins, "failed");
             return Err(match std::fs::rename(&target, &installed.path) {
                 Ok(()) => restore(&target, replaced, error),
@@ -759,7 +827,7 @@ impl Workbench {
                 (Ok(_), None, None) => {}
             }
         }
-        save_registry(&self.core, &state, &saved)?;
+        save_registry(&self.core, &state, &saved, None)?;
         Ok(Evaluated {
             entry,
             manifest,
@@ -797,7 +865,9 @@ impl Workbench {
             }
         };
         saved.plugins.retain(|entry| entry.id != plugin_id);
-        if let Err(error) = save_registry(&self.core, &state, &saved) {
+        if let Err(error) = private_state::quarantine_on_uninstall(directory, plugin_id, || {
+            save_registry(&self.core, &state, &saved, Some(plugin_id))
+        }) {
             return Err(match removed {
                 Some(removed) => restore(
                     &registry::installed_folder(directory, plugin_id),
@@ -863,7 +933,8 @@ impl Workbench {
         manifest::require_id(plugin_id).map_err(|_| not_found())?;
         package::require_entry_name(path).map_err(|_| not_found())?;
         let relative = SpecPath::parse(path).map_err(|_| not_found())?;
-        if !self.core.plugin_claims()?.is_active(plugin_id) {
+        let claims = self.core.plugin_claims()?;
+        if !claims.is_active(plugin_id) {
             return Err(not_found());
         }
         let refused = |error: WorkbenchError| match error {
@@ -885,6 +956,13 @@ impl Workbench {
         Ok(PluginAsset {
             bytes,
             mime: mime(path).into(),
+            allows_local_workers: claims.viewers.iter().any(|claim| {
+                claim.importer.as_ref().is_some_and(|import| {
+                    import.plugin_id == plugin_id
+                        && (import.entry == path
+                            || (claim.private_state && claim.viewer.entry == path))
+                })
+            }),
         })
     }
 

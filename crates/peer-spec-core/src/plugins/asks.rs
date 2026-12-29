@@ -99,7 +99,7 @@ pub struct ViewerAskRequest {
     pub context: Option<ViewerAskContext>,
 }
 
-/// An unsent own-agent draft about a viewer selection, with private context retained atomically.
+/// An unsent viewer draft. A reviewed message and any private context commit with its selection.
 /// Replaying `draft_id` preserves the person's current words; another original selection or
 /// context under that identity is refused. Creating the draft never starts a provider.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,10 +112,30 @@ pub struct ViewerDraftRequest {
     pub relative_path: String,
     pub expected_revision: String,
     pub selection: DocumentSelection,
-    pub context: ViewerAskContext,
+    /// A group draft explicitly passes null. Agent drafts always require context.
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<ViewerAskContext>))]
+    pub context: Option<ViewerAskContext>,
+    /// The confirmed message before the agent's answer-only prefix. Omit for manual refinement.
+    #[serde(default)]
+    pub reviewed_body: Option<String>,
+    /// Keep this discussion visible only to its owner, even if the project is shared later.
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 impl ViewerDraftRequest {
+    /// A reviewed group message uses the ordinary passage anchor with no private context.
+    pub(crate) fn context_for_anchor(
+        &self,
+        anchor: &crate::anchors::SourceAnchor,
+    ) -> Result<Option<ViewerRequestContext>, WorkbenchError> {
+        self.context
+            .as_ref()
+            .map(|context| ViewerRequestContext::for_anchor(&self.plugin_id, anchor, context))
+            .transpose()
+    }
+
     /// A new draft needs the currently selected viewer and source; an existing draft replays
     /// its original evidence first, independently of later file changes.
     pub(crate) fn require_current_viewer(&self, app: &Workbench) -> Result<(), WorkbenchError> {
@@ -315,16 +335,46 @@ enum AskedPlace {
 }
 
 impl Workbench {
-    /// Starts an empty, unsent own-agent draft with the viewer's original selection and private
-    /// context in one transaction. A replay returns its current head without replacing typed
-    /// words. Errors: invalid context/id, an unavailable viewer, stale source or different
-    /// original input under the same draft identity. No provider or discussion is started.
+    /// Starts an unsent draft without invoking a provider. Manual refinement retains the
+    /// original viewer context. A reviewed message cannot replace existing inline work.
+    /// Replaying the same request returns the current draft without overwriting typed words.
     pub fn start_viewer_draft(
         &self,
-        request: ViewerDraftRequest,
+        mut request: ViewerDraftRequest,
     ) -> Result<crate::conversations::Draft, WorkbenchError> {
         crate::conversations::valid_id(&request.draft_id)?;
-        request.context.validate()?;
+        if let Some(body) = &mut request.reviewed_body {
+            if body.trim().is_empty() || body.contains('\0') {
+                return Err(WorkbenchError::InvalidInput(
+                    "Review a nonempty message.".into(),
+                ));
+            }
+            if body.len() > 16 * 1024 {
+                return Err(WorkbenchError::Limit(
+                    "A reviewed draft allows 16 KiB of text.".into(),
+                ));
+            }
+            if request.owner_only != request.context.is_some() {
+                return Err(WorkbenchError::InvalidInput(
+                    "Private questions require agent context. Group messages cannot include it."
+                        .into(),
+                ));
+            }
+            if request.owner_only {
+                body.insert_str(0, "/ask ");
+            }
+        } else if request.owner_only {
+            return Err(WorkbenchError::InvalidInput(
+                "A private question needs a reviewed message.".into(),
+            ));
+        } else if request.context.is_none() {
+            return Err(WorkbenchError::InvalidInput(
+                "A viewer refinement needs agent context.".into(),
+            ));
+        }
+        if let Some(context) = &request.context {
+            context.validate()?;
+        }
         self.start_viewer_inline_draft(&request)
     }
 
@@ -338,7 +388,8 @@ impl Workbench {
     /// id; a refused request discards that draft, so a retry with the same id starts afresh.
     ///
     /// Errors: `InvalidInput`/`Limit` for blank or overlong text, an empty passage of a document
-    /// with text or a non-UUID id; `Conflict` when another extension (or none) draws the document now or its
+    /// with text, a non-UUID id or a viewer with private state (which requires composer review);
+    /// `Conflict` when another extension (or none) draws the document now or its
     /// revision changed, or when another request changed the viewer's ongoing discussion while
     /// this one was prepared; those of [`Self::start_inline_discussion_draft`],
     /// [`Self::start_reply_draft`], source capture and [`Self::submit_and_act`]
@@ -381,6 +432,15 @@ impl Workbench {
             &request.plugin_id,
             &request.expected_revision,
         )?;
+        if document
+            .viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.private_state)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Open a draft to review the request before sending it from this viewer.".into(),
+            ));
+        }
         let place = request.asked_place(&document.source)?;
         if snapshot.is_some()
             && !document

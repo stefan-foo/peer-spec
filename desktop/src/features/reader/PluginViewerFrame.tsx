@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, LoadingStatus } from "../../components";
@@ -7,6 +7,8 @@ import { describeFailure } from "../../ipc/host";
 import {
   editFromViewer,
   pluginPreferences,
+  readPluginResource,
+  savePluginResource,
   pluginRequest,
   pluginReviewRequest,
   pluginViewerUrl,
@@ -24,6 +26,7 @@ import {
   readViewerFullScreen,
   readViewerOpenDiscussion,
   readViewerPreferences,
+  readViewerPrivateState,
   readViewerRequest,
   readViewerRevealArtifact,
   readViewerPointerMode,
@@ -34,6 +37,7 @@ import {
   type ViewerConversation,
   type ViewerDecisionRequest,
   type ViewerDocument,
+  type ViewerDraft,
   type ViewerPreferences,
   type ViewerResponseMessage,
   viewerAgentClosedMessage,
@@ -43,6 +47,7 @@ import {
   viewerLoadMessage,
   viewerResultResponse,
 } from "./pluginViewerMessages";
+import { PrivateViewerData } from "./privateViewerData";
 import { savedViewState, saveViewState } from "./viewerViewStates";
 
 /** How long a viewer may take to say `peer-spec/ready` before the frame offers Retry, in milliseconds. */
@@ -76,6 +81,17 @@ export interface PluginViewerFrameProps {
   onReference?: ((selection: DocumentSelection) => Promise<void>) | undefined;
   /** Opens an unsent agent draft anchored to a checked source passage. */
   onRefine?: ((selection: DocumentSelection, context?: ViewerAskContext) => Promise<void>) | undefined;
+  /** Confirms a literal HTTPS link selected in the current source. */
+  onOpenLink?: (url: string, extension: string) => Promise<void>;
+  /** Offers a suggestion to the user in the reader. This action cannot submit or run an agent. */
+  onCompose?:
+    | ((
+        selection: DocumentSelection,
+        context: ViewerAskContext | undefined,
+        draft: ViewerDraft,
+      ) => Promise<void>)
+    | undefined;
+  peerDraft?: "images" | "text" | undefined;
   /**
    * Sends the person's request about a checked passage to their own agent in the background,
    * without opening a composer or the Discussions panel; resolves with the discussion it went to.
@@ -106,6 +122,12 @@ export interface PluginViewerFrameProps {
   fullScreen?: boolean;
   /** Takes the viewer's request to enter or leave full screen; the reader decides. */
   onFullScreenRequest?: ((on: boolean) => void) | undefined;
+}
+
+// A new token on each grant, including when returning to the same document after
+// a permission change. No document or project identifier travels to the frame.
+function useFrameToken(identity: string | null) {
+  return useMemo(() => (identity === null ? undefined : crypto.randomUUID()), [identity]);
 }
 
 /**
@@ -154,6 +176,9 @@ export function PluginViewerFrame({
   onPointerModeRequest,
   onReference,
   onRefine,
+  onCompose,
+  onOpenLink,
+  peerDraft,
   onAsk,
   asks,
   onOpenDiscussion,
@@ -169,10 +194,17 @@ export function PluginViewerFrame({
   const [attempt, setAttempt] = useState(0);
   // Parent-owned identity changes with the document/revision; the sandbox cannot choose a
   // crop or substitute bytes. Native capture checks this identity around the frozen surface.
-  const snapshotTarget = useMemo(
-    () => crypto.randomUUID(),
-    [specificationId, viewer.plugin_id, document.path, document.revision, attempt],
-  );
+  const frameIdentity = JSON.stringify([
+    specificationId,
+    viewer.plugin_id,
+    viewer.entry,
+    viewer.checksum,
+    viewer.private_installation,
+    document.path,
+    document.revision,
+    attempt,
+  ]);
+  const snapshotTarget = useFrameToken(viewer.request_snapshots ? frameIdentity : null);
   const [silent, setSilent] = useState(false);
   // The extension's saved preferences as far as this frame knows: the core's text and its value.
   const preferences = useRef<{ text: string | null; value: ViewerPreferences | null }>({
@@ -186,13 +218,25 @@ export function PluginViewerFrame({
   const settingsRevision = useSettingsRevision("Plugins");
   const pluginId = viewer.plugin_id;
   // What a request is about: the document shown when it arrives.
+  // A revoked grant never comes back to life, even for identical document bytes.
+  const keepPrivateState = review === undefined && viewer.private_state === true && !!viewer.checksum;
+  const privateStateScope = useFrameToken(keepPrivateState ? frameIdentity : null);
+  const canRefine = review === undefined && !viewer.private_state && onRefine !== undefined;
+  const canCompose = review === undefined && onCompose !== undefined;
+  // Pointing chooses a passage. A private viewer must still use the reviewed draft path.
+  const canPoint = canRefine || canCompose;
   const requestTarget = useRef({
+    canPoint,
+    privateStateScope,
     specificationId,
     viewer,
     document,
     review,
     onReference,
     onRefine,
+    onCompose,
+    onOpenLink,
+    peerDraft,
     onPointerModeRequest,
     onAsk,
     asks,
@@ -201,14 +245,19 @@ export function PluginViewerFrame({
     fullScreen,
     onFullScreenRequest,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     requestTarget.current = {
+      canPoint,
+      privateStateScope,
       specificationId,
       viewer,
       document,
       review,
       onReference,
       onRefine,
+      onCompose,
+      onOpenLink,
+      peerDraft,
       onPointerModeRequest,
       onAsk,
       asks,
@@ -218,12 +267,17 @@ export function PluginViewerFrame({
       onFullScreenRequest,
     };
   }, [
+    canPoint,
+    privateStateScope,
     specificationId,
     viewer,
     document,
     review,
     onReference,
     onRefine,
+    onCompose,
+    onOpenLink,
+    peerDraft,
     onPointerModeRequest,
     onAsk,
     asks,
@@ -252,6 +306,7 @@ export function PluginViewerFrame({
   }, [pluginId, settingsRevision, failedSaves]);
 
   useEffect(() => {
+    let privateData: PrivateViewerData | undefined;
     let inFlight = 0;
     let mounted = true;
     const answer = (message: ViewerResponseMessage): void => {
@@ -269,13 +324,14 @@ export function PluginViewerFrame({
       const viewState = readViewerViewState(event.data);
       if (viewState !== null) {
         // A side of a change is not a document to come back to.
-        if (target.review !== undefined) return;
+        if (target.review !== undefined || target.viewer.private_state) return;
         // Under the message's path: a viewer may save for the previous document after a switch.
         saveViewState(target.viewer.plugin_id, target.specificationId, viewState.path, viewState.state);
         return;
       }
       const saved = readViewerPreferences(event.data);
       if (saved !== null) {
+        if (target.viewer.private_state) return;
         const text = JSON.stringify(saved);
         if (text === preferences.current.text) return;
         preferences.current = { text, value: saved };
@@ -286,7 +342,7 @@ export function PluginViewerFrame({
       }
       const pointing = readViewerPointerMode(event.data, target.document);
       if (pointing !== null) {
-        if (pointing.mode === null || target.onRefine !== undefined) {
+        if (pointing.mode === null || target.canPoint) {
           target.onPointerModeRequest?.(pointing.mode);
         }
         return;
@@ -325,6 +381,79 @@ export function PluginViewerFrame({
             inFlight -= 1;
           });
       };
+      const state = readViewerPrivateState(event.data);
+      if (state !== null) {
+        if ("type" in state) {
+          answer(state);
+          return;
+        }
+        if (!target.viewer.checksum || state.scope !== target.privateStateScope) {
+          answer(viewerErrorResponse(state.id, "Private data is unavailable for this document."));
+          return;
+        }
+        const identity = {
+          specification_id: target.specificationId,
+          plugin_id: target.viewer.plugin_id,
+          checksum: target.viewer.checksum,
+          ...(target.viewer.private_installation
+            ? { private_installation: target.viewer.private_installation }
+            : {}),
+          path: target.document.path,
+          revision: target.document.revision,
+        };
+        if (privateData?.scope !== state.scope) privateData = new PrivateViewerData(state.scope, identity);
+        const data = privateData;
+        if (state.action === "autosave") {
+          // The queue owns this snapshot before the viewer can navigate away. Replies
+          // carry a version only, and are never published to another document.
+          const { id } = state;
+          const respond = (reply: ViewerResponseMessage) => {
+            answer(
+              requestTarget.current.privateStateScope === data.scope
+                ? reply
+                : viewerErrorResponse(id, "The document changed while saving private data."),
+            );
+          };
+          void data.autosave(state.value).then(
+            (result) => {
+              respond(viewerResultResponse(id, result));
+            },
+            (error: unknown) => {
+              respond(viewerErrorResponse(id, describeFailure(error)));
+            },
+          );
+          return;
+        }
+        settle(state.id, async () => {
+          const checkAccess = () => {
+            if (requestTarget.current.privateStateScope !== state.scope) {
+              throw new Error("The document changed while accessing private data.");
+            }
+          };
+          checkAccess();
+          if (state.action === "readFile" || state.action === "saveFile") {
+            if (state.action === "saveFile") {
+              await savePluginResource(identity, state.digest, state.bytes);
+              checkAccess();
+              return null;
+            }
+            const resource = await readPluginResource(identity, state.digest);
+            checkAccess();
+            return resource;
+          }
+          const saved =
+            state.action === "read" ? await data.read() : await data.save(state.expected, state.value);
+          checkAccess();
+          return {
+            version: saved.version,
+            value: saved.value === null ? null : (JSON.parse(saved.value) as unknown),
+            ...("unsaved" in saved && typeof saved.unsaved === "string"
+              ? { unsaved: JSON.parse(saved.unsaved) as unknown }
+              : {}),
+          };
+        });
+        return;
+      }
       const reveal = readViewerRevealArtifact(event.data);
       if (reveal !== null) {
         if ("type" in reveal) {
@@ -353,7 +482,7 @@ export function PluginViewerFrame({
           return;
         }
         const decide = target.onDecide;
-        if (decide === undefined) {
+        if (decide === undefined || target.viewer.private_state) {
           answer(viewerErrorResponse(decision.id, "Changes can’t be decided from this view."));
           return;
         }
@@ -388,7 +517,7 @@ export function PluginViewerFrame({
           answer(undoEdit);
           return;
         }
-        if (target.review !== undefined) {
+        if (target.review !== undefined || !target.viewer.edits || target.viewer.private_state) {
           answer(viewerErrorResponse(undoEdit.id, "Changes can’t be undone from this view."));
           return;
         }
@@ -401,6 +530,34 @@ export function PluginViewerFrame({
       if (selection !== null) {
         if ("type" in selection) {
           answer(selection);
+          return;
+        }
+        if (selection.action === "openLink") {
+          const reviewLink = target.onOpenLink;
+          if (target.review || !reviewLink) {
+            answer(viewerErrorResponse(selection.id, "Links are unavailable in this view."));
+            return;
+          }
+          settle(selection.id, () => reviewLink(selection.url, target.viewer.plugin_name));
+          return;
+        }
+        if (selection.action === "compose") {
+          const compose = target.onCompose;
+          const { draft } = selection;
+          const peersAllowed =
+            target.peerDraft === "images" || (target.peerDraft === "text" && draft.images.length === 0);
+          if (target.review || !compose || (draft.recipient === "peers" && !peersAllowed)) {
+            answer(
+              viewerErrorResponse(selection.id, "That draft is unavailable for this document or audience."),
+            );
+            return;
+          }
+          settle(selection.id, () => compose(selection.selection, selection.context, draft));
+          return;
+        }
+        // Data from a private document may leave its viewer only through host review.
+        if (target.viewer.private_state) {
+          answer(viewerErrorResponse(selection.id, "Private data requires a reviewed draft."));
           return;
         }
         if (selection.action === "ask") {
@@ -494,9 +651,9 @@ export function PluginViewerFrame({
 
   const { path, source, revision } = document;
   // Only availability reaches the viewer; new callback identities must not resend the load.
-  const canReference = onReference !== undefined;
-  const canRefine = onRefine !== undefined;
-  const canAsk = onAsk !== undefined;
+  const canReference = !viewer.private_state && onReference !== undefined;
+  const canOpenLink = review === undefined && onOpenLink !== undefined;
+  const canAsk = !viewer.private_state && onAsk !== undefined;
   const canFullScreen = onFullScreenRequest !== undefined;
   const canEdit = review === undefined && viewer.edits;
   const canRevealArtifact = review === undefined && viewer.reveal_artifacts === true;
@@ -512,29 +669,35 @@ export function PluginViewerFrame({
     toldAsks.current = new Map(asks.map((ask) => [ask.discussion, JSON.stringify(ask)]));
     // The frame has an opaque origin, so "*" is the only target origin that reaches it.
     frameRef.current?.contentWindow?.postMessage(
-      viewerLoadMessage(
-        { path, source, revision },
-        appearance,
-        {
-          reference: canReference,
-          refine: canRefine,
-          refineContext: canRefine,
-          ask: canAsk,
-          askContext: canAsk,
-          fullScreen: canFullScreen,
-          edit: canEdit,
-          revealArtifact: canRevealArtifact,
-        },
-        canRefine ? pointerMode : null,
-        // Read at send time, not a dependency: saving a view state must not send a load.
-        target.review === undefined
-          ? savedViewState(target.viewer.plugin_id, target.specificationId, path)
-          : null,
-        preferences.current.value,
-        // Read at send time too: their changes have messages of their own, which keep the view.
-        target.fullScreen,
-        asks,
-      ),
+      {
+        ...viewerLoadMessage(
+          { path, source, revision },
+          appearance,
+          {
+            reference: canReference,
+            refine: canRefine,
+            refineContext: canRefine || canCompose,
+            ...(canOpenLink ? { openLink: true } : {}),
+            ...(canCompose ? { compose: true, ...(peerDraft ? { peerDraft } : {}) } : {}),
+            ask: canAsk,
+            askContext: canAsk,
+            fullScreen: canFullScreen,
+            edit: canEdit,
+            revealArtifact: canRevealArtifact,
+            ...(privateStateScope === undefined ? {} : { privateState: true }),
+          },
+          canPoint ? pointerMode : null,
+          // Read at send time, not a dependency: saving a view state must not send a load.
+          target.review === undefined
+            ? savedViewState(target.viewer.plugin_id, target.specificationId, path)
+            : null,
+          preferences.current.value,
+          // Read at send time too: their changes have messages of their own, which keep the view.
+          target.fullScreen,
+          asks,
+        ),
+        ...(privateStateScope === undefined ? {} : { privateStateScope }),
+      },
       "*",
     );
   }, [
@@ -545,11 +708,16 @@ export function PluginViewerFrame({
     revision,
     appearance,
     canReference,
+    canPoint,
     canRefine,
+    canCompose,
+    canOpenLink,
+    peerDraft,
     canAsk,
     canFullScreen,
     canEdit,
     canRevealArtifact,
+    privateStateScope,
     pointerMode,
   ]);
 
@@ -597,7 +765,7 @@ export function PluginViewerFrame({
       <iframe
         key={attempt}
         ref={frameRef}
-        data-viewer-capture={viewer.request_snapshots ? snapshotTarget : undefined}
+        data-viewer-capture={snapshotTarget}
         className="plugin-viewer-frame"
         style={{ colorScheme: appearance }}
         aria-label={title}

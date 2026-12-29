@@ -187,7 +187,29 @@ impl Workbench {
         draft: &Draft,
     ) -> Result<bool, WorkbenchError> {
         match (&draft.conversation_id, &draft.specification_id) {
-            (None, Some(specification_id)) => self.is_collaborating(connection, specification_id),
+            (None, Some(specification_id)) => {
+                if draft.visibility == DiscussionVisibility::OnlyMe
+                    && draft.scope == super::DiscussionScope::Inline
+                    && !draft.viewer_contexts.is_empty()
+                {
+                    // Only a reviewed private question was created with BOTH a message and
+                    // viewer context. A manual refinement started empty. Use the original
+                    // revision so editing the words in another window cannot widen consent.
+                    let reviewed: bool = connection.query_row(
+                        "SELECT EXISTS(
+                            SELECT 1 FROM draft_versions v
+                            JOIN draft_viewer_contexts c USING(draft_id,revision)
+                            WHERE v.draft_id=?1 AND v.revision=1 AND v.body<>''
+                        )",
+                        [&draft.id],
+                        |row| row.get(0),
+                    )?;
+                    if reviewed {
+                        return Ok(false);
+                    }
+                }
+                self.is_collaborating(connection, specification_id)
+            }
             _ => Ok(false),
         }
     }
@@ -234,7 +256,7 @@ impl Workbench {
         }
         if !self.offers_visibility_choice(&transaction, &draft)? {
             return Err(WorkbenchError::InvalidInput(
-                "Only a new discussion of a shared specification can be made visible to you only."
+                "This draft has a fixed audience. Start a new discussion to choose who can see it."
                     .into(),
             ));
         }

@@ -273,12 +273,15 @@ fn parent_path(relative: &str) -> Result<SpecPath, WorkbenchError> {
 /// without the writer, each journal row is its own short section, and the final registration
 /// commits with the catalog publication. A failed step is classified at once, so the creation
 /// never stays `preparing` (and never fences its project) after this returns.
+/// The caller can recheck its authority against the verified destination inside the reservation
+/// transaction. This check must not acquire a writer or perform filesystem work.
 pub(crate) fn create(
     core: &CoreState,
     project: &ProjectRow,
     prepared: &PreparedCreation,
     title: &str,
     manifest: Vec<ManifestEntry>,
+    authorize: impl FnOnce(&rusqlite::Connection, &Path) -> Result<(), WorkbenchError>,
 ) -> Result<String, WorkbenchError> {
     let title = title.trim();
     validate_title(title)?;
@@ -316,6 +319,7 @@ pub(crate) fn create(
         )?;
         // The project must still be open with the configuration this command started from.
         crate::projects::require_generation(&state.store, &project.id, project.catalog_generation)?;
+        authorize(&transaction, Path::new(&prepared.plan.destination))?;
         require_no_creation_in_progress(&state.store, &project.id)?;
         if state.store.project_identity(&project.id)? != expected {
             return Err(WorkbenchError::Conflict(

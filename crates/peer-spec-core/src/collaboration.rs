@@ -78,6 +78,17 @@ impl crate::Workbench {
             ))
     }
 
+    /// A reviewed group draft needs permission to post when it opens, even if the preview
+    /// was prepared while this person still had a different role.
+    pub(crate) fn can_start_group_draft(
+        &self,
+        connection: &rusqlite::Connection,
+        specification_id: &str,
+    ) -> Result<bool, crate::WorkbenchError> {
+        Ok(self.core.shares.hosts_now(specification_id)
+            || replica::can_post_to_group(connection, specification_id)?)
+    }
+
     /// Sends this device's newly recorded outcome of `message_id` to the members of the shares it
     /// hosts now (`agent-requests`). In a replica the outbox follower reports it to the host
     /// instead, after the change notice.

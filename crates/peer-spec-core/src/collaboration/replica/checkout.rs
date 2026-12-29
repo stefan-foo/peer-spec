@@ -314,7 +314,15 @@ pub(crate) fn shared_copy(
     let Some((Some(_), path)) = local else {
         return Ok(None);
     };
-    let path = Path::new(&path);
+    shared_copy_at(connection, Path::new(&path))
+}
+
+/// Matches an existing or proposed specification path against the active linked checkouts.
+/// A creation has no specification ID yet, but the same folder-name rule already applies.
+pub(crate) fn shared_copy_at(
+    connection: &Connection,
+    path: &Path,
+) -> Result<Option<SharedCopy>, WorkbenchError> {
     let Some(folder) = path.file_name() else {
         return Ok(None);
     };

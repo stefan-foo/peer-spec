@@ -38,6 +38,8 @@ fn a_valid_manifest_parses() {
             requests: false,
             request_snapshots: false,
             reveal_artifacts: false,
+            private_state: false,
+            importer: None,
             preview_methods: Vec::new(),
             edits: false,
         }]
@@ -45,6 +47,37 @@ fn a_valid_manifest_parses() {
     assert_eq!(manifest.program, None);
     assert!(manifest.validators.is_empty() && !manifest.agent_tools);
     assert_eq!(manifest.agent_note, None);
+}
+
+#[test]
+fn imports_require_an_explicit_menu_and_a_portable_format_specific_file() {
+    let prefix = format!("{VALID}\nprivate_state = true\nimport_label = \"Import cards\"\n");
+    assert!(refusal(&prefix).contains("together"));
+    let valid =
+        format!("{prefix}import_file = \"Cards.hello.json\"\nimport_entry = \"import.html\"\n");
+    let viewer = parse(&valid).unwrap().viewers.remove(0);
+    assert!(viewer.private_state);
+    assert!(refusal(&format!("{valid}request_snapshots = true\n")).contains("private_state"));
+    assert!(
+        refusal(&PROGRAM.replace("requests = true", "requests = true\nprivate_state = true"))
+            .contains("private_state")
+    );
+    assert_eq!(viewer.importer.unwrap().file, "Cards.hello.json");
+    for path in [
+        "../Cards.hello.json",
+        "CON.hello.json",
+        ".hello.json",
+        "a/b.hello.json",
+        "package.json",
+        "x.other.json",
+    ] {
+        assert!(refusal(&valid.replace("Cards.hello.json", path)).contains("import_file"));
+    }
+    assert!(refusal(&valid.replace(".hello.json", ".json")).contains("import_file"));
+    assert!(refusal(&valid.replace("import.html", "viewer.html")).contains("separate"));
+    assert!(
+        refusal(&valid.replace("private_state = true", "private_state = 1")).contains("boolean")
+    );
 }
 
 #[test]

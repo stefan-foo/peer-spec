@@ -143,7 +143,8 @@ impl Workbench {
     ///
     /// Errors: [`WorkbenchError::OwnChangeRefused`] `NoLongerInHistory` when the entry is gone;
     /// [`WorkbenchError::InvalidInput`] when it is a change of another document; those of
-    /// [`Self::undo_own_change`].
+    /// [`Self::undo_own_change`]. A change can only be undone from a viewer currently
+    /// allowed to edit that document.
     pub fn undo_edit_from_viewer(
         &self,
         specification_id: &str,
@@ -155,6 +156,12 @@ impl Workbench {
         if entry.specification_id != specification_id || entry.relative_path != path {
             return Err(WorkbenchError::InvalidInput(format!(
                 "This change was not made in {path}."
+            )));
+        }
+        let document = self.read_document(specification_id, path)?;
+        if document.viewer.as_ref().is_none_or(|viewer| !viewer.edits) {
+            return Err(WorkbenchError::Conflict(format!(
+                "This viewer can’t change {path} now."
             )));
         }
         self.undo_own_change(change)

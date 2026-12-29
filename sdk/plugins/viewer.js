@@ -44,6 +44,10 @@
  *      summary?} and the host writes a changed source as the person's own change,
  *      answering {changed, change, summary}; PeerSpecViewer.undoEdit(change) sends
  *      {type: "peer-spec/undo-edit", id, path, change} and is answered null.
+ *  12. sends selection action "compose" for a host-reviewed unsent draft, and
+ *      version-checked private-state reads and writes with the current document scope.
+ *      A separate import frame receives only peer-spec/import and can suggest a preview
+ *      or cancel. Only the host can approve the reviewed document for writing.
  * Every other message is ignored. The host sends a load message again for each
  * new revision or appearance, so callbacks must be able to redraw; full screen and
  * the agent's states arrive without a load.
@@ -52,6 +56,10 @@
   "use strict";
 
   var callbacks = [];
+  var importCallbacks = [];
+  var currentImport = null;
+  var importSession = null;
+  var privateState = null;
   var agentCallbacks = [];
   var fullScreenCallbacks = [];
   var latest = null;
@@ -62,8 +70,10 @@
   var nextRequestId = 1;
   var noCapabilities = { reference: false, refine: false, refineContext: false, ask: false, askContext: false, fullScreen: false, edit: false, revealArtifact: false };
   var unavailable = {
+    openLink: "This view cannot open external links.",
     reference: "Open a discussion or draft before referencing this element in chat.",
     refine: "This document cannot start an agent draft right now.",
+    compose: "This document cannot prepare an unsent draft right now.",
     ask: "Your agent can’t be asked from this document right now.",
     edit: "This viewer can’t change the document right now.",
   };
@@ -109,9 +119,57 @@
     };
   }
 
+  // Bind writes to the document that requested the handle. A delayed save after navigation
+  // must never inherit the identity of a different file with the same name or contents.
+  function localState(scope) {
+    if (typeof scope !== "string" || !scope) return null;
+    if (privateState && privateState.scope === scope) return privateState;
+    return Object.freeze({
+      scope: scope,
+      read: function () {
+        return exchange({ type: "peer-spec/private-state", action: "read", scope: scope });
+      },
+      readFile: function (digest) {
+        return exchange({ type: "peer-spec/private-state", action: "readFile", scope: scope, digest: digest });
+      },
+      saveFile: function (digest, bytes) {
+        return exchange({ type: "peer-spec/private-state", action: "saveFile", scope: scope, digest: digest, bytes: bytes });
+      },
+      autosave: function (value) {
+        if (!isPlainObject(value)) return Promise.reject(new TypeError("Pass a complete JSON object to autosave."));
+        return exchange({ type: "peer-spec/private-state", action: "autosave", scope: scope, value: value });
+      },
+      save: function (expected, value) {
+        if ((expected !== null && (typeof expected !== "string" || !expected)) ||
+            (value !== null && !isPlainObject(value))) {
+          return Promise.reject(new TypeError("Pass the last version and a JSON object or null."));
+        }
+        return exchange({ type: "peer-spec/private-state", action: "save", scope: scope, expected: expected, value: value });
+      },
+    });
+  }
+
+  window.addEventListener("keydown", function (event) {
+    if (importSession !== null && event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+      window.parent.postMessage({ type: "peer-spec/import-cancel", session: importSession }, "*");
+    }
+  });
+
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;
+    if (data && data.type === "peer-spec/import" && data.version === 1 &&
+        latest === null && currentImport === null && typeof data.title === "string" &&
+        typeof data.session === "string" && data.session.length > 0 &&
+        (data.source === null || typeof data.source === "string") &&
+        Number.isSafeInteger(data.maxBytes) && data.maxBytes > 0 &&
+        (data.appearance === "light" || data.appearance === "dark")) {
+      importSession = data.session;
+      currentImport = { title: data.title, source: data.source, maxBytes: data.maxBytes, appearance: data.appearance };
+      document.documentElement.dataset.appearance = data.appearance;
+      importCallbacks.forEach(function (callback) { callback(currentImport); });
+      return;
+    }
     if (isResponse(data)) {
       var waiting = pending[data.id];
       delete pending[data.id];
@@ -145,11 +203,13 @@
       });
       return;
     }
-    if (!isLoad(data)) return;
+    if (currentImport !== null || !isLoad(data)) return;
+    privateState = data.capabilities && data.capabilities.privateState === true ? localState(data.privateStateScope) : null;
     latest = {
       document: data.document,
       appearance: data.appearance,
       capabilities: data.capabilities || noCapabilities,
+      privateState: privateState,
       pointerMode: data.pointerMode === "own_agent" ? "own_agent" : null,
       viewState: data.viewState === undefined ? null : data.viewState,
       preferences: isPlainObject(data.preferences) ? data.preferences : null,
@@ -187,6 +247,7 @@
       path: latest.document.path, revision: latest.document.revision, selection: selection,
     };
     if (extra) {
+      if (extra.draft !== undefined) message.draft = extra.draft;
       if (extra.text !== undefined) message.text = extra.text;
       if (extra.conversation !== undefined) message.conversation = extra.conversation;
       if (extra.context !== undefined) message.context = extra.context;
@@ -207,6 +268,10 @@
     return null;
   }
 
+  function postImportPreview(result) {
+    window.parent.postMessage({ type: "peer-spec/import-preview", session: importSession, result: result }, "*");
+  }
+
   window.PeerSpecViewer = {
     /**
      * Registers a callback for every load message. A callback registered after
@@ -216,6 +281,41 @@
       if (typeof callback !== "function") throw new TypeError("onLoad needs a function");
       callbacks.push(callback);
       if (latest !== null) callback(latest);
+    },
+
+    /** Only the separate, user-opened import dialog sends this event. */
+    onImport: function (callback) {
+      if (typeof callback !== "function") throw new TypeError("onImport needs a function");
+      importCallbacks.push(callback);
+      if (currentImport !== null) callback(currentImport);
+    },
+
+    /** Offers a complete result for review, or withdraws it. Never writes to a project. */
+    prepareImport: function (result) {
+      if (currentImport === null) throw new Error("Open the import action from the project menu.");
+      if (result === null) return postImportPreview(null);
+      try {
+        if (!isPlainObject(result)) throw new TypeError("Pass an import preview or null.");
+        var source = result.source;
+        var summary = result.summary;
+        var files = result.files;
+        if (typeof source !== "string" || new TextEncoder().encode(source).length > currentImport.maxBytes ||
+            typeof summary !== "string" || !summary.trim() || summary.length > 512) {
+          throw new Error("Prepare a bounded source document and a short import summary.");
+        }
+        var preview = { source: source, summary: summary };
+        if (files !== undefined) {
+          if (!Array.isArray(files)) throw new TypeError("Pass an array of files.");
+          preview.files = files.map(function (file) {
+            return { digest: file.digest, bytes: file.bytes };
+          });
+        }
+        postImportPreview(preview);
+      } catch (error) {
+        // A failed structured clone leaves the previous preview active in the host.
+        postImportPreview(null);
+        throw error;
+      }
     },
 
     /** Reveals only an opaque id through the host's fixed installed-program resolver. */
@@ -232,11 +332,17 @@
     /** Requests agent pointing or leaves it; the host confirms the mode through the next load. */
     setPointerMode: function (mode) {
       if (mode !== null && mode !== "own_agent") throw new TypeError("Unsupported pointer mode");
-      if (latest === null || (mode !== null && latest.capabilities.refine !== true)) return;
+      if (latest === null) return;
+      if (mode !== null && latest.capabilities.refine !== true && latest.capabilities.compose !== true) return;
       window.parent.postMessage({
         type: "peer-spec/pointer-mode", mode: mode,
         path: latest.document.path, revision: latest.document.revision,
       }, "*");
+    },
+
+    /** The host shows the selected HTTPS address and asks before opening it. */
+    openLink: function (selection) {
+      return selectionAction("openLink", selection);
     },
 
     /** Inserts a source passage ({start_utf16, end_utf16}) into the open chat composer. */
@@ -250,6 +356,38 @@
       var error = contextError(context, "refineContext");
       if (error) return Promise.reject(error);
       return selectionAction("refine", selection, context === undefined ? undefined : { context: context });
+    },
+
+    /** The host shows a review before opening a composer. This action cannot post a message. */
+    compose: function (selection, draft) {
+      if (!latest || latest.capabilities.compose !== true) return Promise.reject(new Error(unavailable.compose));
+      if (!isPlainObject(draft) || (draft.recipient !== "agent" && draft.recipient !== "peers") ||
+          typeof draft.message !== "string" || !draft.message.trim() || draft.message.includes("\0") ||
+          new TextEncoder().encode(draft.message).length > 16 * 1024) {
+        return Promise.reject(new Error("Choose a recipient and a message of at most 16 KiB."));
+      }
+      var images = draft.images === undefined ? [] : draft.images;
+      if (!Array.isArray(images) || images.length > 10 || images.some(function (image) {
+        return !(image instanceof Blob) || image.type !== "image/jpeg" && image.type !== "image/png" ||
+          !image.size || image.size > 2 * 1024 * 1024;
+      }) || images.reduce(function (size, image) { return size + image.size; }, 0) > 6 * 1024 * 1024) {
+        return Promise.reject(new Error("Use up to ten JPEG or PNG images, at most 2 MiB each and 6 MiB together."));
+      }
+      if (draft.recipient === "peers") {
+        var mode = latest.capabilities.peerDraft;
+        if (draft.context !== undefined || !(mode === "images" || mode === "text" && !images.length)) {
+          return Promise.reject(new Error("This discussion cannot share that draft. Keep context private and check attachment permissions."));
+        }
+      }
+      if (draft.recipient === "agent" && !draft.context) {
+        return Promise.reject(new Error("An agent draft needs context for review."));
+      }
+      var error = contextError(draft.context, "refineContext");
+      if (error) return Promise.reject(error);
+      return selectionAction("compose", selection, {
+        draft: { recipient: draft.recipient, message: draft.message, images: images },
+        context: draft.context,
+      });
     },
 
     /**
@@ -376,7 +514,7 @@
      */
     undoEdit: function (change) {
       if (typeof change !== "number") throw new TypeError("undoEdit needs a change from edit");
-      if (latest === null) return Promise.reject(new Error(unavailable.edit));
+      if (latest === null || latest.capabilities.edit !== true) return Promise.reject(new Error(unavailable.edit));
       return exchange({ type: "peer-spec/undo-edit", path: latest.document.path, change: change });
     },
   };

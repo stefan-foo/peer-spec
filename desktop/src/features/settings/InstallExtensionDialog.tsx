@@ -55,6 +55,15 @@ export function InstallExtensionDialog({
             <span>{`Replaces version ${preview.installed_version}`}</span>
           )}
           {preview.viewers.length > 0 && <span>{`Opens ${preview.viewers.join(", ")} files`}</span>}
+          {preview.private_state && (
+            <span>
+              Can read and save private document data on this device, including data saved by earlier
+              versions.
+            </span>
+          )}
+          {preview.import_actions?.map((action) => (
+            <span key={action}>Adds a project action to import files with your confirmation ({action}).</span>
+          ))}
           {preview.program && <span>Runs a program on this computer.</span>}
           {preview.agent_tools && <span>Gives agents tools.</span>}
           <span className="settings-secondary">

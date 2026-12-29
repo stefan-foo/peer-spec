@@ -99,7 +99,7 @@ Assert-SameFiles $InstallDirectory (Join-Path $backup 'program')
 if ($PluginPackage.Count -gt 0) {
     $extensions = Join-Path $backup 'extensions'
     New-Item -ItemType Directory -Path $extensions | Out-Null
-    foreach ($name in @('plugins', 'plugins.json', 'plugin-preferences.json')) {
+    foreach ($name in @('plugins', 'plugins.json', 'plugin-preferences.json', 'plugin-data')) {
         $source = Join-Path $DataDirectory $name
         if (Test-Path -LiteralPath $source) {
             Copy-Item -LiteralPath $source -Destination $extensions -Recurse

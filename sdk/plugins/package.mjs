@@ -29,7 +29,7 @@ const SUFFIX_PATTERN = /^\.[a-z0-9._-]+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const TOP_LEVEL_KEYS = ["schema_version", "id", "name", "version", "publisher", "description", "kind"];
-const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits", "request_snapshots", "reveal_artifacts"];
+const VIEWER_KEYS = ["suffix", "entry", "requests", "preview_methods", "edits", "request_snapshots", "reveal_artifacts", "private_state", "import_label", "import_file", "import_entry"];
 // As the core: valid request methods, at most 16, none twice.
 const METHOD_PATTERN = /^[a-z][a-z0-9_.-]{0,63}$/;
 const MAX_PREVIEW_METHODS = 16;
@@ -340,6 +340,32 @@ export function validateManifest(parsed, packagePaths) {
     if (typeof suffix !== "string" || typeof entry !== "string") {
       problems.push(`[[contributes.viewers]] (line ${table.line}) needs string "suffix" and "entry"`);
       continue;
+    }
+    if (table.values.get("private_state") === true && (isProgram || table.values.get("request_snapshots") === true)) {
+      problems.push("private_state needs a view extension without request_snapshots.");
+    }
+    if (table.values.has("private_state") && typeof table.values.get("private_state") !== "boolean") {
+      problems.push(`"private_state" in [[contributes.viewers]] (line ${table.line}) must be true or false`);
+    }
+    if (["import_label", "import_file", "import_entry"].some((key) => table.values.has(key))) {
+      const page = table.values.get("import_entry");
+      if (typeof page !== "string" || pathProblem(page) || !page.toLowerCase().endsWith(".html") ||
+          !packagePaths.includes(page) || viewerTables.some((v) => String(v.values.get("entry")).toLowerCase() === page.toLowerCase())) {
+        problems.push("Declare import_entry as a separate packaged HTML page.");
+      }
+      const file = table.values.get("import_file");
+      const label = table.values.get("import_label");
+      if (typeof label !== "string" || !label.trim()) {
+        problems.push("Declare a non-empty import_label and import_file together.");
+      } else {
+        const problem = textProblem("import_label", label, 64);
+        if (problem) problems.push(problem);
+      }
+      if (typeof file !== "string" || !/^\.[a-z][a-z0-9_-]*\.json$/.test(suffix) ||
+          !file.endsWith(suffix) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(file.slice(0, -suffix.length)) ||
+          /^(con|prn|aux|nul|com[0-9]|lpt[0-9])\./i.test(file) || pathProblem(file)) {
+        problems.push("Use a single portable import_file with this viewer's .format.json suffix.");
+      }
     }
     if (table.values.has("requests") && typeof table.values.get("requests") !== "boolean") {
       problems.push(`"requests" in [[contributes.viewers]] (line ${table.line}) must be true or false`);

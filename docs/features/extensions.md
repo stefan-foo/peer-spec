@@ -6,19 +6,42 @@ Extensions add a viewer for files with a given suffix, such as `.hello.json`: an
 
 **Install from file…** opens the system file dialog for an extension package (a `.zip`). PeerSpec reads the package without installing it and asks first: **Install <name>?** lists the version and publisher, the file suffixes it opens, its checksum, and **Not verified by PeerSpec. Extensions run third-party code inside PeerSpec.** Only install a package from a publisher you trust; the checksum lets you compare it with the one the author published. A package that breaks a rule (missing or invalid `plugin.toml`, an unsupported kind, a suffix a built-in format owns, a path that escapes the package, a size limit) is refused with the reason, and nothing is installed. Choosing a newer package of an installed extension says **Replaces version …** and replaces it on Install. A program extension's dialog also says **Runs a program on this computer.** and, when it has agent tools, **Gives agents tools.** A program extension without a program for this computer installs, but stays off with **This extension has no program for this computer.**
 
+The dialog also lists project import actions and warns if a viewer can read and save private document data, including data from earlier versions. Check the publisher before accepting an update.
+
 An installed extension starts on. It appears as one row with its name, version, publisher and description.
 
 ## Switch, menu and uninstall
 
 - The row's switch turns the extension on or off at once, and the open document is redrawn as soon as it changes: off shows the file's source text again, on shows the viewer. Turning an extension on is refused, naming the other extension, when that one is on and opens the same suffix; only one enabled extension can open a suffix, and the longest suffix wins.
 - An extension whose files are missing or damaged stays listed with the problem and is never used.
-- The **…** menu's **Uninstall…** asks, then removes the extension and its files. Documents it drew read as source text again.
+- **… → Uninstall…** removes the package and its preferences. The documents remain readable as source. PeerSpec [sets private records and files aside](installation-and-upgrade.md#backing-up-extension-data) on this device. Reinstalling the extension does not restore access.
 
 ## What a viewer does and cannot do
 
-A file whose name ends with a suffix an enabled extension opens is listed in the Documents pop-up like any other file and is shown in the extension's viewer. The viewer is a page in a sandboxed frame with no access to PeerSpec: it receives the saved text of the file and whether PeerSpec is light or dark, and is sent the text again when the file changes. It cannot edit or save the file itself, read other files, use the network, or touch the PeerSpec window (a program extension's viewer can change the file through its program, and any viewer can ask your agent to change it, below); its scripts and styles come only from its own package. While a viewer shows a file, in-document find and the source view are not used for it. Markdown and image files are always shown by PeerSpec itself.
+Open a matching file from the Documents pop-up to use its viewer. PeerSpec gives this page the saved document text and the current theme. A viewer can read files you select and request the actions PeerSpec allows for this document. Its sandbox blocks directory browsing, direct network requests and access to the PeerSpec window. A program extension can also use its installed program. Markdown and images open in PeerSpec's built-in reader.
+
+An extension may offer a [project import](projects-and-catalog.md#import-with-an-extension). Review the resulting document before sharing it.
 
 Until the viewer says it is ready, a loading line covers its frame. A viewer that has not said so after 15 seconds is covered by "‹extension› didn’t start" with **Retry**, which loads the viewer again; if the viewer says ready later, the cover goes away.
+
+## Private document data
+
+An extension can keep notes and file copies on this device for one document in a trusted project or a joined specification. Each member keeps their own data. Sharing a folder or sending its document does not transfer those files or notes. The extension can still include selected information in an import or draft, so inspect what you share.
+
+On uninstall, PeerSpec separates saved data from the active installation and retires outstanding saves for that installation. Installing the same package again starts with empty notes.
+
+This storage is available while reading the document, outside review previews. A copy can be up to 32 MiB. Each extension can retain up to 512 files totaling 512 MiB. Notes have a separate limit of 8 MiB per document, 512 records and 128 MiB on disk. Clearing notes leaves the files in place.
+
+## Reviewing a draft or a link
+
+In viewers that support pointing, choose **A** and select a passage or element to discuss with your agent. **Esc** leaves pointing mode. A viewer with private data must still show its proposed message for review.
+
+If you can comment, a viewer can suggest a message about a passage. Check the recipient, passage, text and any pictures. **Open draft** leaves the message in the composer for you to edit and send. If a draft is already open, return to Discussions to finish it or choose **Discard draft** and confirm. This removes the unsent message, attachments and context from all windows. Changes saved since the confirmation opened prevent deletion. Leaving an empty comment releases its place. A private question keeps its audience even if you edit it in another window.
+
+- **Private question** opens a discussion visible only to you. Expand **Agent context** to see the instructions. Sending shares the question and its context with your agent.
+- **Group message** is visible to everyone in the shared discussion after you post. It carries no private agent instructions. The host can include pictures. Joined members can prepare text-only group messages.
+
+For a link, PeerSpec checks the selected address against the document and displays the host and full destination. Only a complete HTTPS link without account details is eligible. **Open link** opens it in your browser.
 
 ## Showing a generated image in the file manager
 
@@ -34,7 +57,7 @@ Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins:
 
 ## Asking your agent from a viewer
 
-A viewer can offer its own way to ask your agent about the element you selected, for example a request field with **Ask** in its toolbar (the hello-viewer sample has one). The request goes to your own agent in the background: no composer opens and the Discussions panel stays as it was.
+When background requests are available, a viewer can offer **Ask** for the selected element. The request goes directly to your own agent without opening a composer or the Discussions panel. A viewer with private document data must use a [reviewed draft](#reviewing-a-draft-or-a-link) instead.
 
 - **Which discussion.** A request continues the viewer's ongoing discussion of the document: the newest open discussion that the viewer's requests started there. When there is none (or the viewer asks for a new one), a new discussion starts, anchored to the selected element, with your own agent and its default model. A local turn edits the file in place. PeerSpec remembers which discussions a viewer started, across restarts; archiving or deleting a discussion ends it as the ongoing one.
 - **An empty document.** A viewer can ask about a document that has no text yet. The request is about the document as a whole. The document reference reaches the agent as context, including its extension's tools. In a document with text a request needs a selected element.
@@ -82,6 +105,7 @@ See [`sdk/plugins/README.md`](../../sdk/plugins/README.md) for the manifest, the
 - macOS viewer navigation (extension HTML pages are admitted through WebKit's subframe guard;
   other origins and malformed addresses remain refused): `./scripts/test-core.sh -p peer-spec-desktop --lib app_windows::tests`
 - Core (packages, install, registry, claims, assets, program requests): `pwsh scripts/test-core.ps1 -p peer-spec-core plugins`; the check before accepting: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib review::preview`; automatic fixes: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib agent::corrections`
+- Project imports and device data run under `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugin_import` and `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins::private_state`. From `desktop/`, use `npx vitest run src/features/projects/PluginImportDialog.test.ts src/features/reader/viewerDraftImage.test.ts`.
 - Viewer asks, queued requests, private context and unsent viewer drafts: core `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins::asks`, capture `pwsh scripts/test-core.ps1 -p peer-spec-core --lib private_viewer_context`, migration `pwsh scripts/test-core.ps1 -p peer-spec-core --lib schema_52_upgrade`; from `desktop/`, `npx vitest run src/features/reader/pluginViewerMessages.test.ts src/features/reader/PluginViewerFrame.test.ts src/features/reader/DocumentReader.test.ts src/features/composer/ViewerContextChips.test.ts src/features/discussions/PassageHeader.test.ts`; SDK `node --test sdk/plugins/viewer.test.mjs`. In the real window, `node scripts/e2e/run.mjs extension-ask` checks queueing during a held turn, readable chips, unsent drafts, full screen, and light/dark/narrow layouts after `pwsh scripts/run-desktop.ps1 -BuildOnly` (needs `fake-codex.exe`; screenshots in `.build/e2e/extension-ask/`).
 - Changing the document from a viewer: core `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins::edits` and the manifest opt-in `pwsh scripts/test-core.ps1 -p peer-spec-core --lib plugins::manifest` (macOS: `./scripts/test-core.sh -p peer-spec-core plugins::edits`); from `desktop/`, `npm run typecheck`. No real-window scenario yet.
 - Viewer loading cover and Retry: from `desktop/`, `npx vitest run src/features/reader/PluginViewerFrame.test.ts`; in the real window, `node scripts/e2e/run.mjs extensions` shows that a viewer which does say ready is not left covered.

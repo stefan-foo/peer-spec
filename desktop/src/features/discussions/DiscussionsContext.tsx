@@ -2,6 +2,7 @@ import {
   type ReactNode,
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useRef,
   useLayoutEffect,
@@ -22,10 +23,12 @@ import type {
 import {
   ownerKey,
   projectOwner,
+  releaseEmptyInlineDraft,
   specificationOwner,
   startNewDiscussion,
   startSideChatDraft,
 } from "../../ipc/composer";
+import { describeFailure } from "../../ipc/host";
 import { canComment } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
@@ -392,8 +395,55 @@ function DiscussionsStateProvider({
     null,
   );
   const startingDiscussions = useRef(new Set<string>());
+  const sideChatRequest = useRef(0);
   const { add: addDraft, remove: removeDraft, posted, replyDraft } = drafts;
   const { reload: reloadAnchors } = anchors;
+  // A composer that was never written in is forgotten once nothing shows it, as the native app does.
+  // A mode or model choice does not keep it; text, attachments and retained selection context do.
+  const discardIfEmpty = useCallback(
+    (draftId: string): boolean => {
+      const state = registry.peek(draftId);
+      if (
+        state !== undefined &&
+        state.draft.conversation_id === null &&
+        !state.submissionPending &&
+        state.draft.title.trim() === "" &&
+        state.projection.text.trim() === "" &&
+        state.draft.body.trim() === "" &&
+        state.draft.attachments.length === 0 &&
+        state.draft.excerpt_replies.length === 0 &&
+        state.draft.viewer_contexts.length === 0 &&
+        state.pendingAttachments.length === 0 &&
+        !state.posting
+      ) {
+        if (state.draft.scope === "Inline" || state.draft.side_chat_parent) {
+          void releaseEmptyInlineDraft(draftId, state.draft.revision).catch((error: unknown) => {
+            stores.list.update((options) => ({ ...options, creationFailure: describeFailure(error) }));
+          });
+        }
+        return true;
+      }
+      return false;
+    },
+    [registry, stores],
+  );
+
+  // Only this owner's abandoned composers can be released. Never sweep other windows' drafts.
+  useLayoutEffect(() => {
+    const leaveOwner = () => {
+      sideChatRequest.current += 1;
+      const { selection, sideChat } = stores.selection.get();
+      if (selection !== null && selection.owner !== shownKey) return;
+      if (selection?.kind === "draft" && selection.open) discardIfEmpty(selection.id);
+      if (sideChat) discardIfEmpty(sideChat.id);
+    };
+    window.addEventListener("pagehide", leaveOwner);
+    return () => {
+      window.removeEventListener("pagehide", leaveOwner);
+      leaveOwner();
+    };
+  }, [shownKey, stores, discardIfEmpty]);
+
   const actions = useMemo<DiscussionActions>(() => {
     const changeSelection = (change: (selection: Selection | null) => Selection | null) => {
       stores.selection.update((state) => withShown({ ...state, selection: change(state.selection) }));
@@ -404,27 +454,13 @@ function DiscussionsStateProvider({
       const current = selectionOf(stores.selection.get().selection, shownKey);
       return current?.kind === "draft" ? current.id : null;
     };
-    // A composer that was never written in is forgotten once nothing shows it, as the native app does.
-    // A mode or model choice does not keep it; text, attachments and retained selection context do.
-    const discardIfEmpty = (draftId: string) => {
-      const state = registry.peek(draftId);
-      if (
-        state !== undefined &&
-        state.projection.text.trim() === "" &&
-        state.draft.body.trim() === "" &&
-        state.draft.attachments.length === 0 &&
-        state.draft.excerpt_replies.length === 0 &&
-        state.draft.viewer_contexts.length === 0 &&
-        state.pendingAttachments.length === 0 &&
-        !state.posting
-      ) {
-        removeDraft(draftId);
-      }
+    const forgetIfEmpty = (draftId: string) => {
+      if (discardIfEmpty(draftId)) removeDraft(draftId);
     };
     /** Leaves the selected unposted discussion for `next`, forgetting it when it is empty. */
     const leaveDraft = (next: string | null) => {
       const selected = selectedDraftId();
-      if (selected !== null && selected !== next) discardIfEmpty(selected);
+      if (selected !== null && selected !== next) forgetIfEmpty(selected);
     };
     const openDraft = (id: string) => {
       if (shownKey === null || registry.isReplaced(id)) return;
@@ -497,6 +533,7 @@ function DiscussionsStateProvider({
     };
     /** Shows `next` as the side chat (or none); the one it replaces is forgotten when it is an empty draft. */
     const setSideChat = (next: { parentId: string; id: string } | null) => {
+      sideChatRequest.current += 1;
       const previous = stores.selection.get().sideChat;
       if (previous?.parentId === next?.parentId && previous?.id === next?.id) return;
       stores.selection.update((state) => ({ ...state, sideChat: next }));
@@ -504,7 +541,7 @@ function DiscussionsStateProvider({
         const unposted = stores.drafts
           .get()
           .drafts.drafts.some((draft) => draft.id === previous.id && draft.conversation_id === null);
-        if (unposted) discardIfEmpty(previous.id);
+        if (unposted) forgetIfEmpty(previous.id);
       }
     };
     const adoptPosted = (draftId: string, receipt: SubmitReceipt) => {
@@ -546,6 +583,7 @@ function DiscussionsStateProvider({
         );
       },
       showList: () => {
+        leaveDraft(null);
         changeSelection((existing) => (existing === null ? existing : { ...existing, open: false }));
       },
       selectAtPassage: (id) => {
@@ -610,14 +648,15 @@ function DiscussionsStateProvider({
         addDraft(draft, anchor ?? undefined);
       },
       forgetEmptyDraft: (draftId) => {
-        if (selectedDraftId() !== draftId) discardIfEmpty(draftId);
+        if (selectedDraftId() !== draftId) forgetIfEmpty(draftId);
       },
       beginReattach: (request) => {
         stores.selection.update((state) => ({ ...state, reattach: request }));
       },
       cancelReattach: (expected) => {
         stores.selection.update((state) => {
-          if (state.reattach === null || (expected !== undefined && state.reattach !== expected)) return state;
+          if (state.reattach === null || (expected !== undefined && state.reattach !== expected))
+            return state;
           return { ...state, reattach: null };
         });
       },
@@ -638,8 +677,17 @@ function DiscussionsStateProvider({
         return true;
       },
       startSideChat: async (parentId, messageId, excerpt) => {
+        const { shown, scopeKey } = stores.selection.get();
+        if (scopeKey !== shownKey) return;
+        const request = ++sideChatRequest.current;
         const draft = await startSideChatDraft(parentId, messageId, excerpt);
         if (registry.isReplaced(draft.id)) return;
+        // A detached window has no list selection. A change to the shown thread, leaving the
+        // owner or choosing a different side chat all retire this particular request.
+        if (request !== sideChatRequest.current || shown !== stores.selection.get().shown) {
+          await releaseEmptyInlineDraft(draft.id, draft.revision);
+          return;
+        }
         addDraft(draft);
         // The store learns of the composer now, so the side chat shown next is found as an unposted one
         // and not read as a discussion; the provider confirms it when it renders.
@@ -688,6 +736,7 @@ function DiscussionsStateProvider({
     registry,
     addDraft,
     removeDraft,
+    discardIfEmpty,
     posted,
     replyDraft,
     reloadAnchors,

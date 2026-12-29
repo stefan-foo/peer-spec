@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import rendererProtocol from "../../../../renderer/protocol.json";
+
 import {
   isViewerReady,
   isViewerRequest,
@@ -8,6 +10,7 @@ import {
   readViewerFullScreen,
   readViewerOpenDiscussion,
   readViewerPreferences,
+  readViewerPrivateState,
   readViewerRequest,
   readViewerRevealArtifact,
   readViewerPointerMode,
@@ -36,7 +39,7 @@ describe("extension viewer messages", () => {
       expect(readViewerRevealArtifact(invalid)).toMatchObject({
         type: "peer-spec/response",
         id: "request1",
-        error: expect.anything(),
+        error: expect.anything() as unknown,
       });
     expect(readViewerRevealArtifact({ ...request, id: "" })).toBeNull();
     expect(readViewerRevealArtifact({ ...request, id: "a".repeat(65) })).toBeNull();
@@ -362,5 +365,190 @@ it("tells the frame each discussion's turn, change and whether the core offers U
     state: "closed",
     result: null,
     undo: false,
+  });
+});
+
+describe("viewer links", () => {
+  function select(source: string, literal = source) {
+    const start = source.indexOf(literal);
+    const document = { path: "board.cards.json", revision: "r1", source };
+    return readViewerSelection(
+      {
+        type: "peer-spec/selection",
+        action: "openLink",
+        id: "link",
+        path: document.path,
+        revision: document.revision,
+        selection: { start_utf16: start, end_utf16: start + literal.length },
+        url: "https://unrelated.invalid/",
+      },
+      document,
+    );
+  }
+
+  it("reviews the canonical destination from the selected HTTPS literal only", () => {
+    const literal = "HTTPS://Example.org:443/Članak?chapter=1#review";
+    const expected = {
+      id: "link",
+      action: "openLink",
+      url: "https://example.org/%C4%8Clanak?chapter=1#review",
+    };
+    expect(select(JSON.stringify({ url: literal }), literal)).toEqual(expected);
+    expect(select("[Source](" + literal + ")", literal)).toEqual(expected);
+    expect(select("See " + literal + " here", literal)).toEqual(expected);
+    expect(select("https://example.org")).toMatchObject({ url: "https://example.org/" });
+  });
+
+  it("rejects partial ranges, malformed authorities and characters erased by URL parsing", () => {
+    const literal = "https://example.org";
+    for (const source of [
+      literal + ".invalid/",
+      literal + "@other.org",
+      literal + "/file",
+      literal + ":8443",
+      literal + "?private=true",
+      literal + "#here",
+      "x" + literal,
+    ]) {
+      expect(select(source, literal)).toHaveProperty("error");
+    }
+    for (const bad of [
+      "http://example.org",
+      "https:///example.org/",
+      "https://@example.org/",
+      "https://user:pass@example.org/",
+      "https://%65xample.org",
+      "https://example.org:/",
+      "https://127.1/",
+      "https://0x7f000001/",
+      "https://example.org:65536",
+      "https://example.org\\wrong",
+      "https://example.org/\u0000",
+      "https://example.org/\u202e",
+      "https://example.org/a/%2E./b",
+      "https://example.org/a/../b",
+      "https://[bad",
+    ])
+      expect(select(bad)).toHaveProperty("error");
+  });
+
+  it("applies the host byte limit before and after URL encoding", () => {
+    const root = "https://example.org/";
+    const remaining = rendererProtocol.limits.maximumExternalUrlBytes - root.length;
+    const full = root + "a".repeat(remaining);
+    expect(select(full)).toMatchObject({ url: full });
+    expect(select(full + "a")).toHaveProperty("error");
+    expect(select(root + "ć".repeat(Math.floor(remaining / 2)))).toHaveProperty("error");
+    expect(select(root + "ć".repeat(Math.floor(remaining / 2) + 1))).toHaveProperty("error");
+  });
+});
+
+it("requires a valid source context for reviewed agent questions and never passes one to peers", () => {
+  const document = { path: "board.cards.json", revision: "r2", source: "The source." };
+  const request = {
+    type: "peer-spec/selection",
+    action: "compose",
+    id: "draft",
+    path: document.path,
+    revision: document.revision,
+    selection: { start_utf16: 0, end_utf16: document.source.length },
+  };
+  const draft = { recipient: "agent", message: "Explain the passage.", images: [] };
+  const context = { label: "Page 2", instructions: "Use the marked passage." };
+  expect(readViewerSelection({ ...request, draft, context }, document)).toMatchObject({
+    action: "compose",
+    draft,
+    context,
+  });
+  for (const invalid of [
+    undefined,
+    null,
+    {},
+    { ...context, label: " " },
+    { ...context, instructions: " " },
+    { ...context, instructions: "ć".repeat(8193) },
+  ]) {
+    expect(readViewerSelection({ ...request, draft, context: invalid }, document)).toHaveProperty("error");
+  }
+  const peers = { ...draft, recipient: "peers" };
+  expect(readViewerSelection({ ...request, draft: peers, context }, document)).toHaveProperty("error");
+  const result = readViewerSelection({ ...request, draft: peers }, document);
+  expect(result).toMatchObject({ action: "compose", draft: peers });
+  expect(result).not.toHaveProperty("context");
+});
+
+describe("private viewer state", () => {
+  const request = {
+    type: "peer-spec/private-state",
+    id: "save",
+    scope: "document",
+    action: "save",
+    expected: "v1",
+  };
+  const save = (value: unknown) => readViewerPrivateState({ ...request, value });
+
+  it("keeps JSON fields, null and repeated values without treating shared references as cycles", () => {
+    const answer = { note: "Kota 🧭", score: 0, seen: false, image: null };
+    const value = { first: answer, history: [answer, answer] };
+    expect(save(value)).toEqual({
+      action: "save",
+      id: "save",
+      scope: "document",
+      expected: "v1",
+      value: JSON.stringify(value),
+    });
+    expect(save(null)).toMatchObject({ action: "save", value: null });
+    expect(
+      readViewerPrivateState({ type: request.type, id: "read", scope: request.scope, action: "read" }),
+    ).toEqual({ id: "read", scope: request.scope, action: "read" });
+  });
+
+  it("refuses values a JSON encoder would omit, coerce or silently replace", () => {
+    const sparse = new Array<unknown>(2);
+    sparse[1] = "second";
+    const extra = Object.assign(["one"], { second: "answer" });
+    for (const answer of [
+      new Blob(["solution"]),
+      new Map([["solution", 1]]),
+      new Set([1]),
+      new Uint8Array(4),
+      new ArrayBuffer(2),
+      new Date(0),
+      undefined,
+      1n,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      "\ud800",
+      sparse,
+      extra,
+      { "\udc01": true },
+      [undefined],
+    ]) {
+      expect(save({ attempts: [{ answer }] })).toHaveProperty("error");
+    }
+    expect(save(new Map())).toHaveProperty("error");
+    expect(save([])).toHaveProperty("error");
+    expect(save(false)).toHaveProperty("error");
+  });
+
+  it("rejects circular, deeply nested and repeatedly expanded data before encoding", () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(save(cycle)).toHaveProperty("error");
+    let nested: object = {};
+    for (let n = 0; n < 126; n++) nested = { child: nested };
+    expect(save(nested)).toMatchObject({ action: "save" });
+    expect(save({ child: nested })).toHaveProperty("error");
+    let tree: object = { note: "a".repeat(128 * 1024) };
+    for (let n = 0; n < 20; n++) tree = { left: tree, right: tree };
+    expect(save(tree)).toHaveProperty("error");
+  });
+
+  it("counts the encoded JSON bytes, including quotes and Unicode, at the 8 MiB limit", () => {
+    const bytes = 8 * 1024 * 1024 - JSON.stringify({ answer: "" }).length;
+    const full = "ć".repeat(Math.floor(bytes / 2)) + "x".repeat(bytes % 2);
+    expect(save({ answer: full })).toMatchObject({ action: "save" });
+    expect(save({ answer: full + "a" })).toHaveProperty("error");
   });
 });

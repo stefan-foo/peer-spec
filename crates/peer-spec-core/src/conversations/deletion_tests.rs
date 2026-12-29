@@ -344,6 +344,10 @@ fn draft_deletion_is_exact_atomic_and_cannot_expand_to_a_posted_discussion() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let draft = new_draft(&app, &fixture.specification_id, inline, &id());
+        if !inline {
+            assert!(app.discard_inline_draft(&draft.id, draft.revision).is_err());
+            assert_eq!(app.read_draft(&draft.id).unwrap(), draft);
+        }
         assert!(!app.is_draft_deleted(&id()).unwrap());
         assert!(!app.is_draft_deleted(&draft.id).unwrap());
         let preview = app.preview_draft_deletion(&draft.id).unwrap();

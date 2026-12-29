@@ -231,6 +231,14 @@ fn read_manifest(
             .any(|entry| !entry.directory && entry.name == name)
     };
     for viewer in &manifest.viewers {
+        if let Some(import) = &viewer.importer
+            && !is_file(&import.entry)
+        {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "The import entry {} is not in the package.",
+                import.entry
+            )));
+        }
         if !is_file(&viewer.entry) {
             return Err(WorkbenchError::InvalidInput(format!(
                 "The viewer entry {} is not in the package.",

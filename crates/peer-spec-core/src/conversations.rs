@@ -664,7 +664,9 @@ impl Workbench {
                     "Finish or clear the existing draft on the computer before sending from a phone.",
                 ));
             }
-            if conversation_id.is_none() && let Some(selected) = selected {
+            if conversation_id.is_none()
+                && let Some(selected) = selected
+            {
                 let mut choices = draft.composer_preferences.clone();
                 choices.model = Some(selected.clone());
                 if durable.is_some() {
@@ -809,7 +811,7 @@ impl Workbench {
             durable_revision: None,
         };
         if let Some(context) = viewer {
-            return publish_viewer_draft(&mut state, &transient, None, context);
+            return publish_viewer_draft(&mut state, &transient, None, Some(context), None);
         }
         start_transient_discussion(&mut state, transient, false)
     }

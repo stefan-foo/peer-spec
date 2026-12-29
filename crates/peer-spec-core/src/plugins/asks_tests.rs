@@ -9,6 +9,7 @@ use crate::agent::scheduling::EditingMode;
 use crate::agent::{
     AgentAnswer, AgentRun, AgentRunStatus, ModelRef, ProviderKind, SubmitAction, SubmitReceipt,
 };
+use crate::conversations::DiscussionVisibility;
 use crate::domain::SourceSpanKind;
 use crate::plugins::package::tests::{TestEntry, manifest_text, zip_of};
 use crate::preferences::InlineChatDefaults;
@@ -32,15 +33,17 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        Self::with_agent(true)
+        let fixture = Self::without_agent();
+        fixture.configure_agent();
+        fixture
     }
 
     /// No default model is configured, so every request's turn is refused at admission.
     fn without_agent() -> Self {
-        Self::with_agent(false)
+        Self::with_viewer("request_snapshots = true\n")
     }
 
-    fn with_agent(configured: bool) -> Self {
+    fn with_viewer(options: &str) -> Self {
         let root = crate::test_support::non_repository_temp_dir()
             .join(format!("peer-asks-{}", uuid::Uuid::new_v4()));
         let project = root.join("project");
@@ -69,8 +72,7 @@ impl Fixture {
             .unwrap()
             .id
             .clone();
-        let manifest = manifest_text(PLUGIN, "Hello viewer", "1.0.0", ".hello.json")
-            + "request_snapshots = true\n";
+        let manifest = manifest_text(PLUGIN, "Hello viewer", "1.0.0", ".hello.json") + options;
         let package = root.join("hello.zip");
         std::fs::write(
             &package,
@@ -83,15 +85,11 @@ impl Fixture {
         let package = package.to_str().unwrap();
         let preview = app.inspect_plugin_package(package).unwrap();
         app.install_plugin(package, &preview.checksum).unwrap();
-        let fixture = Self {
+        Self {
             root,
             app,
             specification_id,
-        };
-        if configured {
-            fixture.configure_agent();
         }
-        fixture
     }
 
     fn configure_agent(&self) {
@@ -213,10 +211,12 @@ impl Fixture {
                 end_utf16: 8,
                 kind: SourceSpanKind::Text,
             },
-            context: ViewerAskContext {
+            context: Some(ViewerAskContext {
                 label: "Selected value".into(),
                 instructions: "[sel=L17 view=list] Keep the point the person selected.".into(),
-            },
+            }),
+            reviewed_body: None,
+            owner_only: false,
         }
     }
 
@@ -789,7 +789,7 @@ fn a_viewer_draft_retains_its_context_without_posting_and_replays_edited_words()
         saved
     );
     let mut changed = request;
-    changed.context.instructions = "Different context".into();
+    changed.context.as_mut().unwrap().instructions = "Different context".into();
     assert!(matches!(
         fixture.app.start_viewer_draft(changed),
         Err(WorkbenchError::Conflict(_))
@@ -803,6 +803,475 @@ fn a_viewer_draft_retains_its_context_without_posting_and_replays_edited_words()
         .query_row("SELECT COUNT(*) FROM agent_runs", [], |row| row.get(0))
         .unwrap();
     assert_eq!(runs, 0);
+}
+
+#[test]
+fn legacy_viewer_drafts_require_context_and_cannot_replay_as_private() {
+    let fixture = Fixture::without_agent();
+    let mut wire = serde_json::to_value(fixture.viewer_draft_request()).unwrap();
+    wire.as_object_mut().unwrap().remove("owner_only");
+    wire.as_object_mut().unwrap().remove("reviewed_body");
+    let mut request = serde_json::from_value::<ViewerDraftRequest>(wire.clone()).unwrap();
+    assert!(!request.owner_only);
+    wire.as_object_mut().unwrap().remove("context");
+    assert!(serde_json::from_value::<ViewerDraftRequest>(wire).is_err());
+
+    let draft = fixture.app.start_viewer_draft(request.clone()).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
+    request.owner_only = true;
+    request.reviewed_body = Some("Private question".into());
+    assert!(matches!(
+        fixture.app.start_viewer_draft(request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(fixture.app.read_draft(&draft.id).unwrap(), draft);
+}
+
+fn share_specification(fixture: &Fixture) {
+    use crate::collaboration::hosting::{GeneralAccess, ShareOptions};
+    use crate::collaboration::identity::DeviceIdentity;
+    use crate::collaboration::pairing::JoinMode;
+    let app = &fixture.app;
+    app.set_collaboration_enabled(true).unwrap();
+    app.core.shares.use_for_tests(DeviceIdentity::ephemeral());
+    app.share_specification(
+        &fixture.specification_id,
+        ShareOptions {
+            general_access: GeneralAccess::PeopleWithAccess,
+            join_mode: JoinMode::Secured,
+            auto_apply: false,
+            host_label: "Host".into(),
+            include_existing_discussions: true,
+        },
+    )
+    .unwrap();
+}
+
+fn reviewed(fixture: &Fixture, private: bool) -> ViewerDraftRequest {
+    let mut request = fixture.viewer_draft_request();
+    request.reviewed_body = Some("Check the units.".into());
+    request.owner_only = private;
+    if !private {
+        request.context = None;
+    }
+    request
+}
+
+#[test]
+fn reviewed_drafts_enforce_recipient_context_and_keep_manual_refinement_compatible() {
+    let fixture = Fixture::without_agent();
+    let mut missing = fixture.viewer_draft_request();
+    missing.context = None;
+    let mut private = reviewed(&fixture, true);
+    let mut group = reviewed(&fixture, false);
+    group.context = private.context.take();
+    let mut unreviewed = fixture.viewer_draft_request();
+    unreviewed.owner_only = true;
+    for invalid in [missing, private, group, unreviewed] {
+        assert!(matches!(
+            fixture.app.start_viewer_draft(invalid),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+    }
+    for body in [
+        " ".to_owned(),
+        "text\0".to_owned(),
+        "x".repeat(16 * 1024 + 1),
+    ] {
+        let mut invalid = reviewed(&fixture, true);
+        invalid.reviewed_body = Some(body);
+        assert!(fixture.app.start_viewer_draft(invalid).is_err());
+    }
+    assert!(fixture.unposted_drafts().is_empty());
+    let manual = fixture
+        .app
+        .start_viewer_draft(fixture.viewer_draft_request())
+        .unwrap();
+    assert!(manual.body.is_empty());
+    let replacement = fixture
+        .app
+        .start_viewer_draft(fixture.viewer_draft_request())
+        .unwrap();
+    assert_eq!(fixture.unposted_drafts(), [replacement.id]);
+    assert!(fixture.app.read_draft(&manual.id).is_err());
+}
+
+#[test]
+fn a_cancelled_empty_comment_frees_its_place_but_a_saved_comment_stays() {
+    let fixture = Fixture::without_agent();
+    let app = &fixture.app;
+    let open = || {
+        app.start_discussion_draft(
+            &fixture.specification_id,
+            &uuid::Uuid::new_v4().to_string(),
+            DOCUMENT,
+            &fixture.revision(),
+            Utf16Range::new(1, 8),
+        )
+        .unwrap()
+    };
+    let cancelled = open();
+    app.release_empty_inline_draft(&cancelled.id, cancelled.revision + 1)
+        .unwrap();
+    assert_eq!(app.read_draft(&cancelled.id).unwrap(), cancelled);
+    app.release_empty_inline_draft(&cancelled.id, cancelled.revision)
+        .unwrap();
+    assert!(app.read_draft(&cancelled.id).is_err());
+    let reviewed = app.start_viewer_draft(reviewed(&fixture, true)).unwrap();
+    app.release_empty_inline_draft(&reviewed.id, reviewed.revision)
+        .unwrap();
+    assert_eq!(app.read_draft(&reviewed.id).unwrap(), reviewed);
+}
+
+#[test]
+fn discarding_a_reviewed_question_releases_its_slot_and_protects_newer_edits() {
+    let fixture = Fixture::without_agent();
+    let app = &fixture.app;
+    let first = app.start_viewer_draft(reviewed(&fixture, true)).unwrap();
+    let saved = app.save_draft(&first.id, first.revision, "", "").unwrap();
+    assert!(!saved.viewer_contexts.is_empty());
+    app.release_empty_inline_draft(&first.id, saved.revision)
+        .unwrap();
+    assert!(app.discard_inline_draft(&first.id, first.revision).is_err());
+    assert_eq!(app.read_draft(&saved.id).unwrap(), saved);
+    let next = reviewed(&fixture, true);
+    assert!(app.start_viewer_draft(next.clone()).is_err());
+    app.discard_inline_draft(&saved.id, saved.revision).unwrap();
+    assert!(app.is_draft_deleted(&saved.id).unwrap());
+    assert!(
+        app.save_draft(&saved.id, saved.revision, "", "Late words")
+            .is_err()
+    );
+    assert_eq!(
+        app.start_viewer_draft(next.clone()).unwrap().id,
+        next.draft_id
+    );
+}
+
+#[test]
+fn a_reviewed_private_question_cannot_be_made_public_in_another_window() {
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    let app = &fixture.app;
+    let original = app.start_viewer_draft(reviewed(&fixture, true)).unwrap();
+    share_specification(&fixture);
+    let edited = app
+        .save_draft(&original.id, original.revision, "", "Changed wording")
+        .unwrap();
+    assert!(matches!(
+        app.set_draft_visibility(&original.id, DiscussionVisibility::Everyone),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert_eq!(app.read_draft(&original.id).unwrap(), edited);
+    assert_eq!(edited.visibility, DiscussionVisibility::OnlyMe);
+}
+
+#[test]
+fn a_manual_refinement_can_still_change_its_audience_after_an_edit() {
+    let fixture = Fixture::without_agent();
+    share_specification(&fixture);
+    let app = &fixture.app;
+    let manual = app
+        .start_viewer_draft(fixture.viewer_draft_request())
+        .unwrap();
+    let private = app
+        .set_draft_visibility(&manual.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    app.save_draft(&private.id, private.revision, "", "A question")
+        .unwrap();
+    let shared = app
+        .set_draft_visibility(&manual.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    assert_eq!(shared.visibility, DiscussionVisibility::Everyone);
+}
+
+#[test]
+fn reviewed_questions_preserve_live_and_saved_composers_in_other_windows() {
+    let fixture = Fixture::without_agent();
+    let app = &fixture.app;
+    let other = app
+        .start_discussion_draft(
+            &fixture.specification_id,
+            &uuid::Uuid::new_v4().to_string(),
+            DOCUMENT,
+            &fixture.revision(),
+            Utf16Range::new(1, 8),
+        )
+        .unwrap();
+    let attempted = reviewed(&fixture, true);
+    assert!(matches!(
+        app.start_viewer_draft(attempted.clone()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    // The previous window can still flush its in-flight text using the original version.
+    let saved = app
+        .save_draft(&other.id, other.revision, "", "Discussion excerpt")
+        .unwrap();
+    app.release_empty_inline_draft(&other.id, other.revision)
+        .unwrap();
+    assert!(matches!(
+        app.start_viewer_draft(attempted.clone()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(app.read_draft(&saved.id).unwrap(), saved);
+    let posted = app
+        .submit_message(&saved.id, saved.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert!(app.discard_inline_draft(&saved.id, saved.revision).is_err());
+    let side = app
+        .start_side_chat_draft(
+            &posted.conversation_id,
+            &posted.message_id,
+            "Discussion excerpt",
+        )
+        .unwrap();
+    let side = app
+        .save_draft(&side.id, side.revision, "", "My notes")
+        .unwrap();
+    assert!(matches!(
+        app.start_viewer_draft(attempted),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(app.read_draft(&side.id).unwrap(), side);
+    app.discard_inline_draft(&side.id, side.revision).unwrap();
+    assert!(app.is_draft_deleted(&side.id).unwrap());
+}
+
+#[test]
+fn a_reviewed_question_is_saved_with_its_selection_and_retries_preserve_edits() {
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    let app = &fixture.app;
+    let request = reviewed(&fixture, true);
+    let draft = app.start_viewer_draft(request.clone()).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::OnlyMe);
+    assert_eq!(draft.composer_preferences.to, ComposerRecipient::OwnAgent);
+    assert_eq!(draft.body, "/ask Check the units.");
+    assert_eq!(draft.viewer_contexts.len(), 1);
+    assert_eq!(app.read_draft(&draft.id).unwrap(), draft);
+    let changed = app
+        .save_draft(&draft.id, draft.revision, "", "My own wording")
+        .unwrap();
+    assert_eq!(app.start_viewer_draft(request.clone()).unwrap(), changed);
+    let mut different = request;
+    different.reviewed_body = Some("Different text".into());
+    assert!(matches!(
+        app.start_viewer_draft(different),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(app.read_draft(&draft.id).unwrap(), changed);
+    assert!(fixture.asks().is_empty());
+}
+
+fn joined_commenter() -> Fixture {
+    use crate::collaboration::{protocol::scalar::WireUuid, share::LinkTarget};
+
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    let target = LinkTarget {
+        session: WireUuid(uuid::Uuid::new_v4()),
+        epoch: WireUuid(uuid::Uuid::new_v4()),
+        member: WireUuid(uuid::Uuid::new_v4()),
+        host_pin: "a".repeat(64),
+        host_name: "Host".into(),
+        data_address: "127.0.0.1:1".parse().unwrap(),
+        role: "commenter".into(),
+    };
+    let writer = fixture.app.writer().unwrap();
+    writer
+        .store
+        .connection
+        .execute(
+            "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,host_label,role,state)
+             SELECT id,project_id,?2,?3,'Host','commenter','active' FROM specifications WHERE id=?1",
+            params![
+                fixture.specification_id,
+                target.session.to_string(),
+                serde_json::to_string(&target).unwrap()
+            ],
+        )
+        .unwrap();
+    drop(writer);
+    fixture
+}
+
+#[test]
+fn a_reviewed_group_draft_rechecks_the_role_after_preview() {
+    let fixture = joined_commenter();
+    let app = &fixture.app;
+    let request = reviewed(&fixture, false);
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE replica_bindings SET role='viewer' WHERE specification_id=?1",
+            [&fixture.specification_id],
+        )
+        .unwrap();
+    assert!(matches!(
+        app.start_viewer_draft(request.clone()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(app.read_draft(&request.draft_id).is_err());
+    assert!(fixture.unposted_drafts().is_empty());
+
+    let private = app.start_viewer_draft(reviewed(&fixture, true)).unwrap();
+    assert_eq!(private.visibility, DiscussionVisibility::OnlyMe);
+    assert_eq!(private.composer_preferences.to, ComposerRecipient::OwnAgent);
+}
+
+#[test]
+fn a_reviewed_group_draft_requires_a_replica_that_still_submits() {
+    let fixture = joined_commenter();
+    let app = &fixture.app;
+    let request = reviewed(&fixture, false);
+    let set_state = |state: &str| {
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "UPDATE replica_bindings SET state=?2 WHERE specification_id=?1",
+                params![fixture.specification_id, state],
+            )
+            .unwrap();
+    };
+    for state in ["left", "ended"] {
+        set_state(state);
+        assert!(matches!(
+            app.start_viewer_draft(request.clone()),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        assert!(fixture.unposted_drafts().is_empty());
+    }
+    set_state("paused");
+    let draft = app.start_viewer_draft(request).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
+    assert_eq!(draft.composer_preferences.to, ComposerRecipient::Chat);
+    assert_eq!(draft.body, "Check the units.");
+    assert!(draft.viewer_contexts.is_empty());
+}
+
+#[test]
+fn two_reviewed_group_messages_cannot_replace_each_other_or_reveal_private_context() {
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    let app = &fixture.app;
+    let first = reviewed(&fixture, false);
+    assert!(matches!(
+        app.start_viewer_draft(first.clone()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    share_specification(&fixture);
+    let second = reviewed(&fixture, false);
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| app.start_viewer_draft(first));
+        let b = scope.spawn(|| app.start_viewer_draft(second));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let saved = match (a, b) {
+        (Ok(saved), Err(WorkbenchError::Conflict(_)))
+        | (Err(WorkbenchError::Conflict(_)), Ok(saved)) => saved,
+        _ => panic!("one composer must win and the other must report a conflict"),
+    };
+    assert_eq!(saved.visibility, DiscussionVisibility::Everyone);
+    assert_eq!(saved.composer_preferences.to, ComposerRecipient::Chat);
+    assert_eq!(saved.body, "Check the units.");
+    assert!(saved.viewer_contexts.is_empty());
+    assert!(saved.conversation_id.is_none());
+    assert!(
+        app.read_discussion_anchor(&saved.id, None)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(fixture.unposted_drafts(), [saved.id]);
+    app.stop_sharing(&fixture.specification_id).unwrap();
+}
+
+#[test]
+fn an_owner_only_viewer_draft_stays_private_when_published_before_sharing() {
+    use crate::conversations::DiscussionAudience;
+
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    let app = &fixture.app;
+    let request = reviewed(&fixture, true);
+    let draft = app.start_viewer_draft(request.clone()).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::OnlyMe);
+    assert_eq!(draft.composer_preferences.to, ComposerRecipient::OwnAgent);
+    assert_eq!(app.read_draft(&draft.id).unwrap(), draft);
+    assert!(
+        !app.composer_state_for_draft(&draft.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    let saved = app
+        .save_draft(&draft.id, draft.revision, "", "Review my private answer")
+        .unwrap();
+    assert_eq!(app.start_viewer_draft(request.clone()).unwrap(), saved);
+    let posted = app
+        .submit_message(&saved.id, saved.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let conversation = app.read_conversation(&posted.conversation_id).unwrap();
+    assert_eq!(conversation.visibility, DiscussionVisibility::OnlyMe);
+    let messages = app.list_messages(&conversation.id, 0).unwrap();
+    assert_eq!(messages[0].body, saved.body);
+    assert_eq!(messages[0].viewer_contexts, draft.viewer_contexts);
+    let context = ask_context::list(
+        &*app.core.reads().unwrap(),
+        crate::attachments::Holder::Message(&posted.message_id),
+    )
+    .unwrap();
+    assert_eq!(
+        context[0].instructions.as_ref(),
+        Some(&request.context.as_ref().unwrap().instructions)
+    );
+    assert_eq!(context[0].source_revision, request.expected_revision);
+
+    // Include existing discussions in a loopback share, then inspect what members can read.
+    share_specification(&fixture);
+    assert_eq!(
+        app.composer_state(&conversation.id).unwrap().audience,
+        DiscussionAudience::Solo
+    );
+    let (events, disclosed): (i64, i64) = app
+        .core
+        .reads()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE instr(record, ?1) OR instr(record, ?2))
+             FROM share_events",
+            params![conversation.id, saved.body],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(events > 0);
+    assert_eq!(disclosed, 0);
+    app.stop_sharing(&fixture.specification_id).unwrap();
+}
+
+#[test]
+fn a_private_state_viewer_cannot_submit_in_the_background_or_discard_a_draft() {
+    let fixture = Fixture::with_viewer("private_state = true\n");
+    fixture.configure_agent();
+    let draft = fixture
+        .app
+        .start_viewer_draft(reviewed(&fixture, true))
+        .unwrap();
+    let saved = fixture
+        .app
+        .save_draft(&draft.id, draft.revision, "", "Still reviewing")
+        .unwrap();
+    let mut direct = fixture.request("Send now", ViewerConversation::New);
+    direct.submission_id = draft.id;
+    assert!(matches!(
+        fixture.ask(direct),
+        Err(WorkbenchError::InvalidInput(message)) if message.contains("review")
+    ));
+    assert_eq!(fixture.app.read_draft(&saved.id).unwrap(), saved);
+    let empty = fixture.empty_document_request("Send now", ViewerConversation::Continue);
+    assert!(matches!(
+        fixture.ask(empty),
+        Err(WorkbenchError::InvalidInput(message)) if message.contains("review")
+    ));
+    assert_eq!(fixture.unposted_drafts(), [saved.id]);
+    assert!(fixture.asks().is_empty());
 }
 
 #[test]

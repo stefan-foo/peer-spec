@@ -114,10 +114,11 @@ pub use operations::OperationId;
 pub use own_changes::{OwnChangeKind, OwnChangeReceipt};
 pub use plugins::snapshots::MAXIMUM_VIEWER_SNAPSHOT_BYTES;
 pub use plugins::{
-    InstalledPlugin, PluginAsset, PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile,
-    ReviewViewers, ViewerAsk, ViewerAskContext, ViewerAskDecisions, ViewerAskReceipt,
-    ViewerAskRequest, ViewerAskResult, ViewerAskTurn, ViewerContextLabel, ViewerConversation,
-    ViewerDraftRequest, ViewerEditReceipt, ViewerResultState, ViewerUndo,
+    InstalledPlugin, PluginAsset, PluginImportDestination, PluginImportRequest, PluginImporter,
+    PluginPackagePreview, PluginViewer, ReviewSide, ReviewViewerFile, ReviewViewers, ViewerAsk,
+    ViewerAskContext, ViewerAskDecisions, ViewerAskReceipt, ViewerAskRequest, ViewerAskResult,
+    ViewerAskTurn, ViewerContextLabel, ViewerConversation, ViewerDraftRequest, ViewerEditReceipt,
+    ViewerPrivateState, ViewerPrivateTarget, ViewerResultState, ViewerUndo,
 };
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
 use std::path::{Path, PathBuf};
@@ -469,6 +470,28 @@ impl Workbench {
         folder: &str,
         plan_id: &str,
     ) -> Result<SpecificationRow, WorkbenchError> {
+        self.create_with_manifest(
+            project_id,
+            root,
+            title,
+            folder,
+            plan_id,
+            || creation::readme_manifest(&self.core, title),
+            |_, _| Ok(()),
+        )
+    }
+
+    /// Both manual creation and a confirmed import publish through the same exclusive journal.
+    fn create_with_manifest(
+        &self,
+        project_id: &str,
+        root: &str,
+        title: &str,
+        folder: &str,
+        plan_id: &str,
+        prepare: impl FnOnce() -> Result<Vec<creation::ManifestEntry>, WorkbenchError>,
+        authorize: impl FnOnce(&rusqlite::Connection, &std::path::Path) -> Result<(), WorkbenchError>,
+    ) -> Result<SpecificationRow, WorkbenchError> {
         let project = project(&self.core.catalog(), project_id)?;
         let prepared = self
             .writer()?
@@ -489,8 +512,8 @@ impl Workbench {
                 "The creation draft changed after preview.".into(),
             ));
         }
-        let manifest = creation::readme_manifest(&self.core, title)?;
-        let id = creation::create(&self.core, &project, &prepared, title, manifest)?;
+        let manifest = prepare()?;
+        let id = creation::create(&self.core, &project, &prepared, title, manifest, authorize)?;
         self.writer()?.creation_previews.remove(plan_id);
         specification(&self.core.catalog(), &id)
     }
@@ -543,6 +566,7 @@ impl Workbench {
             &prepared,
             &proposal.summary.title,
             manifest,
+            |_, _| Ok(()),
         )?;
         self.writer()?.creation_previews.remove(plan_id);
         specification(&self.core.catalog(), &id)
@@ -620,6 +644,8 @@ impl Workbench {
         snapshot.viewer = claims.viewer(relative_path).cloned();
         if let Some(viewer) = snapshot.viewer.as_mut() {
             viewer.reveal_artifacts = claims.viewer_reveal_artifacts(relative_path);
+            viewer.private_state = claims.viewer_private_state(relative_path)
+                && plugins::private_state::supports_private_state(&self.core, specification_id)?;
             viewer.edits = claims.viewer_edits(relative_path)
                 && own_changes::refusal(
                     &self.core,
@@ -762,7 +788,12 @@ impl Workbench {
         relative_path: &str,
         cancellation: &Cancellation,
     ) -> Result<AssetData, WorkbenchError> {
-        self.read_asset_with_limit(specification_id, relative_path, files::ASSET_LIMIT, cancellation)
+        self.read_asset_with_limit(
+            specification_id,
+            relative_path,
+            files::ASSET_LIMIT,
+            cancellation,
+        )
     }
 
     /// Applies a caller's smaller transfer budget before allocating or reading the file.
@@ -785,7 +816,10 @@ impl Workbench {
             WorkbenchError::InvalidInput("This asset format is not supported.".into())
         })?;
         let bytes = files::read_verified_with_cancellation(
-            &root, &path, limit.min(files::ASSET_LIMIT), cancellation,
+            &root,
+            &path,
+            limit.min(files::ASSET_LIMIT),
+            cancellation,
         )?;
         cancellation.check()?;
         Ok(AssetData {

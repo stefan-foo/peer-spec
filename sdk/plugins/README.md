@@ -9,6 +9,7 @@ Building with a coding agent? Give it a sample file, describe how your team revi
 | What you already have | How to connect it |
 | --- | --- |
 | A browser view for a text format | Package its built HTML, JavaScript, styles and images. Register its HTML entry and file suffix in `[[contributes.viewers]]`. Feed the saved source from `PeerSpecViewer.onLoad` into your existing parser and drawing code. Bundle assets locally and move any server-dependent work into a program. |
+| A converter for local files | Add a [project import](#project-imports) to prepare one JSON document for review. |
 | A checklist of steps you give an agent | Declare a namespaced slash command in `[[contributes.commands]]`. The selected command supplies instructions for that turn. Either extension kind can contribute commands. [Agent commands and activation](#agent-commands-and-activation) |
 | A CLI or library that analyzes or transforms a document | Ship an executable that accepts the [program request protocol](#program-extensions). Wrap your existing parser or CLI behind it. Use `request` for computed results or `edit` for a user-initiated change to the open file. |
 | A check that must pass before a proposed file can be accepted | Register the viewer's suffix in `[[contributes.validators]]` and dispatch the program's `validate` method to the existing checker. Return findings against the supplied proposed text and base. [Validating a proposal](#validating-a-proposal) |
@@ -100,6 +101,45 @@ Place `plugin.toml` at the ZIP root. Both the [packager](package.mjs) and the [h
 - `entry` is a path inside the package ending in `.html` that exists there.
 - Unknown keys and contribution points are refused. `plugin.toml` is UTF-8 text of at most 64 KiB. The packager reads
   strings, integers, booleans and one-line arrays of quoted strings. Use the table and array-of-table forms shown here.
+
+### Project imports
+
+Add a project menu action when a person needs to create or update a document from local files.
+
+```toml
+[[contributes.viewers]]
+suffix = ".records.json"
+entry = "viewer.html"
+import_label = "Import records"
+import_file = "Data.records.json"
+import_entry = "import.html"
+private_state = true
+```
+
+Declare all three `import_*` fields together. Give the action a label of up to 64 characters and a packaged HTML page separate from every viewer entry. Use one portable filename at the folder root. Its stem starts with an ASCII letter or digit and allows letters, digits, `_` and `-` up to 64 characters. The suffix must be `.<tag>.json`, with a lowercase letter first and only lowercase letters, digits, `_` and `-` in the tag. Reserved filenames are refused. Omit `private_state` if the viewer needs no local records or copies.
+
+After the person [chooses a destination](../../docs/features/projects-and-catalog.md#import-with-an-extension), the import page receives the folder title, appearance, byte limit and current source (`null` for a new folder). Load `viewer.js` on this page. Use a file input and parse only selected files. Both the importer and its associated private viewer may use a `blob:` worker.
+
+This example records file sizes. Withdraw the preview when inputs change and preserve the existing fields on update.
+
+```js
+PeerSpecViewer.onImport(({ source }) => {
+  const previous = source === null ? { records: [] } : JSON.parse(source);
+  const input = document.querySelector('input[type="file"]');
+  input.onchange = () => {
+    PeerSpecViewer.prepareImport(null);
+    if (!input.files.length) return;
+    const additions = Array.from(input.files, file => ({ size: file.size }));
+    const records = [...previous.records, ...additions];
+    PeerSpecViewer.prepareImport({
+      source: JSON.stringify({ ...previous, records }),
+      summary: `Save ${records.length} records`,
+    });
+  };
+});
+```
+
+Supply a JSON object serialized within `maxBytes` (2 MiB UTF-8) and a nonblank summary up to 512 UTF-16 units. With `private_state`, the preview may include `files: [{ digest, bytes }]` for [local copies](#private-document-data), up to 64 entries and 128 MiB combined. PeerSpec freezes the destination and exact source for review. Only the person's confirmation can create the document or replace the reviewed revision. Copies are saved after the document.
 
 ### Revealing generated images
 
@@ -258,8 +298,8 @@ PeerSpecViewer.onLoad(({ document, appearance }) => {
 ```
 
 Messages from any window other than the parent, with another type or another version, are ignored. A callback
-registered after a load already arrived is called at once with the latest one. The load payload is the only input; the
-viewer cannot write the file itself, only change it through its program ([Changing the document](#changing-the-document)).
+registered after a load already arrived is called at once with the latest one. A viewer can change the open project
+file through its program when [editing is enabled](#changing-the-document).
 
 ### Requests
 
@@ -321,7 +361,7 @@ load alone; one with `requests` and no `preview_methods` is not previewed. View 
 
 ### View state and preferences
 
-The frame has no storage of its own, so PeerSpec keeps two kinds of state for it:
+For viewers without [private document data](#private-document-data), PeerSpec keeps session state and extension preferences.
 
 ```js
 PeerSpecViewer.onLoad(({ document, viewState, preferences }) => {
@@ -345,16 +385,38 @@ PeerSpecViewer.savePreferences({ grid: true });
 
 Both default to `null` with an older host.
 
+### Private document data
+
+A `view` extension can set `private_state = true` on a viewer without `request_snapshots`. In a trusted project or an accepted guest copy, check `capabilities.privateState` and the `privateState` handle on each load. Review previews have no handle. Discard stale handles on navigation or revision changes.
+
+- `await privateState.read()` returns `{ version, value }`. Both fields start at `null`. Pass the last version to `await privateState.save(version, value)` and keep the returned snapshot. If another window saved first, reread and reconcile the edits. Saving `null` clears the value and returns a new version.
+- For continuous edits, call `await privateState.autosave(value)` with a complete object after a successful `read()`. PeerSpec serializes writes, combines pending snapshots and returns `{ version }`. Accepted snapshots stay with their original document across navigation. A conflicting write from another window still fails. Read again before resuming after an error.
+- If an autosave failed, a successful read of the same revision can include `unsaved` alongside the persisted `value`. Let the user compare and choose before replacing either copy. A successful save after that read clears the recovered copy. Recovery holds the four most recent interrupted documents in memory for this window and ends when the window closes.
+- Use a plain JSON object up to 8 MiB in UTF-8. Each extension has room for up to 512 records and 128 MiB on disk, including cleared records.
+- `await privateState.saveFile(digest, blob)` stores an immutable copy of 1 byte to 32 MiB. Include the lowercase SHA-256 digest as a double-quoted string in the current source. PeerSpec verifies the bytes. `await privateState.readFile(digest)` returns a `Blob`, or `null` for a missing copy. A corrupt copy causes the read to fail. Files have a separate limit of 512 copies and 512 MiB per extension. Clearing the JSON value leaves the files in place.
+
+Data stays on this device, scoped to the extension ID, specification and document path. It survives edits and extension updates. Keep personal fields out of shared source. With private data enabled, PeerSpec ignores view-state and preference writes and blocks background asks, decisions, references and refinement. Use a reviewed draft to share a selection.
+
+### Reviewed drafts and links
+
+Use nonempty source ranges `{ start_utf16, end_utf16 }` in the current document. Check the corresponding capability on each load. Handle cancellation and stale selections without retrying automatically.
+
+- With `capabilities.compose`, call `PeerSpecViewer.compose(selection, { recipient: "agent", message, context: { label, instructions } })` for a private question. Provide a label of up to 160 characters and instructions of up to 16 KiB UTF-8 for review. PeerSpec adds `/ask` for an answer-only request.
+- For a shared discussion, use `recipient: "peers"` and omit `context`. Hide the action if `capabilities.peerDraft` is absent. Only `"images"` permits group attachments. Joined guests have `"text"` when they can comment.
+- The message is limited to 16 KiB UTF-8. Optional `images` accepts up to ten JPEG or PNG blobs, 2 MiB each and 6 MiB combined. Each image must fit within 4,096 pixels per side and 16 million pixels total. PeerSpec attaches the JPEGs shown for review, without the original filenames or metadata. **Open draft** keeps the message unsent and refuses to replace existing work.
+- With `capabilities.openLink`, call `PeerSpecViewer.openLink(selection)` for a complete, literal HTTPS address. PeerSpec rejects partial or ambiguous ranges and embedded credentials. It shows the normalized destination and asks before opening the browser.
+
 ### Referencing source in chat
 
-Viewers can offer source actions for a selected element. The load callback also receives
-`capabilities: {reference, refine, refineContext, ask, askContext, fullScreen}`; use these booleans to enable the corresponding controls. They can
-change while the document revision stays the same. An older host omitting them makes them false.
+For a selected element, check `capabilities.reference`, `refine`, `refineContext`, `ask` and `askContext` on each load. They can
+change while the document revision stays the same. Treat missing capabilities as unavailable.
 
-The load callback also receives optional `pointerMode: "own_agent" | null`. When it is `"own_agent"`,
-activating a diagram element should call `refine` with its source range. Normal selection should continue
-when it is null or absent. Mode changes arrive as loads without changing the source revision; preserve
-the diagram, zoom and reading position. Check `capabilities.refine` before enabling agent pointing.
+The load callback also receives optional `pointerMode: "own_agent" | null`. Enable agent pointing if
+`capabilities.refine` or `capabilities.compose` is true. In this mode, an explicit click on a passage
+or element can call `refine` with its source range when available. Private viewers use `compose`
+for a reviewed draft. Pointing never grants direct agent access. With a null or absent mode, keep
+ordinary selection. Mode changes arrive as loads without changing the source revision. Preserve
+the selection, zoom and reading position. A load by itself must never create a draft.
 Use `PeerSpecViewer.setPointerMode("own_agent")` to request agent pointing or `setPointerMode(null)`
 to leave it. This sends `peer-spec/pointer-mode` with the displayed path and revision; the host accepts
 only its own frame and current document, and confirms the mode in a load. Older hosts ignore the request.
@@ -507,9 +569,8 @@ Packages can contain at most 2,000 files, 32 MiB compressed and 64 MiB uncompres
 ## What the frame cannot do
 
 - No network: `connect-src 'none'`; `fetch`, `XMLHttpRequest` and WebSocket fail.
-- No file access: it never sees the file system, only the text PeerSpec sends.
-- No same-origin: the frame has an opaque origin, so no cookies, `localStorage` or access to the PeerSpec window. Use
-  `saveViewState` and `savePreferences` instead.
+- No device paths or directory access. A frame can read files selected by the user and request [private copies](#private-document-data) for its current document when allowed.
+- The frame has an opaque origin, with no cookies, `localStorage` or access to the PeerSpec window.
 - Scripts and styles load only from your package, with relative URLs; images only from the package or `data:` URLs;
   no `<base>`, no form submission. Put everything the viewer needs in the package, including a copy of `viewer.js`.
 

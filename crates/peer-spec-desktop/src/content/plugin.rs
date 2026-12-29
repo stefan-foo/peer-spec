@@ -124,8 +124,23 @@ pub(crate) fn serve_plugin<R: Runtime>(
 
 fn asset_response(read: Result<PluginAsset, WorkbenchError>) -> Response<Cow<'static, [u8]>> {
     match read {
-        Ok(PluginAsset { bytes, mime }) => {
-            response(StatusCode::OK, &content_type(&mime), Cow::Owned(bytes))
+        Ok(PluginAsset {
+            bytes,
+            mime,
+            allows_local_workers,
+        }) => {
+            let mut policy = plugin_security_policy();
+            if allows_local_workers {
+                // A local parser can be terminated on timeout. The worker inherits the parent's
+                // no-network policy. Other entries keep the narrower default policy.
+                policy.push_str("; worker-src blob:");
+            }
+            super::response_under(
+                &policy,
+                StatusCode::OK,
+                &content_type(&mime),
+                Cow::Owned(bytes),
+            )
         }
         Err(error @ WorkbenchError::NotFound(_)) => refusal(
             StatusCode::NOT_FOUND,
@@ -145,14 +160,6 @@ fn content_type(mime: &str) -> String {
     } else {
         mime.to_owned()
     }
-}
-
-fn response(
-    status: StatusCode,
-    content_type: &str,
-    body: Cow<'static, [u8]>,
-) -> Response<Cow<'static, [u8]>> {
-    super::response_under(&plugin_security_policy(), status, content_type, body)
 }
 
 fn refusal(status: StatusCode, reason: &str) -> Response<Cow<'static, [u8]>> {
@@ -265,6 +272,7 @@ mod tests {
     #[test]
     fn a_file_is_served_unsniffed_uncached_with_its_charset() {
         let page = asset_response(Ok(PluginAsset {
+            allows_local_workers: false,
             bytes: b"<p>hi</p>".to_vec(),
             mime: "text/html".into(),
         }));
@@ -282,10 +290,25 @@ mod tests {
             plugin_security_policy().as_str()
         );
         let image = asset_response(Ok(PluginAsset {
+            allows_local_workers: false,
             bytes: vec![1],
             mime: "image/png".into(),
         }));
         assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
+    }
+
+    #[test]
+    fn only_authorized_entries_can_use_local_parsing_workers() {
+        let response = asset_response(Ok(PluginAsset {
+            allows_local_workers: true,
+            bytes: vec![],
+            mime: "text/html".into(),
+        }));
+        assert_eq!(
+            response.headers()[header::CONTENT_SECURITY_POLICY],
+            format!("{}; worker-src blob:", plugin_security_policy())
+        );
+        assert!(!plugin_security_policy().contains("blob:"));
     }
 
     #[test]

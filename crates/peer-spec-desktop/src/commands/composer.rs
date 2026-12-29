@@ -119,6 +119,34 @@ pub async fn start_inline_discussion_draft(
     .await
 }
 
+/// Releases an unedited passage or side chat only if the same empty revision is still live.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn release_empty_inline_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.release_empty_inline_draft(&draft_id, expected_revision)
+    })
+    .await
+}
+
+/// The person confirmed discarding this exact unposted passage or side chat.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discard_inline_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.discard_inline_draft(&draft_id, expected_revision)
+    })
+    .await
+}
+
 /// The latest live or saved input of a composer.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn read_draft(

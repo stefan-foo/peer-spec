@@ -165,6 +165,42 @@ fn a_viewer_edit_is_an_own_change_the_viewer_can_undo() {
 }
 
 #[test]
+fn a_read_only_viewer_cannot_undo_a_persons_change() {
+    // JSON is editable as source text even when its viewer is read-only.
+    let fixture = Fixture::with_manifest(&program_manifest(PLUGIN, "Flow", ".flow.json"));
+    let path = "order.flow.json";
+    std::fs::write(fixture.root.join("spec").join(path), r#"{"flow":1}"#).unwrap();
+    let document = fixture
+        .app
+        .read_document(&fixture.specification_id, path)
+        .unwrap();
+    assert!(!document.viewer.unwrap().edits);
+    let change = own_changes::write_own_change(
+        &fixture.app.core,
+        &fixture.specification_id,
+        path,
+        &document.revision,
+        br#"{"flow":2}"#,
+        OwnChangeRecord {
+            kind: OwnChangeKind::OwnChange,
+            summary: "Changed the flow".into(),
+            undoes: None,
+        },
+    )
+    .unwrap()
+    .entry_id;
+    assert!(matches!(
+        fixture
+            .app
+            .undo_edit_from_viewer(&fixture.specification_id, path, change),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(fixture.text(path), r#"{"flow":2}"#);
+    fixture.app.undo_own_change(change).unwrap();
+    assert_eq!(fixture.text(path), r#"{"flow":1}"#);
+}
+
+#[test]
 fn an_edit_without_a_summary_is_named_after_the_extension() {
     let fixture = Fixture::new();
     fixture.answers("rename", json!({"source": "flow: 2\n", "changed": true}));

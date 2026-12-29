@@ -161,6 +161,12 @@ pub(crate) fn installed_manifest(directory: &Path, id: &str) -> Result<Manifest,
         .viewers
         .iter()
         .map(|viewer| ("viewer entry", viewer.entry.as_str()))
+        .chain(manifest.viewers.iter().filter_map(|viewer| {
+            viewer
+                .importer
+                .as_ref()
+                .map(|import| ("import entry", import.entry.as_str()))
+        }))
         .chain(
             manifest
                 .current_program()

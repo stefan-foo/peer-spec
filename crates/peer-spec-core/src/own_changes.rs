@@ -151,6 +151,28 @@ pub(crate) fn write_own_change(
     after_bytes: &[u8],
     record: OwnChangeRecord,
 ) -> Result<OwnChangeReceipt, WorkbenchError> {
+    write_own_change_with_admission(
+        core,
+        specification_id,
+        relative_path,
+        expected_revision,
+        after_bytes,
+        record,
+        |_| Ok(()),
+    )
+}
+
+/// As [`write_own_change`], with a final caller-specific check inside the transaction that
+/// reserves the source. It may read the transaction, but never enter the writer again.
+pub(crate) fn write_own_change_with_admission(
+    core: &CoreState,
+    specification_id: &str,
+    relative_path: &str,
+    expected_revision: &str,
+    after_bytes: &[u8],
+    record: OwnChangeRecord,
+    authorize: impl FnOnce(&Connection) -> Result<(), WorkbenchError>,
+) -> Result<OwnChangeReceipt, WorkbenchError> {
     if record.summary.chars().count() > local_history::SUMMARY_LIMIT {
         return Err(WorkbenchError::InvalidInput(format!(
             "A version summary has at most {} characters.",
@@ -219,6 +241,7 @@ pub(crate) fn write_own_change(
                 &operation_id,
                 &record,
                 &journal,
+                authorize,
             )?;
             let mut operation = OperationRow {
                 id: operation_id,
@@ -301,11 +324,13 @@ fn admit(
     operation_id: &str,
     record: &OwnChangeRecord,
     journal: &OwnChangeJournal,
+    authorize: impl FnOnce(&Connection) -> Result<(), WorkbenchError>,
 ) -> Result<(), WorkbenchError> {
     let state = core.writer()?;
     let store = &state.store;
     let transaction =
         rusqlite::Transaction::new_unchecked(&store.connection, TransactionBehavior::Immediate)?;
+    authorize(&transaction)?;
     state.checkouts.require_unreserved(Path::new(root_path))?;
     crate::review::require_no_reservation(&transaction, specification_id)?;
     transaction.execute(

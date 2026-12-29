@@ -11,7 +11,12 @@ vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light"
 const ipc = vi.hoisted(() => ({
   pluginRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
   pluginReviewRequest: vi.fn<(...request: unknown[]) => Promise<unknown>>(),
+  undoEditFromViewer: vi.fn().mockResolvedValue(null),
   revealViewerArtifact: vi.fn<(...request: unknown[]) => Promise<void>>(),
+  readPluginResource: vi.fn().mockResolvedValue(new Blob(["bytes"])),
+  savePluginResource: vi.fn().mockResolvedValue(undefined),
+  pluginPrivateState: vi.fn().mockResolvedValue({ version: null, value: null }),
+  savePluginPrivateState: vi.fn().mockResolvedValue({ version: "next", value: '{"note":"one"}' }),
   pluginPreferences: vi.fn<(pluginId: string) => Promise<string | null>>(() => Promise.resolve(null)),
   savePluginPreferences: vi.fn<(pluginId: string, preferences: string) => Promise<null>>(() =>
     Promise.resolve(null),
@@ -21,7 +26,12 @@ vi.mock("../../ipc/plugins", () => ({
   pluginViewerUrl: () => "about:blank",
   pluginRequest: ipc.pluginRequest,
   pluginReviewRequest: ipc.pluginReviewRequest,
+  undoEditFromViewer: ipc.undoEditFromViewer,
   revealViewerArtifact: ipc.revealViewerArtifact,
+  pluginPrivateState: ipc.pluginPrivateState,
+  readPluginResource: ipc.readPluginResource,
+  savePluginResource: ipc.savePluginResource,
+  savePluginPrivateState: ipc.savePluginPrivateState,
   pluginPreferences: ipc.pluginPreferences,
   savePluginPreferences: ipc.savePluginPreferences,
 }));
@@ -36,7 +46,92 @@ const viewer = {
   edits: false,
   request_snapshots: false,
   reveal_artifacts: false,
+  private_state: false,
 };
+
+it("never carries a private save into review or another course with identical content", async () => {
+  const props = {
+    specificationId: "s1",
+    viewer: { ...viewer, private_state: true, checksum: "installed" },
+    title: "Board",
+    document,
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const target = (query(view.container, "iframe") as HTMLIFrameElement).contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const send = (data: unknown): void => {
+    window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  };
+  await act(async () => {
+    send({ type: "peer-spec/ready" });
+    await Promise.resolve();
+  });
+  const { privateStateScope: scope } = reply.mock.calls.at(-1)?.[0] as { privateStateScope: string };
+  expect(scope).toBeTruthy();
+  const operation = {
+    type: "peer-spec/private-state",
+    scope,
+    id: "write",
+    action: "save",
+    expected: null,
+    value: { note: "one" },
+  };
+  await act(async () => {
+    send({ ...operation, id: "path", path: "other" });
+    send({ ...operation, id: "invalid", value: [] });
+    send(operation);
+    await Promise.resolve();
+  });
+  expect(ipc.savePluginPrivateState).toHaveBeenCalledExactlyOnceWith(
+    {
+      specification_id: "s1",
+      path: document.path,
+      revision: document.revision,
+      plugin_id: viewer.plugin_id,
+      checksum: "installed",
+    },
+    null,
+    '{"note":"one"}',
+  );
+  expect(reply).toHaveBeenCalledWith(
+    { type: "peer-spec/response", id: "write", result: { version: "next", value: { note: "one" } } },
+    "*",
+  );
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, specificationId: "s2" }));
+  });
+  await act(async () => {
+    send({ ...operation, id: "stale" });
+    await Promise.resolve();
+  });
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, review: { proposalId: "p1", side: "before" } }));
+  });
+  await act(async () => {
+    send({ type: "peer-spec/private-state", scope, action: "read", id: "preview" });
+    await Promise.resolve();
+  });
+  act(() => {
+    view.rerender(h(PluginViewerFrame, props));
+  });
+  const restored = reply.mock.calls.at(-1)?.[0] as { privateStateScope: string };
+  expect(restored.privateStateScope).toBeTruthy();
+  expect(restored.privateStateScope).not.toBe(scope);
+  await act(async () => {
+    send({ ...operation, id: "revoked" });
+    await Promise.resolve();
+  });
+  for (const id of ["path", "invalid", "stale", "preview", "revoked"]) {
+    expect(reply).toHaveBeenCalledWith(
+      expect.objectContaining({ id, error: expect.anything() as unknown }),
+      "*",
+    );
+  }
+  expect(ipc.pluginPrivateState).not.toHaveBeenCalled();
+  expect(ipc.savePluginPrivateState).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
 
 it("binds artifact reveal to the current document, bounds requests and refuses review frames", async () => {
   let complete!: () => void;
@@ -52,47 +147,59 @@ it("binds artifact reveal to the current document, bounds requests and refuses r
   };
   const view = mount(h(PluginViewerFrame, props));
   const frame = query(view.container, "iframe") as HTMLIFrameElement;
-  const target = frame.contentWindow!;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
   const reply = vi.spyOn(target, "postMessage");
   const send = (data: unknown): void => {
     window.dispatchEvent(new MessageEvent("message", { source: target, data }));
   };
   await act(async () => {
     send({ type: "peer-spec/ready" });
+    await Promise.resolve();
   });
   expect(reply).toHaveBeenCalledWith(
-    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: true }) }),
+    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: true }) as unknown }),
     "*",
   );
   await act(async () => {
     send({ type: "peer-spec/reveal-artifact", id: "forged", artifactId: "job1", path: "C:\\render.png" });
     for (let index = 0; index < 5; index++)
       send({ type: "peer-spec/reveal-artifact", id: String(index), artifactId: "job1" });
+    await Promise.resolve();
   });
   expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
   expect(ipc.revealViewerArtifact).toHaveBeenCalledWith("s1", viewer.plugin_id, document.path, "r1", "job1");
-  expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: "4", error: expect.anything() }), "*");
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "4", error: expect.anything() as unknown }),
+    "*",
+  );
   await act(async () => {
     complete();
     await pending;
   });
   expect(reply).toHaveBeenCalledWith({ type: "peer-spec/response", id: "0", result: null }, "*");
-  act(() => view.rerender(h(PluginViewerFrame, { ...props, review: { proposalId: "p1", side: "after" } })));
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, review: { proposalId: "p1", side: "after" } }));
+  });
   expect(reply).toHaveBeenLastCalledWith(
-    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: false }) }),
+    expect.objectContaining({ capabilities: expect.objectContaining({ revealArtifact: false }) as unknown }),
     "*",
   );
   await act(async () => {
     send({ type: "peer-spec/reveal-artifact", id: "review", artifactId: "job1" });
+    await Promise.resolve();
   });
   expect(reply).toHaveBeenCalledWith(
-    expect.objectContaining({ id: "review", error: expect.anything() }),
+    expect.objectContaining({ id: "review", error: expect.anything() as unknown }),
     "*",
   );
   expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
-  act(() => view.rerender(h(PluginViewerFrame, { ...props, viewer })));
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, viewer }));
+  });
   await act(async () => {
     send({ type: "peer-spec/reveal-artifact", id: "not-opted-in", artifactId: "job1" });
+    await Promise.resolve();
   });
   expect(ipc.revealViewerArtifact).toHaveBeenCalledTimes(4);
   view.unmount();
@@ -129,6 +236,7 @@ it("binds an opted-in snapshot to the parent frame and changes its identity with
         },
       }),
     );
+    await Promise.resolve();
   });
   expect(ask).toHaveBeenCalledWith(
     { start_utf16: 0, end_utf16: 5, kind: "Text" },
@@ -137,9 +245,13 @@ it("binds an opted-in snapshot to the parent frame and changes its identity with
     undefined,
     original,
   );
-  act(() => view.rerender(h(PluginViewerFrame, { ...props, document: { ...document, revision: "r2" } })));
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, document: { ...document, revision: "r2" } }));
+  });
   expect(frame.dataset.viewerCapture).not.toBe(original);
-  act(() => view.rerender(h(PluginViewerFrame, { ...props, viewer })));
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, viewer }));
+  });
   expect(frame.dataset.viewerCapture).toBeUndefined();
   view.unmount();
 });
@@ -151,6 +263,66 @@ const request = {
   revision: document.revision,
   selection: { start_utf16: 0, end_utf16: 5 },
 };
+
+it("private readers cannot bypass review with raw actions or save notes in extension preferences", async () => {
+  const ask = vi.fn(),
+    refine = vi.fn(),
+    reference = vi.fn(),
+    decide = vi.fn();
+  const view = mount(
+    h(PluginViewerFrame, {
+      specificationId: "s1",
+      viewer: { ...viewer, requests: false, private_state: true },
+      title: "Board",
+      document,
+      onAsk: ask,
+      onRefine: refine,
+      onCompose: refine,
+      onDecide: decide,
+      onReference: reference,
+    }),
+  );
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  await act(async () => {
+    send({ type: "peer-spec/ready" });
+    await Promise.resolve();
+  });
+  expect(reply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      capabilities: expect.objectContaining({
+        compose: true,
+        ask: false,
+        askContext: false,
+        refine: false,
+        reference: false,
+        refineContext: true,
+      }) as unknown,
+    }),
+    "*",
+  );
+  await act(async () => {
+    send({ ...request, action: "ask", id: "ask", text: "secret", conversation: "continue" });
+    send({
+      ...request,
+      action: "refine",
+      id: "refine",
+      context: { label: "Answer", instructions: "secret" },
+    });
+    send({ ...request, action: "reference", id: "ref" });
+    send({ type: "peer-spec/decision", id: "change", discussion: "c1", decision: "keep" });
+    send({ type: "peer-spec/preferences", preferences: { answer: "secret" } });
+    send({ type: "peer-spec/undo-edit", change: 1, id: "undo", path: document.path });
+    await Promise.resolve();
+  });
+  for (const method of [ask, refine, reference, decide, ipc.savePluginPreferences, ipc.undoEditFromViewer]) {
+    expect(method).not.toHaveBeenCalled();
+  }
+  view.unmount();
+});
 
 it("hears only its own frame and returns action failures without allowing another document", async () => {
   const refine = vi.fn().mockRejectedValue(new Error("The source is no longer current."));
@@ -340,6 +512,53 @@ it("routes current-frame pointer shortcuts to the reader and refuses entering wh
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data }));
   });
   expect(changeMode.mock.calls).toEqual([[null]]);
+  view.unmount();
+});
+
+it("allows pointing for reviewed private drafts without granting direct agent actions", () => {
+  const changeMode = vi.fn();
+  const props = {
+    specificationId: "s1",
+    viewer: { ...viewer, private_state: true, requests: false },
+    title: "Reading",
+    document,
+    pointerMode: "own_agent" as const,
+    onRefine: vi.fn(),
+    onCompose: vi.fn(),
+    onPointerModeRequest: changeMode,
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const target = frame.contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  const point = {
+    type: "peer-spec/pointer-mode",
+    path: document.path,
+    revision: document.revision,
+    mode: "own_agent",
+  };
+  act(() => {
+    send({ type: "peer-spec/ready" });
+    send(point);
+  });
+  expect(changeMode).toHaveBeenCalledExactlyOnceWith("own_agent");
+  expect(reply).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      pointerMode: "own_agent",
+      capabilities: expect.objectContaining({ compose: true, refine: false, ask: false }) as unknown,
+    }),
+    "*",
+  );
+  view.rerender(h(PluginViewerFrame, { ...props, onCompose: undefined }));
+  expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ pointerMode: null }), "*");
+  act(() => {
+    send(point);
+  });
+  expect(changeMode).toHaveBeenCalledTimes(1);
+  expect(props.onCompose).not.toHaveBeenCalled();
+  expect(props.onRefine).not.toHaveBeenCalled();
   view.unmount();
 });
 
@@ -634,5 +853,89 @@ it("tells the discussions of each document the frame shows, also back on the fir
   );
   show(a, [onA]);
   expect(reply).toHaveBeenLastCalledWith({ type: "peer-spec/agent", ...onA }, "*");
+  view.unmount();
+});
+
+it("restricts group drafts to the shared reader and refuses private context and joined photos", async () => {
+  const compose = vi.fn().mockResolvedValue(undefined);
+  const ask = vi.fn();
+  const props = { specificationId: "s1", viewer, title: "Order", document, onCompose: compose, onAsk: ask };
+  const view = mount(h(PluginViewerFrame, props));
+  const frame = query(view.container, "iframe") as HTMLIFrameElement;
+  const peers = { recipient: "peers", message: "What do you think?", images: [] };
+  const send = async (draft: unknown, extra: object = {}) => {
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          data: { ...request, action: "compose", draft, ...extra },
+        }),
+      );
+      await Promise.resolve();
+    });
+  };
+  await send(peers);
+  expect(compose).not.toHaveBeenCalled();
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, peerDraft: "text" }));
+  });
+  await send({ ...peers, images: [new Blob(["photo"], { type: "image/jpeg" })] });
+  await send(peers, { context: { label: "Private", instructions: "Only me" } });
+  await send(peers, { action: "ask", text: "Should not send" });
+  expect(compose).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+  await send(peers);
+  expect(compose).toHaveBeenCalledExactlyOnceWith({ ...request.selection, kind: "Text" }, undefined, peers);
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, peerDraft: "images" }));
+  });
+  await send({ ...peers, images: [new Blob(["photo"], { type: "image/svg+xml" })] });
+  expect(compose).toHaveBeenCalledTimes(1);
+  await send({ ...peers, images: [new Blob(["photo"], { type: "image/jpeg" })] });
+  expect(compose).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it("admits only scoped, digest-addressed file requests from a checksummed private viewer", async () => {
+  const props = {
+    specificationId: "s1",
+    document,
+    title: "Board",
+    viewer: { ...viewer, private_state: true, requests: false },
+  };
+  const view = mount(h(PluginViewerFrame, props));
+  const target = (query(view.container, "iframe") as HTMLIFrameElement).contentWindow;
+  if (target === null) throw new Error("The viewer has no window.");
+  const reply = vi.spyOn(target, "postMessage");
+  const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { source: target, data }));
+  await act(async () => {
+    send({ type: "peer-spec/ready" });
+    await Promise.resolve();
+  });
+  expect(reply.mock.calls.at(-1)?.[0]).not.toHaveProperty("privateStateScope");
+  act(() => {
+    view.rerender(h(PluginViewerFrame, { ...props, viewer: { ...props.viewer, checksum: "package" } }));
+  });
+  const { privateStateScope: scope } = reply.mock.calls.at(-1)?.[0] as { privateStateScope: string };
+  const base = { scope, type: "peer-spec/private-state", action: "readFile", digest: "a".repeat(64) };
+  const bytes = new Blob(["bytes"]);
+  await act(async () => {
+    send({ ...base, id: "bad", digest: "../../file" });
+    send({ ...base, id: "wrong", scope: "replaced" });
+    send({ ...base, id: "extra", path: "other" });
+    send({ ...base, id: "empty", action: "saveFile", bytes: new Blob() });
+    send({ ...base, id: "read" });
+    send({ ...base, id: "retain", action: "saveFile", bytes });
+    await Promise.resolve();
+  });
+  const identity = {
+    specification_id: "s1",
+    plugin_id: viewer.plugin_id,
+    path: document.path,
+    revision: document.revision,
+    checksum: "package",
+  };
+  expect(ipc.readPluginResource).toHaveBeenCalledExactlyOnceWith(identity, base.digest);
+  expect(ipc.savePluginResource).toHaveBeenCalledExactlyOnceWith(identity, base.digest, bytes);
   view.unmount();
 });

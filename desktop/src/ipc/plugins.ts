@@ -1,8 +1,13 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type {
+  DocumentSnapshot,
   InstalledPlugin,
   PluginPackagePreview,
+  PluginImporter,
+  PluginImportRequest,
+  SpecificationRow,
+  ViewerPrivateState,
   PluginViewer,
   ReviewSide,
   ReviewViewers,
@@ -13,6 +18,7 @@ import type {
   ViewerDraftRequest,
   Draft,
 } from "../generated/bindings";
+import { binaryFrame } from "./binaryFrame";
 import { call } from "./host";
 
 /**
@@ -50,6 +56,65 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<In
 /** `uninstall_plugin`: removes an extension and its files. */
 export function uninstallPlugin(pluginId: string): Promise<null> {
   return call("uninstall_plugin", { plugin_id: pluginId });
+}
+
+/** Project actions from enabled extensions. No project data is passed to them here. */
+export function pluginImporters(): Promise<PluginImporter[]> {
+  return call("plugin_importers", {});
+}
+
+/** Rechecks the chosen importer and project before releasing an existing document to its page. */
+export function pluginImportSource(
+  projectId: string,
+  importer: PluginImporter,
+  specificationId: string | null,
+): Promise<DocumentSnapshot | null> {
+  return call("plugin_import_source", {
+    project_id: projectId,
+    importer,
+    specification_id: specificationId,
+  });
+}
+
+/** Publishes the exact result reviewed in the host dialog and returns its catalog row. */
+export function importPluginDocument(request: PluginImportRequest): Promise<SpecificationRow> {
+  return call("import_plugin_document", { request });
+}
+
+/** The enclosing reader supplies this identity, never the plugin frame. */
+export interface PrivateStateTarget {
+  specification_id: string;
+  plugin_id: string;
+  checksum: string;
+  private_installation?: string;
+  path: string;
+  revision: string;
+}
+
+/** Files are addressed by digest within one displayed document. A missing file is empty. */
+export async function readPluginResource(target: PrivateStateTarget, digest: string): Promise<Blob | null> {
+  const bytes = await call<ArrayBuffer>("read_plugin_resource", { ...target, digest });
+  return bytes.byteLength === 0 ? null : new Blob([bytes]);
+}
+
+export async function savePluginResource(
+  target: PrivateStateTarget,
+  digest: string,
+  bytes: Blob,
+): Promise<void> {
+  return call("save_plugin_resource", await binaryFrame({ ...target, digest }, bytes));
+}
+
+export function pluginPrivateState(target: PrivateStateTarget): Promise<ViewerPrivateState> {
+  return call("plugin_private_state", { ...target });
+}
+
+export function savePluginPrivateState(
+  target: PrivateStateTarget,
+  expected: string | null,
+  value: string | null,
+): Promise<ViewerPrivateState> {
+  return call("save_plugin_private_state", { ...target, expected, value });
 }
 
 /**
@@ -203,7 +268,7 @@ export function pluginReviewRequest(
  * The page of an extension's viewer, on the host's `peerspec-plugin` protocol. The runtime decides
  * the URL form, so it is not written here; each path segment is encoded.
  */
-export function pluginViewerUrl(viewer: PluginViewer): string {
+export function pluginViewerUrl(viewer: Pick<PluginViewer, "plugin_id" | "entry">): string {
   const entry = viewer.entry.split("/").map(encodeURIComponent).join("/");
   return `${convertFileSrc("", "peerspec-plugin")}${encodeURIComponent(viewer.plugin_id)}/${entry}`;
 }

@@ -105,6 +105,8 @@ fn inspect_then_install_lists_the_extension_enabled_and_announces_it() {
     assert_eq!(
         preview,
         PluginPackagePreview {
+            private_state: false,
+            import_actions: vec![],
             id: "hello-viewer".into(),
             name: "Hello viewer".into(),
             version: "1.0.0".into(),
@@ -368,7 +370,7 @@ fn claimed_files_are_listed_and_read_as_source_text_with_their_viewer() {
             .read_document(&fixture.spec, "system.c4x")
             .is_err()
     );
-    fixture.install(&fixture.package("c4", "C4 viewer", "1.0.0", ".c4x", &[]));
+    let installed = fixture.install(&fixture.package("c4", "C4 viewer", "1.0.0", ".c4x", &[]));
     fixture.install(&fixture.package("json", "JSON cards", "1.0.0", ".json", &[]));
     fixture.install(&fixture.package("hello-viewer", "Hello viewer", "1.0.0", ".hello.json", &[]));
 
@@ -384,11 +386,14 @@ fn claimed_files_are_listed_and_read_as_source_text_with_their_viewer() {
     let c4 = PluginViewer {
         plugin_id: "c4".into(),
         plugin_name: "C4 viewer".into(),
+        checksum: installed.checksum,
+        private_installation: None,
         entry: "viewer.html".into(),
         requests: false,
         edits: false,
         request_snapshots: false,
         reveal_artifacts: false,
+        private_state: false,
     };
     assert_eq!(document.viewer, Some(c4.clone()));
     assert_eq!(fixture.entry("system.c4x").viewer, Some(c4));
@@ -1025,5 +1030,434 @@ fn a_malformed_preferences_file_is_an_error_not_an_empty_one() {
             matches!(error, WorkbenchError::InvalidInput(_)),
             "{malformed}: {error:?}"
         );
+    }
+}
+
+fn install_card_importer(fixture: &Fixture, version: &str) {
+    let manifest = manifest_text("cards", "Flash cards", version, ".card.json")
+        + "import_label = \"Import cards\"\nimport_file = \"Notebook.card.json\"\nimport_entry = \"import.html\"\n";
+    let package = fixture.root.join("packages/cards.zip");
+    std::fs::write(
+        &package,
+        zip_of(&[
+            TestEntry::File("plugin.toml", manifest.as_bytes()),
+            TestEntry::File("viewer.html", b"<!doctype html><p>cards</p>"),
+            TestEntry::File("import.html", b"<!doctype html><input type=file>"),
+        ]),
+    )
+    .unwrap();
+    fixture.install(package.to_str().unwrap());
+}
+
+fn import_setup() -> (Fixture, PluginImportRequest) {
+    let fixture = Fixture::new();
+    install_card_importer(&fixture, "1.0.0");
+    let app = fixture.app();
+    let project = fixture.root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let project_id = app
+        .add_project(
+            project.to_str().unwrap(),
+            "Cards",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id;
+    let preview = app
+        .preview_creation(&project_id, "specs", "Revision")
+        .unwrap();
+    let request = PluginImportRequest {
+        project_id,
+        importer: app.plugin_importers().unwrap().remove(0),
+        destination: PluginImportDestination::New {
+            root: "specs".into(),
+            folder: "Revision".into(),
+            plan_id: preview.plan_id,
+        },
+        source: "{\"cards\":[1]}".into(),
+    };
+    (fixture, request)
+}
+
+#[test]
+fn plugin_import_rejects_a_dialog_from_a_previous_installation_of_the_same_archive() {
+    let (fixture, mut request) = import_setup();
+    let app = fixture.app();
+    app.uninstall_plugin("cards").unwrap();
+    fixture.install(fixture.root.join("packages/cards.zip").to_str().unwrap());
+    let fresh = app.plugin_importers().unwrap().remove(0);
+    assert_eq!(fresh.checksum, request.importer.checksum);
+    assert_ne!(
+        fresh.private_installation,
+        request.importer.private_installation
+    );
+    assert!(matches!(
+        app.plugin_import_source(&request.project_id, &request.importer, None),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(matches!(
+        app.import_plugin_document(&request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    request.importer = fresh;
+    app.import_plugin_document(&request).unwrap();
+}
+
+#[test]
+fn plugin_import_source_requires_the_current_build_and_its_exact_file() {
+    let (fixture, request) = import_setup();
+    let app = fixture.app();
+    let project = &request.project_id;
+    let importer = &request.importer;
+    assert!(
+        app.plugin_import_source(project, importer, None)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!fixture.root.join("project/specs/Revision").exists());
+    let spec = app.import_plugin_document(&request).unwrap();
+    let target = Some(spec.id.as_str());
+    let source = app
+        .plugin_import_source(project, importer, target)
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.specification_id, spec.id);
+    assert_eq!(source.relative_path, importer.file);
+    assert_eq!(source.source, request.source);
+    assert_eq!(
+        source.revision,
+        app.document_revision(&spec.id, &importer.file).unwrap()
+    );
+
+    let mut other = importer.clone();
+    other.file = "Other.card.json".into();
+    assert!(matches!(
+        app.plugin_import_source(project, &other, target),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    app.set_plugin_enabled("cards", false).unwrap();
+    assert!(matches!(
+        app.plugin_import_source(project, importer, target),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    app.set_plugin_enabled("cards", true).unwrap();
+    install_card_importer(&fixture, "2.0.0");
+    let replacement = app.plugin_importers().unwrap().remove(0);
+    assert_ne!(replacement.checksum, importer.checksum);
+    for destination in [None, target] {
+        assert!(matches!(
+            app.plugin_import_source(project, importer, destination),
+            Err(WorkbenchError::Conflict(_))
+        ));
+    }
+    assert!(
+        app.plugin_import_source(project, &replacement, target)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn plugin_import_source_requires_a_trusted_project_and_its_available_folder() {
+    let (fixture, request) = import_setup();
+    let app = fixture.app();
+    let spec = app.import_plugin_document(&request).unwrap();
+    let project = &request.project_id;
+    let importer = &request.importer;
+    let target = Some(spec.id.as_str());
+    assert!(matches!(
+        app.plugin_import_source(project, importer, Some(&fixture.spec)),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    app.set_project_trust(project, crate::ProjectTrust::Untrusted)
+        .unwrap();
+    for destination in [None, target] {
+        assert!(matches!(
+            app.plugin_import_source(project, importer, destination),
+            Err(WorkbenchError::Conflict(_))
+        ));
+    }
+    // Revoking import access does not change ordinary local document reading.
+    assert_eq!(
+        app.read_document(&spec.id, &importer.file).unwrap().source,
+        request.source
+    );
+    app.set_project_trust(project, crate::ProjectTrust::Trusted)
+        .unwrap();
+    // Keep the bytes readable so the authorization check must reject the unavailable folder.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE specifications SET available=0 WHERE id=?1",
+            [&spec.id],
+        )
+        .unwrap();
+    assert!(matches!(
+        app.plugin_import_source(project, importer, target),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+#[test]
+fn plugin_import_creates_exactly_one_file_and_can_append_only_at_the_displayed_revision() {
+    let (fixture, mut request) = import_setup();
+    let app = fixture.app();
+    assert!(
+        !app.plugin_asset("cards", "viewer.html")
+            .unwrap()
+            .allows_local_workers
+    );
+    assert!(
+        app.plugin_asset("cards", "import.html")
+            .unwrap()
+            .allows_local_workers
+    );
+    let spec = app.import_plugin_document(&request).unwrap();
+    assert!(app.import_plugin_document(&request).is_err());
+    let entries = app.list_documents(&spec.id).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].relative_path, "Notebook.card.json");
+    let doc = app.read_document(&spec.id, &request.importer.file).unwrap();
+    assert_eq!(doc.source, request.source);
+    request.destination = PluginImportDestination::Existing {
+        specification_id: spec.id.clone(),
+        revision: doc.revision,
+    };
+    request.source = "{\"cards\":[1,2]}".into();
+    app.import_plugin_document(&request).unwrap();
+    request.source = "{\"cards\":[3]}".into();
+    assert!(matches!(
+        app.import_plugin_document(&request),
+        Err(WorkbenchError::OwnChangeRefused { .. })
+    ));
+    assert_eq!(
+        app.read_document(&spec.id, &request.importer.file)
+            .unwrap()
+            .source,
+        "{\"cards\":[1,2]}"
+    );
+}
+
+#[test]
+fn plugin_import_rejects_different_targets_inactive_contributions_or_lost_trust_before_any_write() {
+    let (fixture, request) = import_setup();
+    let app = fixture.app();
+    let target = fixture.root.join("project/specs/Revision");
+    let mut changed = request.clone();
+    changed.importer.file = "package.json".into();
+    assert!(app.import_plugin_document(&changed).is_err());
+    changed = request.clone();
+    changed.importer.private_state = !changed.importer.private_state;
+    assert!(app.import_plugin_document(&changed).is_err());
+    changed = request.clone();
+    changed.importer.checksum.push('0');
+    assert!(app.import_plugin_document(&changed).is_err());
+    changed = request.clone();
+    changed.destination = PluginImportDestination::Existing {
+        specification_id: fixture.spec.clone(),
+        revision: "old".into(),
+    };
+    assert!(app.import_plugin_document(&changed).is_err());
+    for source in [
+        "[".to_owned(),
+        "[]".to_owned(),
+        "null".to_owned(),
+        " ".repeat(2 * 1024 * 1024 + 1),
+    ] {
+        assert!(
+            app.import_plugin_document(&PluginImportRequest {
+                source,
+                ..request.clone()
+            })
+            .is_err()
+        );
+    }
+    app.set_plugin_enabled("cards", false).unwrap();
+    assert!(app.plugin_importers().unwrap().is_empty());
+    assert!(app.import_plugin_document(&request).is_err());
+    app.set_plugin_enabled("cards", true).unwrap();
+    app.set_project_trust(&request.project_id, crate::ProjectTrust::Untrusted)
+        .unwrap();
+    assert!(app.import_plugin_document(&request).is_err());
+    assert!(!target.exists());
+}
+
+fn existing_import(fixture: &Fixture, request: &mut PluginImportRequest) {
+    let app = fixture.app();
+    let spec = app.import_plugin_document(request).unwrap();
+    let revision = app
+        .document_revision(&spec.id, &request.importer.file)
+        .unwrap();
+    request.destination = PluginImportDestination::Existing {
+        specification_id: spec.id,
+        revision,
+    };
+    request.source = r#"{"cards":[1,2]}"#.into();
+}
+
+#[test]
+fn plugin_import_rechecks_trust_and_activation_at_both_reservations() {
+    // Change the authority between checking the request and reserving its write. Coordinating
+    // the two steps directly keeps this regression independent of thread scheduling.
+    for replace in [false, true] {
+        let (fixture, mut request) = import_setup();
+        let app = fixture.app();
+        let original = request.source.clone();
+        if replace {
+            existing_import(&fixture, &mut request);
+        }
+        let checked = app.check_plugin_import(&request).unwrap();
+        app.set_project_trust(&request.project_id, crate::ProjectTrust::Untrusted)
+            .unwrap();
+        assert!(matches!(checked.commit(), Err(WorkbenchError::Conflict(_))));
+        app.set_project_trust(&request.project_id, crate::ProjectTrust::Trusted)
+            .unwrap();
+
+        let checked = app.check_plugin_import(&request).unwrap();
+        app.set_plugin_enabled("cards", false).unwrap();
+        app.set_plugin_enabled("cards", true).unwrap();
+        assert!(matches!(checked.commit(), Err(WorkbenchError::Conflict(_))));
+
+        let folder = fixture.root.join("project/specs/Revision");
+        if replace {
+            assert_eq!(
+                std::fs::read_to_string(folder.join(&request.importer.file)).unwrap(),
+                original
+            );
+        } else {
+            assert!(!folder.exists());
+        }
+        // Neither failed admission took the preview or left a reservation behind.
+        app.import_plugin_document(&request).unwrap();
+    }
+}
+
+/// A joined application-owned project with deliberately configured discovery roots. These
+/// roots are normally empty, but the absence of roots cannot serve as an authorization check.
+fn bind_import_guest(fixture: &Fixture) -> (String, String) {
+    let app = fixture.app();
+    let root = fixture.root.join("guest");
+    std::fs::create_dir_all(root.join("specs/Revision")).unwrap();
+    std::fs::write(root.join("specs/Revision/Notebook.card.json"), "{}").unwrap();
+    let project = app
+        .add_project(
+            root.to_str().unwrap(),
+            "Guest",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id;
+    let spec = crate::project(&app.core.catalog(), &project)
+        .unwrap()
+        .specifications
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
+    app.writer().unwrap().store.connection.execute(
+        "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,host_label,role,state)
+         VALUES(?1,?2,?3,'{}','Host','editor','active')",
+        rusqlite::params![spec, project, uuid::Uuid::new_v4().to_string()],
+    ).unwrap();
+    (project, spec)
+}
+
+#[test]
+fn plugin_import_rejects_a_guest_project_even_with_discovery_roots() {
+    let (fixture, mut request) = import_setup();
+    let app = fixture.app();
+    let (project, spec) = bind_import_guest(&fixture);
+    for destination in [None, Some(spec.as_str())] {
+        assert!(matches!(
+            app.plugin_import_source(&project, &request.importer, destination),
+            Err(WorkbenchError::Conflict(_))
+        ));
+    }
+    let preview = app.preview_creation(&project, "specs", "Extra").unwrap();
+    request.project_id = project;
+    request.destination = PluginImportDestination::New {
+        root: "specs".into(),
+        folder: "Extra".into(),
+        plan_id: preview.plan_id,
+    };
+    assert!(matches!(
+        app.import_plugin_document(&request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert!(!fixture.root.join("guest/specs/Extra").exists());
+
+    request.destination = PluginImportDestination::Existing {
+        revision: app
+            .document_revision(&spec, &request.importer.file)
+            .unwrap(),
+        specification_id: spec,
+    };
+    assert!(matches!(
+        app.import_plugin_document(&request),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("guest/specs/Revision/Notebook.card.json"))
+            .unwrap(),
+        "{}"
+    );
+}
+
+#[test]
+fn plugin_import_blocks_new_and_existing_shared_copies_but_allows_other_checkout_folders() {
+    for replace in [false, true] {
+        let (fixture, mut request) = import_setup();
+        let app = fixture.app();
+        let original = request.source.clone();
+        if replace {
+            existing_import(&fixture, &mut request);
+        }
+        let (_, replica) = bind_import_guest(&fixture);
+        let checked = app.check_plugin_import(&request).unwrap();
+        let (path, identity) =
+            crate::files::canonical_directory(&fixture.root.join("project")).unwrap();
+        app.writer().unwrap().store.connection.execute(
+            "INSERT INTO replica_checkouts(specification_id,path,identity,project_id) VALUES(?1,?2,?3,?4)",
+            rusqlite::params![replica, crate::files::path_string(&path).unwrap(), identity, request.project_id],
+        ).unwrap();
+        assert!(matches!(checked.commit(), Err(WorkbenchError::Conflict(_))));
+        if let PluginImportDestination::Existing {
+            specification_id, ..
+        } = &request.destination
+        {
+            assert!(matches!(
+                app.plugin_import_source(
+                    &request.project_id,
+                    &request.importer,
+                    Some(specification_id)
+                ),
+                Err(WorkbenchError::Conflict(_))
+            ));
+        }
+        assert!(matches!(
+            app.import_plugin_document(&request),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        let folder = fixture.root.join("project/specs/Revision");
+        if replace {
+            assert_eq!(
+                std::fs::read_to_string(folder.join(&request.importer.file)).unwrap(),
+                original
+            );
+        } else {
+            assert!(!folder.exists());
+        }
+
+        let preview = app
+            .preview_creation(&request.project_id, "specs", "Personal")
+            .unwrap();
+        request.destination = PluginImportDestination::New {
+            root: "specs".into(),
+            folder: "Personal".into(),
+            plan_id: preview.plan_id,
+        };
+        app.import_plugin_document(&request).unwrap();
     }
 }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
 import type { DesignPick, DiscussionAnchor, Draft } from "../../generated/bindings";
+import { releaseEmptyInlineDraft, startSideChatDraft } from "../../ipc/composer";
 import { reattachDiscussionToElement } from "../../ipc/design";
 import type { DesignDraftControls } from "../design/useDesignDraft";
 import { useDesignSelection } from "../design/useDesignSelection";
@@ -51,7 +52,7 @@ const stubs = vi.hoisted(() => {
       anchors: new Map(),
       loaded: true,
       failure: null,
-      add: () => undefined,
+      add: vi.fn(),
       remove: vi.fn(),
       posted: () => undefined,
       replyDraft: vi.fn((conversationId: string): Promise<unknown> =>
@@ -64,7 +65,7 @@ const stubs = vi.hoisted(() => {
     registry: {
       peek: (draftId: string): unknown => stubs.composers.get(draftId),
       observePosted: () => () => undefined,
-      isReplaced: (_id: string) => false,
+      isReplaced: () => false,
       observeReplaced: (observer: (ids: ReadonlySet<string>) => void) => {
         stubs.replacements.add(observer);
         return () => {
@@ -91,6 +92,8 @@ vi.mock("../composer/AgentModels", () => ({ AgentModelsProvider: stubs.passThrou
 vi.mock("../../ipc/composer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../ipc/composer")>()),
   startNewDiscussion: vi.fn(),
+  startSideChatDraft: vi.fn(),
+  releaseEmptyInlineDraft: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../../ipc/design", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../ipc/design")>()),
@@ -107,8 +110,19 @@ const designPick: DesignPick = {
   content: "Continue",
   bounds: { x: 0, y: 0, width: 80, height: 24 },
   styles: {
-    font_family: "", font_size: "", font_weight: "", line_height: "", color: "",
-    background_color: "", display: "", width: "", height: "", margin: "", padding: "", gap: "", border_radius: "",
+    font_family: "",
+    font_size: "",
+    font_weight: "",
+    line_height: "",
+    color: "",
+    background_color: "",
+    display: "",
+    width: "",
+    height: "",
+    margin: "",
+    padding: "",
+    gap: "",
+    border_radius: "",
   },
   role: "button",
   name: "Continue",
@@ -135,22 +149,36 @@ function DesignProbe({ scope }: { scope: string }) {
   const { pick } = useDesignSelection({
     scope,
     specificationId: "s1",
-    screen: { path: "screen.html", revision: "r1", viewport: { width: 900, height: 600, name: null }, node: null },
+    screen: {
+      path: "screen.html",
+      revision: "r1",
+      viewport: { width: 900, height: 600, name: null },
+      node: null,
+    },
     controls: designDraft,
     onPicked: vi.fn(),
     onDoubleClick: vi.fn(),
   });
-  return h("button", { onClick: () => pick(designPick) }, "Pick");
+  return h(
+    "button",
+    {
+      onClick: () => {
+        pick(designPick);
+      },
+    },
+    "Pick",
+  );
 }
 
 describe("the panel's selection of the shown specification", () => {
-  let state: DiscussionsState | null = null;
+  const observed = vi.fn<(state: DiscussionsState) => void>();
   function Probe() {
-    state = useDiscussions();
+    observed(useDiscussions());
     return null;
   }
   const current = (): DiscussionsState => {
-    if (state === null) throw new Error("not mounted");
+    const state = observed.mock.lastCall?.[0];
+    if (!state) throw new Error("not mounted");
     return state;
   };
   const run = (action: (discussions: DiscussionsState) => void) => {
@@ -166,7 +194,12 @@ describe("the panel's selection of the shown specification", () => {
       owner: specificationId === null ? null : { Specification: { specification_id: specificationId } },
       openDocument,
       showPanel,
-      children: h(Fragment, null, h(Probe), designScope === undefined ? null : h(DesignProbe, { scope: designScope })),
+      children: h(
+        Fragment,
+        null,
+        h(Probe),
+        designScope === undefined ? null : h(DesignProbe, { scope: designScope }),
+      ),
     });
   const projectPage = (projectId: string) =>
     h(DiscussionsProvider, {
@@ -177,10 +210,13 @@ describe("the panel's selection of the shown specification", () => {
     });
 
   afterEach(() => {
-    state = null;
+    observed.mockClear();
     openDocument.mockClear();
     showPanel.mockClear();
+    stubs.drafts.add.mockClear();
     stubs.drafts.remove.mockClear();
+    vi.mocked(startSideChatDraft).mockReset();
+    vi.mocked(releaseEmptyInlineDraft).mockClear();
     stubs.composers.clear();
     stubs.anchors.reload.mockClear();
     vi.mocked(reattachDiscussionToElement).mockReset();
@@ -192,7 +228,9 @@ describe("the panel's selection of the shown specification", () => {
       const view = mount(provider("s1", "point"));
       try {
         const request = { conversationId: "b1", specificationId: "s1", anchorVersion: 1 };
-        run((discussions) => discussions.beginReattach(request));
+        run((discussions) => {
+          discussions.beginReattach(request);
+        });
         const anchor = current().anchors.anchors.get("b1");
         if (anchor === undefined) throw new Error("No anchor for the test discussion.");
         let finish!: (value: DiscussionAnchor) => void;
@@ -202,13 +240,17 @@ describe("the panel's selection of the shown specification", () => {
         vi.mocked(reattachDiscussionToElement).mockReturnValueOnce(pending);
         await act(async () => {
           click(query(view.container, "button"));
+          await Promise.resolve();
         });
         expect(reattachDiscussionToElement).toHaveBeenCalledOnce();
 
         // A repeated request can name the same discussion and anchor version.
         const replacement = transition === "Point changes" ? null : { ...request };
         view.rerender(provider("s1", replacement === null ? "interact" : undefined));
-        if (replacement !== null) run((discussions) => discussions.beginReattach(replacement));
+        if (replacement !== null)
+          run((discussions) => {
+            discussions.beginReattach(replacement);
+          });
         await act(async () => {
           finish(anchor);
           await pending;
@@ -256,12 +298,16 @@ describe("the panel's selection of the shown specification", () => {
         for (const observer of stubs.replacements) observer(new Set([id]));
       });
     };
-    run((discussions) => discussions.openDraft("first"));
+    run((discussions) => {
+      discussions.openDraft("first");
+    });
     replaced("first");
     expect(current().selectedDraftId).toBeNull();
     expect(current().threadOpen).toBe(false);
 
-    run((discussions) => discussions.openDraft("second"));
+    run((discussions) => {
+      discussions.openDraft("second");
+    });
     replaced("first");
     expect(current().selectedDraftId).toBe("second");
     expect(current().threadOpen).toBe(true);
@@ -304,7 +350,16 @@ describe("the panel's selection of the shown specification", () => {
       viewerContexts: unknown[] = [],
     ) => ({
       projection: { text },
-      draft: { body, attachments, excerpt_replies: excerptReplies, viewer_contexts: viewerContexts },
+      draft: {
+        scope: "Inline",
+        conversation_id: null,
+        title: "",
+        revision: 3,
+        body,
+        attachments,
+        excerpt_replies: excerptReplies,
+        viewer_contexts: viewerContexts,
+      },
       pendingAttachments,
       unsaved: true,
       posting: false,
@@ -330,8 +385,43 @@ describe("the panel's selection of the shown specification", () => {
       discussions.forgetEmptyDraft("pointed");
     });
     expect(stubs.drafts.remove.mock.calls).toEqual([["empty"]]);
+    expect(releaseEmptyInlineDraft).toHaveBeenCalledExactlyOnceWith("empty", 3);
     view.unmount();
   });
+
+  it.each(["back", "switch", "close"])(
+    "releases a blank passage on %s without losing typed drafts",
+    (exit) => {
+      stubs.composers.set("blank", {
+        projection: { text: "" },
+        draft: {
+          scope: "Inline",
+          conversation_id: null,
+          revision: 0,
+          title: "",
+          body: "",
+          attachments: [],
+          excerpt_replies: [],
+          viewer_contexts: [],
+        },
+        pendingAttachments: [],
+        posting: false,
+      });
+      const view = mount(provider("s1"));
+      run((discussions) => {
+        discussions.openDraft("blank");
+      });
+      if (exit === "back") {
+        run((discussions) => {
+          discussions.showList();
+        });
+      } else if (exit === "switch") {
+        view.rerender(provider("s2"));
+      }
+      view.unmount();
+      expect(releaseEmptyInlineDraft).toHaveBeenCalledExactlyOnceWith("blank", 0);
+    },
+  );
 
   it("opens a project discussion on its project page, apart from the specifications' selections", () => {
     const view = mount(provider("s1"));
@@ -387,10 +477,56 @@ describe("the panel's selection of the shown specification", () => {
     view.unmount();
   });
 
+  it.each(["switch", "back", "close", "another chat"])(
+    "releases only the late side chat when interrupted by %s",
+    async (exit) => {
+      const view = mount(provider("s1"));
+      run((discussions) => {
+        discussions.openDiscussion("parent");
+      });
+      const draft = { id: "late", revision: 1, conversation_id: null } as Draft;
+      vi.mocked(startSideChatDraft).mockResolvedValueOnce(draft);
+      const opening = current().startSideChat("parent", "message", "excerpt");
+      if (exit === "switch") view.rerender(provider("s2"));
+      else if (exit === "back") {
+        run((discussions) => {
+          discussions.showList();
+        });
+      } else if (exit === "close") view.unmount();
+      else {
+        run((discussions) => {
+          discussions.showSideChat("parent", "other");
+        });
+      }
+      await act(async () => {
+        await opening;
+      });
+      expect(stubs.drafts.add).not.toHaveBeenCalled();
+      expect(releaseEmptyInlineDraft).toHaveBeenCalledExactlyOnceWith("late", 1);
+      if (exit !== "close") view.unmount();
+    },
+  );
+
+  it("keeps the latest side chat when two starts overlap in a detached thread", async () => {
+    const view = mount(provider("s1"));
+    const earlier = { id: "first", revision: 1, conversation_id: null } as Draft;
+    const latest = { ...earlier, id: "second" };
+    vi.mocked(startSideChatDraft).mockResolvedValueOnce(earlier).mockResolvedValueOnce(latest);
+    await act(async () => {
+      await Promise.all([
+        current().startSideChat("parent", "first-message", "first excerpt"),
+        current().startSideChat("parent", "second-message", "second excerpt"),
+      ]);
+    });
+    expect(stubs.drafts.add).toHaveBeenCalledExactlyOnceWith(latest);
+    expect(releaseEmptyInlineDraft).toHaveBeenCalledExactlyOnceWith("first", 1);
+    view.unmount();
+  });
+
   it("shows a side chat beside its parent opened from elsewhere, and not again after navigating away and back", () => {
-    let sideChat: string | null = null;
+    const sideChat = vi.fn<(id: string | null) => void>();
     function SideChatProbe() {
-      sideChat = useSideChatId("parent");
+      sideChat(useSideChatId("parent"));
       return h(Probe);
     }
     const page = (projectId: string) =>
@@ -403,12 +539,12 @@ describe("the panel's selection of the shown specification", () => {
     });
     view.rerender(page("p1"));
     expect(current().selectedId).toBe("parent");
-    expect(sideChat).toBe("side");
+    expect(sideChat).toHaveBeenLastCalledWith("side");
     // Leaving the project ends the side chat; coming back shows the parent alone (D17).
     view.rerender(page("p2"));
     view.rerender(page("p1"));
     expect(current().selectedId).toBe("parent");
-    expect(sideChat).toBeNull();
+    expect(sideChat).toHaveBeenLastCalledWith(null);
     view.unmount();
   });
 

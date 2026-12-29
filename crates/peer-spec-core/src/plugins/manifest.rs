@@ -43,7 +43,7 @@ const CONTRIBUTION_POINTS: [&str; 5] = [
     "commands",
 ];
 const COMMAND_KEYS: [&str; 3] = ["name", "description", "instructions"];
-const VIEWER_KEYS: [&str; 7] = [
+const VIEWER_KEYS: [&str; 11] = [
     "suffix",
     "entry",
     "requests",
@@ -51,6 +51,10 @@ const VIEWER_KEYS: [&str; 7] = [
     "edits",
     "request_snapshots",
     "reveal_artifacts",
+    "private_state",
+    "import_label",
+    "import_file",
+    "import_entry",
 ];
 /// The most methods a viewer may name in `preview_methods`.
 const PREVIEW_METHOD_LIMIT: usize = 16;
@@ -135,6 +139,18 @@ pub(crate) struct ViewerContribution {
     pub request_snapshots: bool,
     /// Allows the installed program to resolve an artifact id for native file-manager reveal.
     pub reveal_artifacts: bool,
+    /// Device-only state for a live document, distinct from shared extension preferences.
+    pub private_state: bool,
+    /// A user-launched import surface. A normal viewer cannot invoke it.
+    pub importer: Option<ImportContribution>,
+}
+
+/// A project action for one purpose-specific JSON file in a chosen folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ImportContribution {
+    pub entry: String,
+    pub label: String,
+    pub file: String,
 }
 
 /// The `[program]` table: one package-relative program path per system it supports.
@@ -206,6 +222,11 @@ struct RawViewer {
     request_snapshots: bool,
     #[serde(default)]
     reveal_artifacts: bool,
+    #[serde(default)]
+    private_state: bool,
+    import_label: Option<String>,
+    import_file: Option<String>,
+    import_entry: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -334,6 +355,11 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
                 viewer.suffix
             )));
         }
+        if viewer.private_state && (is_program || viewer.request_snapshots) {
+            return Err(invalid(
+                "`private_state` needs a view extension without `request_snapshots`.",
+            ));
+        }
         let preview_methods = require_preview_methods(&viewer)?;
         // Edits are computed by the program, so only a viewer that asks it may make them.
         if viewer.edits && !viewer.requests {
@@ -345,8 +371,16 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
         if viewer.reveal_artifacts && !viewer.requests {
             return Err(invalid("`reveal_artifacts` needs `requests = true`."));
         }
+        let importer = require_import(
+            &viewer.suffix,
+            viewer.import_label,
+            viewer.import_file,
+            viewer.import_entry,
+        )?;
         viewers.push(ViewerContribution {
             suffix: viewer.suffix,
+            importer,
+            private_state: viewer.private_state,
             entry: require_entry(&viewer.entry)?,
             requests: viewer.requests,
             preview_methods,
@@ -354,6 +388,16 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, WorkbenchError> {
             request_snapshots: viewer.request_snapshots,
             reveal_artifacts: viewer.reveal_artifacts,
         });
+    }
+    for import in viewers.iter().filter_map(|viewer| viewer.importer.as_ref()) {
+        if viewers
+            .iter()
+            .any(|viewer| viewer.entry.eq_ignore_ascii_case(&import.entry))
+        {
+            return Err(invalid(
+                "Use a separate import_entry page for the import dialog.",
+            ));
+        }
     }
     let mut validators: Vec<String> = Vec::new();
     for validator in raw.contributes.validators {
@@ -575,6 +619,51 @@ fn require_suffix(suffix: &str) -> Result<(), WorkbenchError> {
         )));
     }
     Ok(())
+}
+
+// An importer may own data like Cards.flashcards.json. A broad .json viewer must never
+// acquire a project action for an existing configuration file such as package.json.
+fn require_import(
+    suffix: &str,
+    label: Option<String>,
+    file: Option<String>,
+    entry: Option<String>,
+) -> Result<Option<ImportContribution>, WorkbenchError> {
+    let (label, file, entry) = match (label, file, entry) {
+        (None, None, None) => return Ok(None),
+        (Some(label), Some(file), Some(entry)) => (
+            require_text("import_label", label, 64)?,
+            file,
+            require_entry(&entry)?,
+        ),
+        _ => {
+            return Err(invalid(
+                "Declare import_label, import_file and import_entry together.",
+            ));
+        }
+    };
+    let tag = suffix
+        .strip_prefix('.')
+        .and_then(|value| value.strip_suffix(".json"));
+    let stem = file.strip_suffix(suffix);
+    if !tag.is_some_and(|tag| {
+        tag.starts_with(|c: char| c.is_ascii_lowercase())
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }) || !stem.is_some_and(|stem| {
+        stem.len() <= 64
+            && stem.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && stem
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }) || crate::creation::reserved_name(&file)
+    {
+        return Err(invalid(
+            "Use a single portable import_file with this viewer's .format.json suffix.",
+        ));
+    }
+    Ok(Some(ImportContribution { label, file, entry }))
 }
 
 fn require_entry(entry: &str) -> Result<String, WorkbenchError> {

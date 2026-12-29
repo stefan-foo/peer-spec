@@ -94,6 +94,16 @@ pub(crate) fn is_joined(
         || checkout::shared_copy(connection, specification_id)?.is_some())
 }
 
+/// A paused replica can still queue messages. Use the current role, which can differ from
+/// the one recorded at admission in the link target.
+pub(super) fn can_post_to_group(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(binding::by_specification(connection, specification_id)?
+        .is_some_and(|binding| binding.state.submits() && binding.role != MemberRole::Viewer))
+}
+
 /// Whether this person may accept or reject proposals of `specification_id` (SPEC-018 REQ-120.3):
 /// always for a specification of this device; for a replica only as an Editor, the one role whose
 /// agent edits reach the host ([`submit_edit`]). The decision commands still revalidate.

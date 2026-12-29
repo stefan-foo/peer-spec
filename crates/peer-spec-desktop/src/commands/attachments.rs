@@ -20,33 +20,14 @@ use serde::Deserialize;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 
-use super::{failure, submit, workbench};
+use super::{failure, split_frame, submit, workbench};
 use crate::content::{attachment_object, read_attachment};
 use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
-/// The longest frame header: a draft identifier, a revision and a file name.
-const MAXIMUM_HEADER_BYTES: usize = 4_096;
 /// Where the copies that "Open" hands to other applications live, under the system's temporary
 /// directory, one folder per attachment digest.
 const OPEN_DIRECTORY: &str = "peer-spec-attachments";
-
-/// Splits a frame into its JSON header and payload.
-fn split_frame<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<(T, &[u8]), WorkbenchError> {
-    let malformed = |reason: &str| WorkbenchError::InvalidInput(format!("The upload {reason}."));
-    let (length, rest) = body
-        .split_first_chunk::<4>()
-        .ok_or_else(|| malformed("has no header"))?;
-    let length = usize::try_from(u32::from_be_bytes(*length))
-        .map_err(|_| malformed("has a header that is too long"))?;
-    if length > MAXIMUM_HEADER_BYTES || length > rest.len() {
-        return Err(malformed("has a header that does not fit"));
-    }
-    let (header, payload) = rest.split_at(length);
-    let header = serde_json::from_slice(header)
-        .map_err(|error| malformed(&format!("has a damaged header ({error})")))?;
-    Ok((header, payload))
-}
 
 /// The JSON header of an upload frame.
 #[derive(Deserialize)]

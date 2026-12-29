@@ -91,7 +91,8 @@ Pass the resulting executable as `-ExtensionInstaller`, the existing `-DataDirec
 normal non-waiting data-directory lock, package validation and replacement behavior. A new usable
 extension starts enabled; a replacement retains its disabled preference. All packages are checked
 before the first install, but the batch is not one transaction. Normal workbench startup recovery
-and migrations can run; the script backs up the database and extension state first.
+and migrations can run. When installing extensions, the script first backs up the database and copies
+`plugins/`, `plugins.json`, `plugin-preferences.json` and `plugin-data/` into the backup when present.
 
 If the app was already upgraded, the tool can install just the requested extensions:
 
@@ -108,11 +109,17 @@ Focused validation: `python scripts/test-install-windows.py` and
 The preflight checks do not execute a live installer; verify actual silent replacement separately
 when no other installer or PeerSpec process is running.
 
+## Backing up extension data
+
+Close PeerSpec before copying its data directory (`~/.peerspec` by default). Keep the database, extension registry, packages, preferences and `plugin-data/` together. Back up your project folders separately. They contain imported documents, while private extension records and local file copies live in `plugin-data/`. Protect backups as you would the originals.
+
+Updating an extension preserves its [private document data](extensions.md#private-document-data). Uninstalling the extension moves that data into a separate `.removed-…` folder inside `plugin-data/`. A fresh installation with the same ID cannot read the old data automatically.
+
 ## Uninstall
 
 Open Windows **Settings → Apps → Installed apps**, find **PeerSpec** and choose **Uninstall**, or run `uninstall.exe` in the installation folder (`/S` runs it silently). It needs no administrator rights and removes the program files, the Start menu shortcut and the installer's registry entries.
 
-Your data directory, `~/.peerspec` by default, is never touched by installing, updating or uninstalling. The uninstaller's **Delete the application data** checkbox is unchecked by default and, when checked, removes only `%APPDATA%\local.peerspec.desktop` and `%LOCALAPPDATA%\local.peerspec.desktop` (the web engine's profile) plus the installer's own registry keys. To delete your specifications' history and settings, delete `~/.peerspec` yourself.
+Your data directory, `~/.peerspec` by default, is never touched by installing, updating or uninstalling. The uninstaller's **Delete the application data** checkbox is unchecked by default and, when checked, removes only `%APPDATA%\local.peerspec.desktop` and `%LOCALAPPDATA%\local.peerspec.desktop` (the web engine's profile) plus the installer's own registry keys. Deleting the PeerSpec data directory yourself also deletes history, settings, private extension records and saved local copies.
 
 ## Building
 

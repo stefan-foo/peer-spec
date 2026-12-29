@@ -2,8 +2,8 @@
 //! current attachment. Native callers supply observed revision/range, never trusted bytes.
 use crate::anchors::{AnchorKind, AnchorResolution, SourceAnchor, Utf16Range};
 use crate::conversations::{
-    Draft, TransientDraft, TransientInlineAnchor, required_draft, start_transient_discussion,
-    valid_id,
+    DiscussionVisibility, Draft, TransientDraft, TransientInlineAnchor, required_draft,
+    start_transient_discussion, valid_id,
 };
 use crate::{Cancellation, Workbench, WorkbenchError, files};
 use rusqlite::OptionalExtension;
@@ -197,6 +197,8 @@ impl Workbench {
             DraftPurpose::ViewerComposer(request) => Some(request),
             DraftPurpose::Composer | DraftPurpose::Submission => None,
         };
+        let owner_only = viewer.is_some_and(|request| request.owner_only);
+        let reviewed_body = viewer.and_then(|request| request.reviewed_body.as_deref());
         valid_id(draft_id)?;
         {
             let state = self.writer()?;
@@ -240,24 +242,40 @@ impl Workbench {
                     ));
                 }
                 if let Some(viewer) = viewer {
-                    let expected = crate::plugins::ask_context::ViewerRequestContext::for_anchor(
-                        &viewer.plugin_id,
-                        &anchor,
-                        &viewer.context,
-                    )?;
+                    let expected = viewer.context_for_anchor(&anchor)?;
                     if crate::plugins::ask_context::original_draft_context(
                         &state.store.connection,
                         draft_id,
-                    )?
-                    .as_ref()
-                        != Some(&expected)
+                    )? != expected
                     {
                         return Err(WorkbenchError::Conflict(
                             "This draft identity has different original viewer context.".into(),
                         ));
                     }
                 }
-                return required_draft(&state.store.connection, draft_id);
+                let draft = required_draft(&state.store.connection, draft_id)?;
+                if owner_only && draft.visibility != DiscussionVisibility::OnlyMe {
+                    return Err(WorkbenchError::Conflict(
+                        "This draft is visible to everyone. Start a new private draft.".into(),
+                    ));
+                }
+                if let Some(body) = reviewed_body {
+                    // A retry returns later human edits but must name the initial approved text.
+                    let matches_original: bool = state.store.connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM draft_versions
+                         WHERE draft_id=?1 AND revision=1 AND body=?2)",
+                        rusqlite::params![draft_id, body],
+                        |row| row.get(0),
+                    )?;
+                    if !matches_original
+                        || (!owner_only && draft.visibility != DiscussionVisibility::Everyone)
+                    {
+                        return Err(WorkbenchError::Conflict(
+                            "The original reviewed message or its audience changed.".into(),
+                        ));
+                    }
+                }
+                return Ok(draft);
             }
             if let Some(existing) = state.transient_drafts.get(draft_id) {
                 let Some(inline) = &existing.inline else {
@@ -303,16 +321,11 @@ impl Workbench {
             .require_revision(expected_revision)
             .map_err(crate::anchor_error)?;
         let anchor = selected.capture(&snapshot).map_err(crate::anchor_error)?;
-        let viewer_context = viewer
-            .map(|viewer| {
-                crate::plugins::ask_context::ViewerRequestContext::for_anchor(
-                    &viewer.plugin_id,
-                    &anchor,
-                    &viewer.context,
-                )
-            })
-            .transpose()?;
-        if viewer_context.is_some() {
+        let viewer_context = match viewer {
+            Some(request) => request.context_for_anchor(&anchor)?,
+            None => None,
+        };
+        if viewer.is_some() {
             // The object is installed before the writer; draft, anchor and context publish together.
             self.core
                 .objects()
@@ -344,7 +357,11 @@ impl Workbench {
         let mut draft = Draft {
             composer_preferences: crate::conversations::ComposerPreferences::default(),
             scope: crate::conversations::DiscussionScope::Inline,
-            visibility: crate::conversations::DiscussionVisibility::Everyone,
+            visibility: if owner_only {
+                DiscussionVisibility::OnlyMe
+            } else {
+                DiscussionVisibility::Everyone
+            },
             id: draft_id.to_owned(),
             specification_id: Some(specification_id.to_owned()),
             project_id: None,
@@ -359,7 +376,16 @@ impl Workbench {
         };
         draft.composer_preferences = self.new_draft_preferences(&state.store.connection, &draft)?;
         if viewer.is_some() {
-            draft.composer_preferences.to = crate::conversations::ComposerRecipient::OwnAgent;
+            draft.composer_preferences.to = if viewer_context.is_some() {
+                crate::conversations::ComposerRecipient::OwnAgent
+            } else {
+                if !self.can_start_group_draft(&state.store.connection, specification_id)? {
+                    return Err(WorkbenchError::Conflict(
+                        "You cannot post to this group now. Review the audience again.".into(),
+                    ));
+                }
+                crate::conversations::ComposerRecipient::Chat
+            };
         }
         // A composer left without text stays live; those on one revision share its bytes.
         let source = state
@@ -376,12 +402,13 @@ impl Workbench {
             durable_revision: None,
             inline: Some(TransientInlineAnchor { anchor, source }),
         };
-        if let Some(context) = viewer_context {
+        if viewer.is_some() {
             return crate::conversations::publish_viewer_draft(
                 &mut state,
                 &transient,
                 Some(expected_revision),
-                &context,
+                viewer_context.as_ref(),
+                reviewed_body,
             );
         }
         start_transient_discussion(

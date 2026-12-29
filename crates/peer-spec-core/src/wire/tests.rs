@@ -855,6 +855,8 @@ fn extension_types_have_a_pinned_shape() {
     );
     pinned(
         crate::PluginPackagePreview {
+            private_state: true,
+            import_actions: vec!["Import cards".into()],
             id: "hello-viewer".into(),
             name: "Hello viewer".into(),
             version: "1.0.0".into(),
@@ -870,7 +872,7 @@ fn extension_types_have_a_pinned_shape() {
         json!({"id": "hello-viewer", "name": "Hello viewer", "version": "1.0.0",
             "publisher": "PeerSpec examples", "description": null, "viewers": [".demo.yaml"],
             "program": true, "agent_tools": true, "validators": [".demo.yaml"],
-            "checksum": "c", "installed_version": null}),
+            "checksum": "c", "installed_version": null, "private_state": true, "import_actions": ["Import cards"]}),
     );
     pinned(
         crate::InstalledPlugin {
@@ -896,15 +898,18 @@ fn extension_types_have_a_pinned_shape() {
     pinned(
         crate::PluginViewer {
             plugin_id: "hello-viewer".into(),
+            checksum: "installed".into(),
+            private_installation: Some("2".into()),
             plugin_name: "Hello viewer".into(),
             entry: "viewer.html".into(),
             requests: true,
             edits: true,
             request_snapshots: true,
             reveal_artifacts: true,
+            private_state: true,
         },
-        json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "entry": "viewer.html",
-            "requests": true, "edits": true, "request_snapshots": true, "reveal_artifacts": true}),
+        json!({"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "checksum": "installed", "private_installation": "2", "entry": "viewer.html",
+            "requests": true, "edits": true, "request_snapshots": true, "reveal_artifacts": true, "private_state": true}),
     );
     pinned(
         crate::DocumentEntry {
@@ -914,18 +919,21 @@ fn extension_types_have_a_pinned_shape() {
             size: 10,
             viewer: Some(crate::PluginViewer {
                 plugin_id: "hello-viewer".into(),
+                checksum: "installed".into(),
+                private_installation: None,
                 plugin_name: "Hello viewer".into(),
                 entry: "viewer.html".into(),
                 requests: false,
                 edits: false,
                 request_snapshots: false,
                 reveal_artifacts: false,
+                private_state: false,
             }),
         },
         json!({"relative_path": "cards/card.hello.json", "title": "card.hello.json",
             "kind": "SourceText", "size": 10,
-            "viewer": {"plugin_id": "hello-viewer", "plugin_name": "Hello viewer",
-                "entry": "viewer.html", "requests": false, "edits": false, "request_snapshots": false, "reveal_artifacts": false}}),
+            "viewer": {"plugin_id": "hello-viewer", "plugin_name": "Hello viewer", "checksum": "installed", "private_installation": null,
+                "entry": "viewer.html", "requests": false, "edits": false, "request_snapshots": false, "reveal_artifacts": false, "private_state": false}}),
     );
     pinned(
         crate::DocumentEntry {

@@ -231,6 +231,62 @@ impl Workbench {
         Ok(result)
     }
 
+    /// Releases an abandoned empty passage or side chat. A window can close while a save is
+    /// in flight, so it cannot authorize discarding a newer revision or any durable contents.
+    pub fn release_empty_inline_draft(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+    ) -> Result<(), WorkbenchError> {
+        super::valid_id(draft_id)?;
+        let token = {
+            let state = self.writer()?;
+            let Some(live) = state.transient_drafts.get(draft_id) else {
+                return Ok(());
+            };
+            let draft = &live.draft;
+            if live.durable_revision.is_some()
+                || draft.revision != expected_revision
+                || draft.conversation_id.is_some()
+                || (draft.scope != super::DiscussionScope::Inline
+                    && draft.side_chat_parent.is_none())
+                || !draft.title.trim().is_empty()
+                || !draft.body.trim().is_empty()
+                || !draft.attachments.is_empty()
+                || !draft.excerpt_replies.is_empty()
+                || !draft.viewer_contexts.is_empty()
+            {
+                return Ok(());
+            }
+            transient_draft_preview(draft)?.revision_token
+        };
+        // Recheck the token under the deletion transaction and retire this exact UUID.
+        self.delete_draft(draft_id, &token)
+    }
+
+    /// Discard a passage or side chat only after its owner confirms the displayed version.
+    /// The deletion token also catches a save or post that races the confirmation.
+    pub fn discard_inline_draft(
+        &self,
+        draft_id: &str,
+        expected_revision: i64,
+    ) -> Result<(), WorkbenchError> {
+        super::valid_id(draft_id)?;
+        let draft = self.read_draft(draft_id)?;
+        if draft.conversation_id.is_some()
+            || (draft.scope != super::DiscussionScope::Inline && draft.side_chat_parent.is_none())
+        {
+            return Err(conflict(
+                "Only an unposted passage or side chat can be discarded here.",
+            ));
+        }
+        let preview = self.preview_draft_deletion(draft_id)?;
+        if draft.revision != expected_revision || preview.revision != expected_revision {
+            return Err(super::stale_draft());
+        }
+        self.delete_draft(draft_id, &preview.revision_token)
+    }
+
     /// Deletes one unposted draft and its local anchor association, retaining its retired UUID.
     pub fn delete_draft(
         &self,
@@ -265,8 +321,7 @@ impl Workbench {
                 params![draft_id, expected_revision_token],
             )?;
             transaction.commit()?;
-            state.transient_drafts.remove(draft_id);
-            return Ok(());
+            return publish_draft_replacement(&mut state, vec![draft_id.to_owned()]);
         }
         let preview = draft_preview(&transaction, draft_id)?;
         require_token(&preview.revision_token, expected_revision_token)?;
@@ -276,7 +331,7 @@ impl Workbench {
         )?;
         delete_unposted_rows(&transaction, draft_id)?;
         transaction.commit()?;
-        Ok(())
+        publish_draft_replacement(&mut state, vec![draft_id.to_owned()])
     }
 
     /// Discards the unposted draft `draft_id` that a refused submission the core prepared itself
@@ -314,28 +369,62 @@ pub(crate) fn replace_specification_drafts(
     live: &std::collections::HashMap<String, TransientDraft>,
     specification_id: &str,
 ) -> Result<Vec<String>, WorkbenchError> {
-    let mut query = connection.prepare(
-        "SELECT d.id FROM drafts d WHERE d.specification_id=?1 AND d.conversation_id IS NULL
-           AND (d.scope='inline' OR EXISTS(SELECT 1 FROM draft_side_chats WHERE draft_id=d.id))",
-    )?;
-    let mut replaced = query
-        .query_map([specification_id], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut replaced = saved_specification_drafts(connection, specification_id)?;
     for id in &replaced {
         retire_replaced_draft(connection, id)?;
         delete_unposted_rows(connection, id)?;
     }
-    for (id, draft) in live {
-        if draft.draft.conversation_id.is_none()
-            && (draft.draft.scope == super::DiscussionScope::Inline
-                || draft.draft.side_chat_parent.is_some())
-            && draft.draft.specification_id.as_deref() == Some(specification_id)
-            && retire_replaced_draft(connection, id)?
-        {
+    for id in live_specification_drafts(live, specification_id) {
+        if retire_replaced_draft(connection, id)? {
             replaced.push(id.clone());
         }
     }
     Ok(replaced)
+}
+
+/// Check the same composers replacement would retire. A live composer in another window
+/// may contain unsaved input even though the core has not received its first keystroke.
+pub(super) fn require_free_inline_composer(
+    connection: &Connection,
+    live: &std::collections::HashMap<String, TransientDraft>,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    if live_specification_drafts(live, specification_id)
+        .next()
+        .is_some()
+        || !saved_specification_drafts(connection, specification_id)?.is_empty()
+    {
+        return Err(conflict(
+            "Finish or discard the existing passage or side chat draft in this specification first.",
+        ));
+    }
+    Ok(())
+}
+
+fn saved_specification_drafts(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<Vec<String>, WorkbenchError> {
+    let mut query = connection.prepare(
+        "SELECT d.id FROM drafts d WHERE d.specification_id=?1 AND d.conversation_id IS NULL
+           AND (d.scope='inline' OR EXISTS(SELECT 1 FROM draft_side_chats WHERE draft_id=d.id))",
+    )?;
+    Ok(query
+        .query_map([specification_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn live_specification_drafts<'a>(
+    live: &'a std::collections::HashMap<String, TransientDraft>,
+    specification_id: &'a str,
+) -> impl Iterator<Item = &'a String> {
+    live.iter().filter_map(move |(id, entry)| {
+        let draft = &entry.draft;
+        (draft.conversation_id.is_none()
+            && (draft.scope == super::DiscussionScope::Inline || draft.side_chat_parent.is_some())
+            && draft.specification_id.as_deref() == Some(specification_id))
+        .then_some(id)
+    })
 }
 
 fn retire_replaced_draft(connection: &Connection, id: &str) -> Result<bool, WorkbenchError> {

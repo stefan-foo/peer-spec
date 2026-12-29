@@ -17,7 +17,7 @@ name = "design"
 description = "Design a flow"
 instructions = "Inspect the requested model and validate changes."
 `;
-const validate = (text) => validateManifest(parseManifest(text), ["viewer.html"]);
+const validate = (text) => validateManifest(parseManifest(text), ["viewer.html", "import.html"]);
 
 test("view-only extension commands retain explicit workflows and old manifests remain valid", () => {
   assert.deepEqual(validate(viewer).commands, []);
@@ -71,4 +71,21 @@ test("preview methods are read as a one-line array of valid, distinct request me
     () => validateProgram(program.replace('entry = "viewer.html"\n', 'entry = "viewer.html"\npreview_methods = ["analyze"]\n')),
     /needs requests = true/,
   );
+});
+
+test("project importers can only address their own portable JSON file", () => {
+  const manifest = viewer.replace(".demo.yaml", ".card.json") +
+    'private_state = true\nimport_label = "Import cards"\nimport_file = "Index.card.json"\nimport_entry = "import.html"\n';
+  assert.doesNotThrow(() => validate(manifest));
+  assert.throws(() => validate(manifest + "request_snapshots = true\n"), /private_state/);
+  assert.throws(() => validateProgram(program.replace("[program]", "private_state = true\n[program]")), /private_state/);
+  for (const entry of ["viewer.html", "../other.html", "unknown.html"]) {
+    assert.throws(() => validate(manifest.replace("import.html", entry)), /import_entry/);
+  }
+  for (const file of ["../x.card.json", "NUL.card.json", "one/two.card.json", "package.json", ".card.json"]) {
+    assert.throws(() => validate(manifest.replace("Index.card.json", file)), /import_file/);
+  }
+  assert.throws(() => validate(manifest.replaceAll(".card.json", ".json")), /import_file/);
+  assert.throws(() => validate(manifest.replace('import_label = "Import cards"', "")), /import_label/);
+  assert.throws(() => validate(manifest.replace("private_state = true", 'private_state = "yes"')), /private_state/);
 });

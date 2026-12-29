@@ -1,14 +1,87 @@
 import { useCallback, useState } from "react";
 
-import { InlineNotice } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, ModalDialog } from "../../components";
 import type { Draft } from "../../generated/bindings";
+import { discardInlineDraft } from "../../ipc/composer";
+import { describeFailure } from "../../ipc/host";
 import { Composer } from "../composer/Composer";
+import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 import { PassageHeader, SourceEvidence, type SideChatOfThread, sideChatChrome } from "./DiscussionThread";
 import { SideChatExcerpt } from "./SideChatExcerpt";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { useThreadColumnStyle } from "./useThreadColumnStyle";
+
+/** A retained passage or side chat occupies the single inline slot across windows.
+ * Back leaves that work intact. Discard requires confirmation of the displayed revision. */
+function DiscardDraft({ draft }: { draft: Draft }) {
+  const session = useComposerSession(draft);
+  const state = useComposerSnapshot(session);
+  const [revision, setRevision] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const blocked =
+    !state.loaded ||
+    state.draft.conversation_id !== null ||
+    state.posting ||
+    state.submissionPending ||
+    state.unsaved ||
+    state.saveFailure !== null ||
+    state.pendingAttachments.length > 0 ||
+    state.refinement.kind === "running";
+  const changed = revision !== null && revision !== state.draft.revision;
+  const close = () => {
+    setRevision(null);
+    setFailure(null);
+    setBusy(false);
+  };
+  const confirm = () => {
+    if (busy || blocked || changed || revision === null || session.getSnapshot() !== state) return;
+    setBusy(true);
+    discardInlineDraft(draft.id, revision).then(close, (error: unknown) => {
+      setFailure(describeFailure(error));
+      setBusy(false);
+    });
+  };
+
+  return (
+    <>
+      <IconButton
+        variant="borderless"
+        size="small"
+        label="Discard draft"
+        icon={<Icon name="delete" />}
+        disabled={blocked || busy}
+        onClick={() => {
+          setRevision(state.draft.revision);
+        }}
+      />
+      {revision !== null && (
+        <ModalDialog title="Discard draft?" onCancel={close} busy={busy}>
+          <div className="dialog-form">
+            <p className="dialog-note">
+              This removes the unsent message, its attachments and any saved context from all windows.
+            </p>
+            {changed ? (
+              <InlineNotice>The draft changed. Review it again before discarding.</InlineNotice>
+            ) : failure !== null ? (
+              <InlineNotice>{failure}</InlineNotice>
+            ) : null}
+            <div className="dialog-actions">
+              <Button autoFocus disabled={busy} onClick={close}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={busy || blocked || changed} onClick={confirm}>
+                Discard
+              </Button>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+    </>
+  );
+}
 
 /**
  * A discussion that has no message yet, shown in the Discussions panel: its composer, and for an
@@ -61,6 +134,7 @@ export function UnpostedDiscussion({
       <ThreadBar
         panel={panel}
         sideChat={sideChatParts.bar}
+        actions={inline || parent !== null ? <DiscardDraft key={draft.id} draft={draft} /> : null}
         title={<h2 className="discussion-title">New discussion</h2>}
       />
       {showsExcerpt && <SideChatExcerpt parent={parent} onReveal={sideChat?.onRevealInParent} />}

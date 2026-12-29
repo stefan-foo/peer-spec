@@ -101,6 +101,25 @@ fn failure(error: WorkbenchError) -> WorkbenchFailure {
     WorkbenchFailure::from(&error)
 }
 
+/// Raw IPC uploads use a big-endian u32 header length, bounded UTF-8 JSON header,
+/// and untouched payload. The caller selects its exact header type and payload limits.
+fn split_frame<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<(T, &[u8]), WorkbenchError> {
+    const MAXIMUM_HEADER_BYTES: usize = 4_096;
+    let malformed = |reason: &str| WorkbenchError::InvalidInput(format!("The upload {reason}."));
+    let (length, rest) = body
+        .split_first_chunk::<4>()
+        .ok_or_else(|| malformed("has no header"))?;
+    let length = usize::try_from(u32::from_be_bytes(*length))
+        .map_err(|_| malformed("has a header that is too long"))?;
+    if length > MAXIMUM_HEADER_BYTES || length > rest.len() {
+        return Err(malformed("has a header that does not fit"));
+    }
+    let (header, payload) = rest.split_at(length);
+    let header = serde_json::from_slice(header)
+        .map_err(|error| malformed(&format!("has a damaged header ({error})")))?;
+    Ok((header, payload))
+}
+
 /// Runs `job` on `lane` with the core's admission budget and maps its error.
 async fn submit<T, F>(lane: Lane, job: F) -> Result<T, WorkbenchFailure>
 where

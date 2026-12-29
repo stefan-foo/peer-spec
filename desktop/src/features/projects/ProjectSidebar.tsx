@@ -1,4 +1,13 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
@@ -17,6 +26,7 @@ import type {
   AddProjectResult,
   CatalogSnapshot,
   DocumentEntry,
+  PluginImporter,
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
@@ -52,6 +62,7 @@ import { CatalogTree } from "./CatalogTree";
 import { catalogSortFrom, projectSortOptions, specificationSortOptions } from "./catalogSort";
 import { locateSpecification } from "./locateSpecification";
 import { NewSpecificationDialog } from "./NewSpecificationDialog";
+import { currentImportProject, PluginImportDialog, usePluginImporters } from "./PluginImportDialog";
 import { stepGap } from "./projectReorder";
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
@@ -79,14 +90,14 @@ export type SelectedEntry =
   | { kind: "project"; project: ProjectRow }
   // `project` is the specification's project, or `null` for an opened (standalone) specification;
   // `document` is the selected document of the specification, when one is selected.
-  | {
+  | ({
       kind: "specification";
       specification: SpecificationRow;
       project: ProjectRow | null;
     } & (
       | { document: DocumentEntry; documents: readonly DocumentEntry[] }
       | { document?: undefined; documents?: undefined }
-    );
+    ));
 
 const addProjectShortcut = commandShortcutLabel("add_project");
 const searchShortcut = commandShortcutLabel("search_projects");
@@ -134,6 +145,7 @@ type OpenDialog =
   | { kind: "archive" }
   | { kind: "locations"; project: ProjectRow }
   | { kind: "new_specification"; projectId: string }
+  | { kind: "import"; projectId: string; importer: PluginImporter; initialId: string | null }
   | { kind: "visibility"; project: ProjectRow }
   | null;
 
@@ -194,6 +206,7 @@ export function ProjectSidebar({
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
   const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog>(null);
+  const importers = usePluginImporters(setFailure);
   const [menuOpen, setMenuOpen] = useState(false);
   // What the navigator lists: the projects (the default) or also each specification's files. A
   // choice for this window, not saved, like which specifications are expanded in the Files view.
@@ -216,6 +229,14 @@ export function ProjectSidebar({
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
+  const importProject =
+    dialog?.kind === "import"
+      ? currentImportProject(presentation?.projects ?? [], importers, dialog.projectId, dialog.importer)
+      : undefined;
+  if (dialog?.kind === "import" && importProject === undefined) {
+    setDialog(null);
+    setFailure("The project or extension changed. Reopen the import dialog to continue.");
+  }
   // A specification that becomes selected, from the tree or from a link, the title bar or the
   // restored window, shows its project when the person collapsed it (adjusted while rendering, so
   // no frame shows the selection hidden). The saved collapsed set is not touched.
@@ -366,24 +387,31 @@ export function ProjectSidebar({
     selectedProject === undefined ? undefined : repositories.entries.get(selectedProject.id);
   const unfilteredProjects = catalog.presentationFiltered ? undefined : presentation?.projects;
   const currentRepositoryProject = unfilteredProjects?.find((project) => project.id === repositoryProjectId);
-  const repositoryProject = currentRepositoryProject ?? heldRepositoryProject ?? undefined;
-  const canOpenSelectedRepository = ready && selectedProject !== undefined && selectedRepository?.snapshot !== null;
+  // A filtered list cannot tell us that a project was removed. A full refresh can.
+  const repositoryProject =
+    unfilteredProjects === undefined ? (heldRepositoryProject ?? undefined) : currentRepositoryProject;
+  const removed = heldRepositoryProject !== null && repositoryProject === undefined;
+  if (
+    heldRepositoryProject !== null &&
+    repositoryProject !== heldRepositoryProject &&
+    (!removed || !repositoryDock.visible)
+  ) {
+    setHeldRepositoryProject(repositoryProject ?? null);
+  }
+  const canOpenSelectedRepository =
+    ready && selectedProject !== undefined && selectedRepository?.snapshot !== null;
   const gitAvailable = canOpenSelectedRepository || repositoryProject !== undefined;
   const { reportAvailable, close: closeDock, toggle: toggleDock } = repositoryDock;
-  useEffect(() => { reportAvailable(gitAvailable); }, [reportAvailable, gitAvailable]);
+  useEffect(() => {
+    reportAvailable(gitAvailable);
+  }, [reportAvailable, gitAvailable]);
   const closeRepository = () => {
     setHeldRepositoryProject(null);
     closeDock();
   };
   useEffect(() => {
-    if (unfilteredProjects === undefined || heldRepositoryProject === null) return;
-    if (currentRepositoryProject === undefined) {
-      setHeldRepositoryProject(null);
-      closeDock();
-    } else if (currentRepositoryProject !== heldRepositoryProject) {
-      setHeldRepositoryProject(currentRepositoryProject);
-    }
-  }, [closeDock, unfilteredProjects, heldRepositoryProject, currentRepositoryProject]);
+    if (removed) closeDock();
+  }, [closeDock, removed]);
   const { refresh: refreshRepository } = repositories;
   const refreshOpenRepository = useCallback(() => {
     if (repositoryProjectId !== undefined) refreshRepository(repositoryProjectId);
@@ -407,14 +435,14 @@ export function ProjectSidebar({
     if (project !== undefined) showRepository(project);
   };
   const toggleRepository = () => {
-    if (repositoryDock.visible && (!canOpenSelectedRepository || selectedProject.id === repositoryProjectId)) {
+    if (
+      repositoryDock.visible &&
+      (!canOpenSelectedRepository || selectedProject.id === repositoryProjectId)
+    ) {
       repositoryPanel.current?.requestClose();
     } else openSelectedRepository();
   };
-  useEffect(() => {
-    toggleDock.current = toggleRepository;
-    return () => { toggleDock.current = null; };
-  }, [toggleDock, toggleRepository]);
+  useImperativeHandle(toggleDock, () => toggleRepository);
 
   const setBusy = (projectId: string, busy: boolean) => {
     setBusyProjects((current) => toggled(current, projectId, busy));
@@ -521,6 +549,35 @@ export function ProjectSidebar({
     }
   };
 
+  const importActions = (project: ProjectRow): MenuItemAction[] => {
+    if (project.trust !== "Trusted" || project.roots.length === 0) return [];
+    const active = activeSpecification === null ? undefined : specificationFiles.get(activeSpecification);
+    return importers.map((importer) => ({
+      id: `import:${importer.plugin_id}:${importer.file}`,
+      label: `${importer.label}…`,
+      description: importer.plugin_name,
+      disabled: busyProjects.has(project.id),
+      onSelect: () => {
+        const selected =
+          project.id === selectedProject?.id &&
+          active?.kind === "loaded" &&
+          active.entries.some(
+            (entry) =>
+              entry.relative_path === importer.file &&
+              entry.viewer?.plugin_id === importer.plugin_id &&
+              entry.viewer.checksum === importer.checksum &&
+              entry.viewer.private_installation === importer.private_installation,
+          );
+        setDialog({
+          kind: "import",
+          projectId: project.id,
+          importer,
+          initialId: selected ? activeSpecification : null,
+        });
+      },
+    }));
+  };
+
   /** A project header's ⋯ menu (REQ-087.4); Refresh and the order stay in the Projects menu. */
   const projectActions = (project: ProjectRow): MenuAction[] => {
     const busy = busyProjects.has(project.id);
@@ -532,6 +589,7 @@ export function ProjectSidebar({
           setDialog({ kind: "new_specification", projectId: project.id });
         },
       },
+      ...importActions(project),
       {
         label: "Open project page",
         onSelect: () => {
@@ -727,6 +785,7 @@ export function ProjectSidebar({
       disabled: !canStartCreation,
       onSelect: startCreation,
     },
+    ...(selectedProject === undefined ? [] : importActions(selectedProject)),
     ...(selectedProjectRow === undefined
       ? []
       : [
@@ -1197,6 +1256,26 @@ export function ProjectSidebar({
           }}
         />
       )}
+      {dialog?.kind === "import" && importProject !== undefined && (
+        <PluginImportDialog
+          project={importProject}
+          importer={dialog.importer}
+          initialId={dialog.initialId}
+          onClose={() => {
+            setDialog(null);
+          }}
+          onImported={(specification) => {
+            setDialog(null);
+            setProjectExpanded(dialog.projectId, true);
+            catalog.reload();
+            onSelectionChange({
+              kind: "document",
+              specificationId: specification.id,
+              path: dialog.importer.file,
+            });
+          }}
+        />
+      )}
       {dialog?.kind === "new_specification" && presentation !== null && (
         <NewSpecificationDialog
           projects={presentation.projects.filter((project) => project.roots.length > 0)}
@@ -1227,29 +1306,31 @@ export function ProjectSidebar({
           }}
         />
       )}
-      {repositoryProject !== undefined && repositoryDock.host !== null && createPortal(
-        <RepositoryPanel
-          key={repositoryProject.id}
-          ref={repositoryPanel}
-          focusReturn={repositoryButton}
-          visible={repositoryDock.visible}
-          moveControl={repositoryDock.moveControl}
-          project={repositoryProject}
-          entry={
-            repositories.entries.get(repositoryProject.id) ?? {
-              snapshot: undefined,
-              loading: false,
-              failure: null,
+      {repositoryProject !== undefined &&
+        repositoryDock.host !== null &&
+        createPortal(
+          <RepositoryPanel
+            key={repositoryProject.id}
+            ref={repositoryPanel}
+            focusReturn={repositoryButton}
+            visible={repositoryDock.visible}
+            moveControl={repositoryDock.moveControl}
+            project={repositoryProject}
+            entry={
+              repositories.entries.get(repositoryProject.id) ?? {
+                snapshot: undefined,
+                loading: false,
+                failure: null,
+              }
             }
-          }
-          onRefresh={refreshOpenRepository}
-          onCatalogChanged={catalog.reload}
-          onWorktreeOpened={worktreeOpened}
-          onWorktreeDeleted={worktreeDeleted}
-          onClose={closeRepository}
-        />,
-        repositoryDock.host,
-      )}
+            onRefresh={refreshOpenRepository}
+            onCatalogChanged={catalog.reload}
+            onWorktreeOpened={worktreeOpened}
+            onWorktreeDeleted={worktreeDeleted}
+            onClose={closeRepository}
+          />,
+          repositoryDock.host,
+        )}
       {dialog?.kind === "archive" && presentation !== null && (
         <SpecificationArchiveDialog
           archived={presentation.archived}

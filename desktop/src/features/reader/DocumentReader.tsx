@@ -13,8 +13,8 @@ import type {
   DiscussionAnchor,
   DocumentEntry,
   DocumentSnapshot,
-  DocumentSelection,
   Draft,
+  DocumentSelection,
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
@@ -24,6 +24,7 @@ import { effectiveDiagramRepairDefaults } from "../../ipc/agentSettings";
 import {
   passageReference,
   readDraftAnchor,
+  releaseEmptyInlineDraft,
   saveComposerPreferences,
   specificationOwner,
   startInlineDiscussionDraft,
@@ -67,7 +68,13 @@ import { useReaderControls } from "./ReaderControls";
 import { LazySourceView } from "./LazySourceView";
 import { NativeAppActions } from "./NativeAppActions";
 import { PluginViewerFrame } from "./PluginViewerFrame";
-import { type ViewerConversation, type ViewerDecisionRequest, viewerAgentAsks } from "./pluginViewerMessages";
+import { useViewerReview } from "./useViewerReview";
+import {
+  type ViewerConversation,
+  type ViewerDecisionRequest,
+  type ViewerDraft,
+  viewerAgentAsks,
+} from "./pluginViewerMessages";
 import { useViewerFullScreen } from "./ViewerFullScreen";
 import { decideViewerAsk, useViewerAsks } from "./viewerAsks";
 import { UnsupportedFileView } from "./UnsupportedFileView";
@@ -90,7 +97,11 @@ type Opened =
 function sameReading(shown: Opened, read: Opened): boolean {
   switch (shown.kind) {
     case "text":
-      return read.kind === "text" && read.snapshot.revision === shown.snapshot.revision;
+      return (
+        read.kind === "text" &&
+        read.snapshot.revision === shown.snapshot.revision &&
+        JSON.stringify(read.snapshot.viewer) === JSON.stringify(shown.snapshot.viewer)
+      );
     case "image":
       return read.kind === "image" && read.markup === shown.markup;
     case "failed":
@@ -521,11 +532,34 @@ export function DocumentReader({
   );
   // The floating composer of a target the person pointed at (REQ-090.4): its unposted discussion
   // and where the target is. The Discussions panel shows that discussion once it is posted.
+  const viewerSelectionGeneration = useRef(0);
   const [pointedDraft, setPointedDraft] = useState<{
+    path: string;
+    revision: string;
     draftId: string;
     rect: TargetRect;
     kind: CommentTargetKind;
   } | null>(null);
+  if (pointedDraft && (pointedDraft.path !== path || pointedDraft.revision !== shownRevision)) {
+    setPointedDraft(null);
+  }
+  // A floating comment can disappear on navigation without an explicit Cancel.
+  const forgetPointed = useRef(forgetEmptyDraft);
+  useEffect(() => {
+    forgetPointed.current = forgetEmptyDraft;
+  }, [forgetEmptyDraft]);
+  useEffect(() => {
+    if (!pointedDraft) return;
+    const forget = forgetPointed.current;
+    const release = () => {
+      forget(pointedDraft.draftId);
+    };
+    window.addEventListener("pagehide", release);
+    return () => {
+      window.removeEventListener("pagehide", release);
+      release();
+    };
+  }, [pointedDraft]);
   // The reader's text selection, with the reading it was made in: another reading has none.
   const [selection, setSelection] = useState<{
     path: string;
@@ -549,8 +583,11 @@ export function DocumentReader({
       if (shownRevision === null) return;
       setSelection(null);
       const draftId = crypto.randomUUID();
+      const generation = viewerSelectionGeneration.current;
+      const isCurrent = () => viewerSelectionGeneration.current === generation;
       const start = async () => {
         const range = await resolveRenderedSelection(specification.id, path, shownRevision, target.selection);
+        if (!isCurrent()) return;
         const draft = await startInlineDiscussionDraft(
           specification.id,
           draftId,
@@ -560,11 +597,8 @@ export function DocumentReader({
           target.diagramPlace,
         );
         const preferences = { ...draft.composer_preferences, to: { kind: target.mode } as const };
-        if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
-          await saveComposerPreferences(draft.id, preferences);
-        }
-        const anchor = await readDraftAnchor(draft.id);
-        if (composers.isReplaced(draft.id)) return;
+        const anchor = await preparePassage(draft, preferences, isCurrent);
+        if (composers.isReplaced(draft.id) || !isCurrent()) return;
         setStartFailure(null);
         beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
         // A target the frame could not measure opens its composer in the Discussions panel instead.
@@ -573,11 +607,11 @@ export function DocumentReader({
           setPointedDraft(null);
           openDraft(draft.id);
         } else {
-          setPointedDraft({ draftId: draft.id, rect: target.rect, kind });
+          setPointedDraft({ draftId: draft.id, rect: target.rect, kind, path, revision: shownRevision });
         }
       };
       start().catch((error: unknown) => {
-        if (!composers.isReplaced(draftId)) setStartFailure(describeFailure(error));
+        if (isCurrent() && !composers.isReplaced(draftId)) setStartFailure(describeFailure(error));
       });
     },
     [shownRevision, specification.id, path, beginInlineDraft, openDraft, composers],
@@ -602,13 +636,32 @@ export function DocumentReader({
   );
   // Extension selections already name UTF-16 offsets of the saved source. They never use the
   // renderer's span map; the core validates their revision and creates the same source anchors.
-  const viewerSelectionGeneration = useRef(0);
+  const viewerSnapshot =
+    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read" ? result.snapshot : null;
+  const viewerPluginId = viewerSnapshot?.viewer?.plugin_id ?? null;
+  const viewerIdentity = JSON.stringify(viewerSnapshot?.viewer);
+  const peerDraft = !collaborating ? undefined : sharing.replica ? "text" : "images";
+  const {
+    reviewDraft,
+    reviewLink,
+    dialog: viewerReview,
+  } = useViewerReview(
+    JSON.stringify([
+      specification.id,
+      path,
+      shownRevision,
+      viewerIdentity,
+      canComment,
+      reattaching !== null,
+      peerDraft,
+    ]),
+  );
   useEffect(
     () => () => {
       // Navigation, permission changes and unmounting invalidate pending presentation actions.
       viewerSelectionGeneration.current += 1;
     },
-    [specification.id, path, shownRevision, canComment, reattaching],
+    [specification.id, path, shownRevision, canComment, reattaching, viewerIdentity, peerDraft],
   );
   const referenceViewerSelection = useCallback(
     async (selection: DocumentSelection) => {
@@ -625,7 +678,7 @@ export function DocumentReader({
     [shownRevision, canComment, reattaching, openId, specification.id, path, insertInOpenComposer],
   );
   const refineViewerSelection = useCallback(
-    async (selection: DocumentSelection, context?: ViewerAskContext) => {
+    async (selection: DocumentSelection, context?: ViewerAskContext, proposed?: ViewerDraft) => {
       if (shownRevision === null || !canComment || reattaching !== null) {
         throw new Error("This document cannot start an agent draft right now.");
       }
@@ -635,32 +688,50 @@ export function DocumentReader({
           throw new Error("The document or its permissions changed. Select the element again.");
         }
       };
-      const draftId = crypto.randomUUID();
-      const pluginId = result?.kind === "text" ? result.snapshot.viewer?.plugin_id : undefined;
-      let draft: Draft;
-      if (context === undefined) {
-        draft = await startInlineDiscussionDraft(specification.id, draftId, path, shownRevision, selection);
-      } else {
-        if (pluginId === undefined) {
-          throw new Error("This extension no longer shows the document. Select the element again.");
-        }
-        draft = await startViewerDraft({
-          draft_id: draftId,
-          specification_id: specification.id,
-          plugin_id: pluginId,
-          relative_path: path,
-          expected_revision: shownRevision,
-          selection,
-          context,
-        });
-      }
+      if (!viewerSnapshot?.viewer) throw new Error("Reopen the document to start this draft.");
+      const files = proposed
+        ? await reviewDraft(proposed, context, {
+            extension: viewerSnapshot.viewer.plugin_name,
+            path,
+            passage: viewerSnapshot.source.slice(selection.start_utf16, selection.end_utf16),
+          })
+        : [];
       requireCurrent();
-      const preferences = { ...draft.composer_preferences, to: { kind: "own_agent" } as const };
-      if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
-        await saveComposerPreferences(draft.id, preferences);
-        requireCurrent();
+      const draftId = crypto.randomUUID();
+      const peers = proposed?.recipient === "peers";
+      const draft =
+        context === undefined && proposed === undefined
+          ? await startInlineDiscussionDraft(specification.id, draftId, path, shownRevision, selection)
+          : await startViewerDraft({
+              draft_id: draftId,
+              owner_only: proposed?.recipient === "agent",
+              specification_id: specification.id,
+              plugin_id: viewerSnapshot.viewer.plugin_id,
+              relative_path: path,
+              expected_revision: shownRevision,
+              selection,
+              context: context ?? null,
+              ...(proposed ? { reviewed_body: proposed.message } : {}),
+            });
+      if (composers.isReplaced(draft.id)) return;
+      const to = peers ? ({ kind: "chat" } as const) : ({ kind: "own_agent" } as const);
+      const preferences = { ...draft.composer_preferences, to };
+      if (proposed) {
+        // The reviewed message, recipient, source and context already committed together.
+        // Queue the approved pictures against that draft even if the reader moved meanwhile.
+        if (
+          draft.visibility !== (peers ? "Everyone" : "OnlyMe") ||
+          !sameRecipient(to, draft.composer_preferences.to)
+        ) {
+          throw new Error("The draft audience changed. Review the draft again.");
+        }
+        if (files.length > 0) composers.session(draft).addAttachments(files, false);
       }
-      const anchor = await readDraftAnchor(draft.id);
+      const anchor = await preparePassage(
+        draft,
+        preferences,
+        () => viewerSelectionGeneration.current === generation,
+      );
       requireCurrent();
       if (composers.isReplaced(draft.id)) return;
       beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
@@ -673,7 +744,8 @@ export function DocumentReader({
       reattaching,
       specification.id,
       path,
-      result,
+      viewerSnapshot,
+      reviewDraft,
       beginInlineDraft,
       openDraft,
       composers,
@@ -681,10 +753,6 @@ export function DocumentReader({
   );
   // Ask your agent from a viewer: the request goes to the viewer's discussion of this document in the
   // background; no composer and no panel opens. The core checks the revision and the extension.
-  const viewerPluginId =
-    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read"
-      ? result.snapshot.viewer.plugin_id
-      : null;
   const viewerAskRows = useViewerAsks(specification.id, path, viewerPluginId);
   const frameAsks = useMemo(
     () => (viewerAskRows === null ? undefined : viewerAgentAsks(viewerAskRows)),
@@ -875,9 +943,8 @@ export function DocumentReader({
   const pointedCard =
     pointedDraft === null ? undefined : unposted.find((draft) => draft.id === pointedDraft.draftId);
   const cancelPointedDraft = useCallback(() => {
-    if (pointedDraft !== null) forgetEmptyDraft(pointedDraft.draftId);
     setPointedDraft(null);
-  }, [pointedDraft, forgetEmptyDraft]);
+  }, []);
   // The composer became its discussion, which the panel now shows: pointing is done.
   const pointedPosted = useCallback(
     (receipt: SubmitReceipt) => {
@@ -1048,8 +1115,6 @@ export function DocumentReader({
   // An enabled extension that claims the file's suffix draws it in Read; Source is the file's text.
   // The inventory entry offers Read; the frame follows the snapshot just read, so an entry not yet
   // refreshed after the extension was turned off never draws a frame the core now refuses.
-  const viewerSnapshot =
-    result?.kind === "text" && result.snapshot.viewer !== null && mode === "read" ? result.snapshot : null;
   const showsSource = mode === "source" && result?.kind === "text";
   // A rendered design or canvas is not searched by the find bar: only its source is.
   const findsShownDocument =
@@ -1068,6 +1133,7 @@ export function DocumentReader({
         // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows. It comes first, before
         // the design keys a design's surface handles below this element (SPEC-024 design §14).
         const target = event.target;
+        if (target instanceof Element && target.closest("dialog")) return;
         if (
           review.undoable &&
           (event.ctrlKey || event.metaKey) &&
@@ -1249,9 +1315,16 @@ export function DocumentReader({
             onOpenDocument={onOpenDocument}
           />
         )}
+        {viewerReview}
         {viewerSnapshot?.viewer != null && (
           <PluginViewerFrame
-            key={`${viewerSnapshot.viewer.plugin_id}/${viewerSnapshot.viewer.entry}`}
+            key={JSON.stringify([
+              viewerSnapshot.viewer.plugin_id,
+              viewerSnapshot.viewer.entry,
+              viewerSnapshot.viewer.checksum,
+              viewerSnapshot.viewer.private_installation,
+              ...(viewerSnapshot.viewer.private_state ? [specification.id, path] : []),
+            ])}
             specificationId={specification.id}
             viewer={viewerSnapshot.viewer}
             title={document.title}
@@ -1262,6 +1335,9 @@ export function DocumentReader({
               canComment && reattaching === null && openId !== null ? referenceViewerSelection : undefined
             }
             onRefine={canComment && reattaching === null ? refineViewerSelection : undefined}
+            onOpenLink={reviewLink}
+            onCompose={canComment && reattaching === null ? refineViewerSelection : undefined}
+            peerDraft={peerDraft}
             onAsk={canComment && reattaching === null ? askViewerSelection : undefined}
             asks={frameAsks}
             onOpenDiscussion={openDiscussion}
@@ -1292,4 +1368,28 @@ export function DocumentReader({
       </div>
     </section>
   );
+}
+
+/** Leave a saved question intact on navigation. Release only a still-empty, unopened
+ * passage at the revision we created if the reader moves or the anchor fails to load. */
+async function preparePassage(
+  draft: Draft,
+  preferences: Draft["composer_preferences"],
+  isCurrent: () => boolean,
+): Promise<DiscussionAnchor | null> {
+  let ready = false;
+  try {
+    if (!isCurrent()) return null;
+    if (!sameRecipient(preferences.to, draft.composer_preferences.to)) {
+      await saveComposerPreferences(draft.id, preferences);
+      if (!isCurrent()) return null;
+    }
+    const anchor = await readDraftAnchor(draft.id);
+    ready = isCurrent();
+    return anchor;
+  } finally {
+    if (!ready && !draft.body && !draft.viewer_contexts.length) {
+      await releaseEmptyInlineDraft(draft.id, draft.revision);
+    }
+  }
 }

@@ -87,6 +87,16 @@ export function startInlineDiscussionDraft(
   });
 }
 
+/** Releases only an unchanged empty passage or side chat when its composer is dismissed. */
+export function releaseEmptyInlineDraft(draftId: string, expectedRevision: number): Promise<void> {
+  return call("release_empty_inline_draft", { draft_id: draftId, expected_revision: expectedRevision });
+}
+
+/** Discard only the unposted draft revision the person confirmed. */
+export function discardInlineDraft(draftId: string, expectedRevision: number): Promise<void> {
+  return call("discard_inline_draft", { draft_id: draftId, expected_revision: expectedRevision });
+}
+
 /** `read_draft`: the latest live or saved input of a composer. */
 export function readDraft(draftId: string): Promise<Draft> {
   return call("read_draft", { draft_id: draftId });
@@ -369,10 +379,7 @@ export function encodePeerToken(personId: string): Promise<EncodedPeerToken> {
  * REQ-115.3): the agent starts on that message, or keeps it as a follow-up while it cooks there.
  * Refused when the author corrected the message after `seenVersion`, the version the owner read.
  */
-export function approveAgentRequest(
-  messageId: string,
-  seenVersion: number,
-): Promise<AgentRequestReceipt> {
+export function approveAgentRequest(messageId: string, seenVersion: number): Promise<AgentRequestReceipt> {
   return call("approve_agent_request", { message_id: messageId, seen_version: seenVersion });
 }
 

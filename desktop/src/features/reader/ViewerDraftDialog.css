@@ -1,0 +1,33 @@
+.viewer-draft-dialog {
+  --modal-width: 580px;
+}
+.viewer-draft-body,
+.viewer-draft-images {
+  overflow: auto;
+  max-height: 30vh;
+  padding: var(--space-3);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-field);
+}
+.viewer-draft-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.viewer-draft-images img {
+  display: block;
+  margin: 0 auto var(--space-2);
+  max-width: 100%;
+  height: auto;
+}
+
+.viewer-draft-quote {
+  max-height: 12vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin-top: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--color-field-border);
+  user-select: text;
+}

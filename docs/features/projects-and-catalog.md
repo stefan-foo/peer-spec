@@ -34,6 +34,16 @@ src/app/fileStripModel.test.ts src/app/appCommands.test.ts`.
 
 The title bar's search field, or Ctrl+K (Cmd+K on macOS), opens a compact palette with one field. Type to find, ranked best first, a command (its shortcut shown at the right), a specification (with its project) or a discussion of the shown specification; every typed word must match, and letters typed in order also match. Up and Down move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes back to where it was. A command runs only when the control that handles it is on screen, so unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion list the app already keeps and starts no scan or agent. **Ctrl+P** (Cmd+P on macOS) opens the specification switcher from the title bar's breadcrumb: a filter, the project's specifications with their state marks, recent specifications of other projects (their own header, each with its project on a second line, and no header when there are none), and the project's actions. Up or Down on the breadcrumb opens the switcher. In its filter, Down enters the results; Up and Down move between rows and Return opens the focused specification. Escape closes it and restores focus to the breadcrumb. Native menu accelerators also handle these commands while a rendered document has focus. Focused checks from `desktop/`: `npx vitest run src/features/palette src/app/SpecificationSwitcher.test.ts src/app/appCommands.test.ts src/app/appCommandsMacOS.test.ts`; on screen, `node scripts/e2e/run.mjs toolbar specification-switcher`.
 
+## Import with an extension
+
+Open a trusted local project's **⋯** menu or the **Projects** menu for the selected project. Installed extensions can add import actions alongside **Add specification…**. A joined guest copy or read-only checkout cannot receive an import.
+
+1. Choose the extension's action. For **New folder**, check **Location** and enter a **Folder name**. To update an existing specification, choose its folder under **Destination**. The extension will read its declared document there.
+2. Choose **Continue**, then select the files to import. Choose **Review import** and check the destination. Expand **Inspect document** to see the exact text anyone with access to the folder can read. The review lists any [device-only copies](extensions.md#private-document-data) separately.
+3. Choose **Import**. A new folder gets one document. Updating an existing one records an undoable change. If the destination or document changed during review, choose it again and check the new result.
+
+The original files stay where they are. If the document was saved but some local copies failed, **Retry local files** saves just the copies. **Open document** continues with the saved document.
+
 ## Create specification from a proposal
 
 The core and desktop host can **Create specification** from a reviewed project-discussion

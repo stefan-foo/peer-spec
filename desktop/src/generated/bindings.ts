@@ -4585,8 +4585,42 @@ export type PlaceReason =
  */
 "BrowserAdded";
 
+/**
+ *  The host owns both choices. A new folder needs a current creation preview. An existing
+ *  folder can change only the importer's declared root file at its displayed revision.
+ */
+export type PluginImportDestination = { kind: "New"; root: string; folder: string; plan_id: string } | { kind: "Existing"; specification_id: string; revision: string };
+
+/**  A single confirmation. The source is the complete user-reviewed result, never a path. */
+export type PluginImportRequest = {
+	project_id: string,
+	importer: PluginImporter,
+	destination: PluginImportDestination,
+	source: string,
+};
+
+/**
+ *  A currently active importer. Matching the complete descriptor at commit also rejects
+ *  a different extension build that took over the same suffix while the dialog was open.
+ */
+export type PluginImporter = {
+	plugin_id: string,
+	plugin_name: string,
+	checksum: string,
+	/**  Distinguishes a new install of the same archive from the one that opened the dialog. */
+	private_installation?: string | null,
+	entry: string,
+	label: string,
+	file: string,
+	/**  Only a viewer with device-private storage can receive local originals. */
+	private_state: boolean,
+};
+
 /**  What an extension package would install, read from the package without installing it. */
 export type PluginPackagePreview = {
+	/**  Disclosure for the installation prompt, before either capability can be used. */
+	private_state?: boolean,
+	import_actions?: string[],
 	id: string,
 	name: string,
 	version: string,
@@ -4612,6 +4646,8 @@ export type PluginPackagePreview = {
 /**  The extension viewer that draws a document, carried by [`crate::DocumentSnapshot::viewer`]. */
 export type PluginViewer = {
 	plugin_id: string,
+	/**  Identifies the installed package even if the viewer entry and document stayed the same. */
+	checksum?: string,
 	plugin_name: string,
 	/**  The viewer page, a path inside the extension's folder. */
 	entry: string,
@@ -4629,6 +4665,13 @@ export type PluginViewer = {
 	request_snapshots?: boolean,
 	/**  Native reveal of program-resolved raster artifacts; false in review and inventories. */
 	reveal_artifacts?: boolean,
+	/**
+	 *  A process-local fence for a viewer reinstalled after removal. The package digest alone
+	 *  cannot distinguish two installations of the same bytes. Never part of the saved document.
+	 */
+	private_installation?: string | null,
+	/**  The viewer may keep device-only state for this document. Absent on older hosts. */
+	private_state?: boolean,
 };
 
 /**
@@ -7183,7 +7226,7 @@ export type ViewerConversation =
 "new";
 
 /**
- *  An unsent own-agent draft about a viewer selection, with private context retained atomically.
+ *  An unsent viewer draft. A reviewed message and any private context commit with its selection.
  *  Replaying `draft_id` preserves the person's current words; another original selection or
  *  context under that identity is refused. Creating the draft never starts a provider.
  */
@@ -7194,7 +7237,12 @@ export type ViewerDraftRequest = {
 	relative_path: string,
 	expected_revision: string,
 	selection: DocumentSelection,
-	context: ViewerAskContext,
+	/**  A group draft explicitly passes null. Agent drafts always require context. */
+	context: ViewerAskContext | null,
+	/**  The confirmed message before the agent's answer-only prefix. Omit for manual refinement. */
+	reviewed_body?: string | null,
+	/**  Keep this discussion visible only to its owner, even if the project is shared later. */
+	owner_only?: boolean,
 };
 
 /**  What a viewer's edit did. */
@@ -7208,6 +7256,15 @@ export type ViewerEditReceipt = {
 	change: number | null,
 	/**  The entry's summary when the document changed; otherwise the program's summary, if any. */
 	summary: string | null,
+};
+
+/**
+ *  A private document value and the opaque version needed to replace it. A never-written
+ *  document has neither. Clearing keeps a new version so an older window cannot recreate it.
+ */
+export type ViewerPrivateState = {
+	version: string | null,
+	value: string | null,
 };
 
 /**  What became of the newest change of a viewer's discussion. */

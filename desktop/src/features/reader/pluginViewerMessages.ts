@@ -1,4 +1,7 @@
+import rendererProtocol from "../../../../renderer/protocol.json";
 import type { DocumentSelection, ViewerAsk, ViewerAskContext } from "../../generated/bindings";
+import { maxAttachments } from "../composer/attachmentFiles";
+import { isDraftImage, maxDraftImagesBytes } from "./viewerDraftImage";
 
 /** The document an extension viewer is asked to draw. */
 export interface ViewerDocument {
@@ -14,6 +17,8 @@ export interface ViewerLoadMessage {
   document: ViewerDocument;
   appearance: "light" | "dark";
   capabilities: ViewerCapabilities;
+  /** Opaque document handle, present only when the live viewer can keep private data. */
+  privateStateScope?: string;
   /** Agent pointing in the reader; absent in older hosts. */
   pointerMode?: "own_agent" | null;
   /**
@@ -48,6 +53,10 @@ export interface ViewerCapabilities {
   refine: boolean;
   /** An unsent viewer draft can retain private source context. */
   refineContext?: boolean;
+  /** The reader reviews proposed messages before opening its unsent composer. */
+  compose?: boolean;
+  openLink?: boolean;
+  peerDraft?: "text" | "images";
   /** `peer-spec/selection` with action `ask`: a request for your own agent in the background. */
   ask: boolean;
   /** Separate private context on an ask, without adding it to the person's message. */
@@ -61,15 +70,55 @@ export interface ViewerCapabilities {
   edit: boolean;
   /** Native reveal of an artifact resolved by the installed program; absent in older hosts. */
   revealArtifact?: boolean;
+  privateState?: boolean;
 }
 
 /** Which discussion a viewer's request goes to. */
 export type ViewerConversation = "continue" | "new";
 
+/** Plain text and still images for an unsent draft. Only the host sets visibility and recipient. */
+export interface ViewerDraft {
+  recipient: "agent" | "peers";
+  message: string;
+  images: Blob[];
+}
+
+function readDraft(data: unknown): ViewerDraft | null {
+  if (typeof data !== "object" || !data) return null;
+  const { recipient, message, images } = data as Record<string, unknown>;
+  if (
+    (recipient !== "agent" && recipient !== "peers") ||
+    typeof message !== "string" ||
+    !message.trim() ||
+    message.includes("\0") ||
+    new TextEncoder().encode(message).length > 16 * 1024 ||
+    !Array.isArray(images) ||
+    images.length > maxAttachments
+  )
+    return null;
+  const accepted: Blob[] = [];
+  let total = 0;
+  for (const image of images) {
+    if (!isDraftImage(image)) return null;
+    total += image.size;
+    if (total > maxDraftImagesBytes) return null;
+    accepted.push(image);
+  }
+  return { recipient, message, images: accepted };
+}
+
 /** A source-bound action initiated from an extension viewer. */
 export type ViewerSelectionRequest =
+  | { id: string; action: "openLink"; url: string }
   | { id: string; action: "reference"; selection: DocumentSelection }
   | { id: string; action: "refine"; selection: DocumentSelection; context?: ViewerAskContext }
+  | {
+      id: string;
+      action: "compose";
+      selection: DocumentSelection;
+      draft: ViewerDraft;
+      context?: ViewerAskContext;
+    }
   | {
       id: string;
       action: "ask";
@@ -281,6 +330,53 @@ export function readViewerPointerMode(
   return { mode };
 }
 
+/** A viewer can select a complete source token, never supply a destination of its own.
+ * Check the literal before URL can erase empty user information, stray slashes or controls.
+ * The browser opens the same canonical address that the host will display. */
+function selectedHttpsUrl(source: string, start: number, end: number): string | null {
+  const limit = rendererProtocol.limits.maximumExternalUrlBytes;
+  if (end - start > limit) return null;
+  const before = source[start - 1];
+  const after = source[end];
+  const wrapped = (before === "(" && after === ")") || (before === "'" && after === "'");
+  if (
+    !wrapped &&
+    ((before !== undefined && !/[\s"<]/u.test(before)) || (after !== undefined && !/[\s">]/u.test(after)))
+  )
+    return null;
+
+  const literal = source.slice(start, end);
+  if (
+    !/^https:\/\//iu.test(literal) ||
+    /[\s\\"<>\p{Cc}\p{Cf}\p{Cs}]/u.test(literal) ||
+    new TextEncoder().encode(literal).length > limit
+  )
+    return null;
+  const authority = literal.slice("https://".length).split(/[/?#]/u, 1)[0];
+  if (!authority || /[@%]/u.test(authority) || authority.endsWith(":")) return null;
+
+  const path = literal.slice("https://".length + authority.length).split(/[?#]/u, 1)[0] ?? "";
+  if (/\/(?:\.|%2e){1,2}(?=\/|$)/iu.test(path)) return null;
+
+  let target: URL;
+  try {
+    target = new URL(literal);
+  } catch {
+    return null;
+  }
+  if (
+    target.protocol !== "https:" ||
+    !target.hostname ||
+    target.username ||
+    target.password ||
+    new TextEncoder().encode(target.href).length > limit
+  )
+    return null;
+  // A shortened or non-decimal IPv4 literal may resolve to an unrelated-looking address.
+  if (/^[0-9.]+$/u.test(target.hostname) && authority.split(":", 1)[0] !== target.hostname) return null;
+  return target.href;
+}
+
 /**
  * Reads a viewer action against the exact source it was shown. The frame cannot supply another
  * document or invented source text; the core checks this revision again when creating the anchor.
@@ -291,7 +387,7 @@ export function readViewerSelection(
   document: ViewerDocument,
 ): ViewerSelectionRequest | ViewerResponseMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const { type, id, action, path, revision, selection, text, conversation, context } = data as Record<
+  const { type, id, action, path, revision, selection, text, conversation, context, draft } = data as Record<
     string,
     unknown
   >;
@@ -303,7 +399,13 @@ export function readViewerSelection(
   ) {
     return null;
   }
-  if (action !== "reference" && action !== "refine" && action !== "ask") {
+  if (
+    action !== "reference" &&
+    action !== "refine" &&
+    action !== "ask" &&
+    action !== "compose" &&
+    action !== "openLink"
+  ) {
     return viewerErrorResponse(id, "This viewer action is not supported.");
   }
   if (path !== document.path || revision !== document.revision) {
@@ -332,6 +434,12 @@ export function readViewerSelection(
   ) {
     return viewerErrorResponse(id, "Select a nonempty passage of the displayed document.");
   }
+  if (action === "openLink") {
+    const url = selectedHttpsUrl(document.source, start, end);
+    return url === null
+      ? viewerErrorResponse(id, "Select a complete HTTPS link without account details.")
+      : { id, action, url };
+  }
   const checked: DocumentSelection = { start_utf16: start, end_utf16: end, kind: "Text" };
   let checkedContext: ViewerAskContext | undefined;
   if (action !== "reference" && context !== undefined && context !== null) {
@@ -354,6 +462,18 @@ export function readViewerSelection(
     checkedContext = { label, instructions };
   }
   const extra = checkedContext === undefined ? {} : { context: checkedContext };
+  if (action === "compose") {
+    const proposed = readDraft(draft);
+    if (!proposed) return viewerErrorResponse(id, "Check the draft recipient, message and images.");
+    if (proposed.recipient === "agent" && checkedContext === undefined) {
+      return viewerErrorResponse(id, "Include source context for the private question.");
+    }
+    if (proposed.recipient === "peers" && checkedContext !== undefined) {
+      return viewerErrorResponse(id, "A group message cannot include private agent context.");
+    }
+    return { id, action, selection: checked, draft: proposed, ...extra };
+  }
+  if (draft !== undefined) return viewerErrorResponse(id, "Only an unsent composer can receive a draft.");
   if (action === "reference") return { id, action, selection: checked };
   if (action === "refine") return { id, action, selection: checked, ...extra };
   if (typeof text !== "string" || text.length > maxAskTextLength) {
@@ -481,6 +601,108 @@ export function readViewerRequest(data: unknown): ViewerRequest | ViewerResponse
     return viewerErrorResponse(id, "The request parameters are larger than 1 MiB.");
   }
   return { id, method, params: params ?? null };
+}
+
+export interface ViewerResource {
+  digest: string;
+  bytes: Blob;
+}
+
+/** The core verifies actual contents, the document reference and the current package. */
+export function isViewerResource(value: unknown): value is ViewerResource {
+  if (typeof value !== "object" || value === null || !("digest" in value) || !("bytes" in value))
+    return false;
+  const { digest, bytes } = value;
+  return (
+    typeof digest === "string" &&
+    /^[a-f0-9]{64}$/.test(digest) &&
+    bytes instanceof Blob &&
+    bytes.size > 0 &&
+    bytes.size <= 32 * 1024 * 1024
+  );
+}
+
+type PrivateStateRequest = { id: string; scope: string } & (
+  | { action: "read" }
+  | { action: "save"; expected: string | null; value: string | null }
+  | { action: "autosave"; value: string }
+  | { action: "readFile"; digest: string }
+  | ({ action: "saveFile" } & ViewerResource)
+);
+
+/** Structured cloning preserves Blobs, Maps and undefined fields that JSON silently loses.
+ * Check every value before replacing a saved answer. A lower bound on the encoded length
+ * stops expansion of shared subtrees before stringification. The final limit is exact UTF-8. */
+function privateDocumentJson(value: object): string | null {
+  const limit = 8 * 1024 * 1024;
+  let remaining = limit;
+  const visit = (item: unknown, depth: number): boolean => {
+    if (--remaining < 0) return false;
+    if (item === null || typeof item === "boolean") return true;
+    if (typeof item === "number") return Number.isFinite(item);
+    if (typeof item === "string") {
+      remaining -= item.length;
+      return remaining >= 0 && !/\p{Cs}/u.test(item);
+    }
+    // Match the core JSON parser's recursion limit. This also terminates cycles.
+    if (typeof item !== "object" || depth >= 127) return false;
+    if (Array.isArray(item)) {
+      if (item.length > remaining || Object.keys(item).length !== item.length) return false;
+      for (const entry of item) {
+        if (!visit(entry, depth + 1)) return false;
+      }
+      return true;
+    }
+    const prototype: unknown = Object.getPrototypeOf(item);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const fields = item as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      remaining -= key.length;
+      if (remaining < 0 || /\p{Cs}/u.test(key) || !visit(fields[key], depth + 1)) return false;
+    }
+    return true;
+  };
+  return visit(value, 0) ? boundedJson(value, limit) : null;
+}
+
+/** Only a short-lived handle identifies the displayed document. A frame never supplies a path. */
+export function readViewerPrivateState(data: unknown): PrivateStateRequest | ViewerResponseMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const { type, id, scope, action, expected, value } = data as Record<string, unknown>;
+  if (type !== "peer-spec/private-state" || typeof id !== "string" || !id || id.length > maxRequestIdLength)
+    return null;
+  const invalid = () => viewerErrorResponse(id, "Invalid private document data request.");
+  if (typeof scope !== "string" || !scope || scope.length > 64) return invalid();
+  const keys = Object.keys(data);
+  if (
+    action === "readFile" &&
+    keys.length === 5 &&
+    "digest" in data &&
+    typeof data.digest === "string" &&
+    /^[a-f0-9]{64}$/.test(data.digest)
+  ) {
+    return { action, id, scope, digest: data.digest };
+  }
+  if (action === "saveFile" && keys.length === 6 && isViewerResource(data)) {
+    return { action, id, scope, digest: data.digest, bytes: data.bytes };
+  }
+  if (action === "read" && keys.length === 4) return { action, id, scope };
+  if (action !== "autosave" && action !== "save") return invalid();
+  if (action === "autosave" && (keys.length !== 5 || value === null)) return invalid();
+  if (action === "save" && keys.length !== 6) return invalid();
+  const version = action === "save" ? expected : null;
+  if (version !== null && (typeof version !== "string" || !version || version.length > 128)) return invalid();
+  if (value === null && action === "save") return { action, id, scope, expected: version, value };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return invalid();
+  const json = privateDocumentJson(value);
+  if (json === null) {
+    return viewerErrorResponse(
+      id,
+      "Private data must be a JSON object up to 8 MiB. Encode images as text and avoid circular or deeply nested values.",
+    );
+  }
+  if (action === "autosave") return { action, id, scope, value: json };
+  return { action, id, scope, expected: version, value: json };
 }
 
 /** Reads an opaque artifact id only; the frame cannot name a path or a program method. */

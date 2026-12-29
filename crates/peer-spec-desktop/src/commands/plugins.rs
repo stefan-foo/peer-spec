@@ -7,14 +7,16 @@
 
 use peer_spec_core::conversations::Draft;
 use peer_spec_core::{
-    InstalledPlugin, Lane, OwnChangeReceipt, PluginPackagePreview, ReviewSide, ReviewViewers,
-    ViewerAsk, ViewerAskReceipt, ViewerAskRequest, ViewerDraftRequest, ViewerEditReceipt,
-    WorkbenchFailure,
+    DocumentSnapshot, InstalledPlugin, Lane, OwnChangeReceipt, PluginImportRequest, PluginImporter,
+    PluginPackagePreview, ReviewSide, ReviewViewers, SpecificationRow, ViewerAsk, ViewerAskReceipt,
+    ViewerAskRequest, ViewerDraftRequest, ViewerEditReceipt, ViewerPrivateState,
+    ViewerPrivateTarget, WorkbenchError, WorkbenchFailure,
 };
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::folders::chosen_file_path;
-use super::{failure, submit, workbench};
+use super::{failure, split_frame, submit, workbench};
 use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
@@ -324,6 +326,176 @@ pub async fn plugin_review_request(
     .await
 }
 
+/// Lists the active menu contributions. This does not start a viewer or run any imports.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_importers(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Vec<PluginImporter>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.plugin_importers()).await
+}
+
+/// Rechecks the selected importer and target when the project dialog's page is ready.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_import_source(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+    importer: PluginImporter,
+    specification_id: Option<String>,
+) -> Result<Option<DocumentSnapshot>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.plugin_import_source(&project_id, &importer, specification_id.as_deref())
+    })
+    .await
+}
+
+/// Only the project dialog submits a reviewed result. Import frames have no IPC permissions.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn import_plugin_document(
+    launched: State<'_, LaunchedWorkbench>,
+    request: PluginImportRequest,
+) -> Result<SpecificationRow, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.import_plugin_document(&request)
+    })
+    .await
+}
+
+/// Returns the local state of the live viewer, never part of the shared specification.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plugin_private_state(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    path: String,
+    revision: String,
+    plugin_id: String,
+    checksum: String,
+    private_installation: Option<String>,
+) -> Result<ViewerPrivateState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.plugin_private_state(ViewerPrivateTarget {
+            specification_id: &specification_id,
+            relative_path: &path,
+            revision: &revision,
+            plugin_id: &plugin_id,
+            checksum: &checksum,
+            private_installation: private_installation.as_deref(),
+        })
+    })
+    .await
+}
+
+/// Saves or clears a viewer's local state only at its current document and data versions.
+#[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)] // The command arguments mirror the host-supplied document identity.
+pub async fn save_plugin_private_state(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    path: String,
+    revision: String,
+    plugin_id: String,
+    checksum: String,
+    private_installation: Option<String>,
+    expected: Option<String>,
+    value: Option<String>,
+) -> Result<ViewerPrivateState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_plugin_private_state(
+            ViewerPrivateTarget {
+                specification_id: &specification_id,
+                relative_path: &path,
+                revision: &revision,
+                plugin_id: &plugin_id,
+                checksum: &checksum,
+                private_installation: private_installation.as_deref(),
+            },
+            expected.as_deref(),
+            value,
+        )
+    })
+    .await
+}
+
+/// A verified local copy of a referenced original, or an empty buffer when unattached.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_plugin_resource(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    path: String,
+    revision: String,
+    plugin_id: String,
+    checksum: String,
+    private_installation: Option<String>,
+    digest: String,
+) -> Result<Response, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let bytes = submit(Lane::Interactive, move |_| {
+        workbench.read_plugin_resource(
+            ViewerPrivateTarget {
+                specification_id: &specification_id,
+                relative_path: &path,
+                revision: &revision,
+                plugin_id: &plugin_id,
+                checksum: &checksum,
+                private_installation: private_installation.as_deref(),
+            },
+            &digest,
+        )
+    })
+    .await?;
+    Ok(Response::new(bytes))
+}
+
+/// The host reader supplies the displayed document and package identity. No local path,
+/// original name or MIME type is accepted from the extension.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourceUpload {
+    specification_id: String,
+    path: String,
+    revision: String,
+    plugin_id: String,
+    checksum: String,
+    private_installation: Option<String>,
+    digest: String,
+}
+
+/// Verifies and keeps a single device-only original from a binary upload frame.
+#[tauri::command]
+pub async fn save_plugin_resource(
+    launched: State<'_, LaunchedWorkbench>,
+    request: Request<'_>,
+) -> Result<(), WorkbenchFailure> {
+    let InvokeBody::Raw(body) = request.body() else {
+        return Err(failure(WorkbenchError::InvalidInput(
+            "An original file is uploaded as raw bytes.".into(),
+        )));
+    };
+    let (header, bytes): (ResourceUpload, _) = split_frame(body).map_err(failure)?;
+    ViewerPrivateTarget::check_resource_size(bytes.len()).map_err(failure)?;
+    let workbench = workbench(&launched)?;
+    let bytes = bytes.to_vec();
+    submit(Lane::Mutation, move |_| {
+        workbench.save_plugin_resource(
+            ViewerPrivateTarget {
+                specification_id: &header.specification_id,
+                relative_path: &header.path,
+                revision: &header.revision,
+                plugin_id: &header.plugin_id,
+                checksum: &header.checksum,
+                private_installation: header.private_installation.as_deref(),
+            },
+            &header.digest,
+            &bytes,
+        )
+    })
+    .await
+}
+
 /// The preferences the viewer of extension `plugin_id` saved, as JSON object text, or `None`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn plugin_preferences(
@@ -363,4 +535,35 @@ pub async fn uninstall_plugin(
         workbench.uninstall_plugin(&plugin_id)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_uploads_require_the_displayed_identity_and_never_accept_an_extra_path() {
+        let mut header = serde_json::json!({
+            "specification_id":"s1", "path":"Board.cards.json", "revision":"r1",
+            "plugin_id":"cards", "checksum":"build", "digest":"content"
+        });
+        let frame = |value: &serde_json::Value| {
+            let json = serde_json::to_vec(value).unwrap();
+            let mut body = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+            body.extend_from_slice(&json);
+            body.extend_from_slice(&[0, 255, 7]);
+            body
+        };
+        let body = frame(&header);
+        let (original, data) = split_frame::<ResourceUpload>(&body).unwrap();
+        assert_eq!(original.path, "Board.cards.json");
+        assert_eq!(original.checksum, "build");
+        assert_eq!(data, [0, 255, 7]);
+        header["local_path"] = "outside".into();
+        assert!(split_frame::<ResourceUpload>(&frame(&header)).is_err());
+        let fields = header.as_object_mut().unwrap();
+        fields.remove("local_path");
+        fields.remove("checksum");
+        assert!(split_frame::<ResourceUpload>(&frame(&header)).is_err());
+    }
 }

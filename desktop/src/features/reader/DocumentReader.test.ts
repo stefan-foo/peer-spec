@@ -24,7 +24,11 @@ const mocks = vi.hoisted(() => ({
   defaults: vi.fn(),
   resolve: vi.fn(),
   start: vi.fn(),
+  release: vi.fn().mockResolvedValue(undefined),
+  forgetEmpty: vi.fn(),
   viewerDraft: vi.fn(),
+  visibility: vi.fn(),
+  save: vi.fn(),
   anchor: vi.fn(),
   begin: vi.fn(),
   openDraft: vi.fn(),
@@ -36,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   peek: vi.fn(),
   canComment: false,
+  shared: false,
   reattach: null,
   documentReveal: null as DocumentReveal | null,
   takeDocumentReveal: vi.fn(),
@@ -49,13 +54,20 @@ vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mock
 vi.mock("../../ipc/composer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../ipc/composer")>()),
   startInlineDiscussionDraft: mocks.start,
+  releaseEmptyInlineDraft: mocks.release,
   readDraftAnchor: mocks.anchor,
   passageReference: mocks.passageReference,
   saveComposerPreferences: vi.fn(),
+  saveDraft: mocks.save,
+  setDraftVisibility: mocks.visibility,
 }));
 vi.mock("../../ipc/discussions", () => ({
   resolveRenderedSelection: mocks.resolve,
   reattachDiscussion: vi.fn(),
+}));
+vi.mock("../collaboration/useSharing", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../collaboration/useSharing")>()),
+  useSharing: () => ({ sharing: mocks.shared ? { share: { state: "Active" }, replica: null } : null }),
 }));
 vi.mock("../composer/ComposerSessions", () => ({
   useComposerRegistry: () => ({ session: mocks.session, peek: mocks.peek, isReplaced: () => false }),
@@ -124,6 +136,7 @@ vi.mock("./useDocumentDiscussions", () => ({
     canComment: mocks.canComment,
     actions: {
       beginInlineDraft: mocks.begin,
+      forgetEmptyDraft: mocks.forgetEmpty,
       openDraft: mocks.openDraft,
       openDiscussion: mocks.openDiscussion,
       insertInOpenComposer: mocks.insertInOpenComposer,
@@ -876,6 +889,7 @@ describe("reader extension viewer", () => {
 
   afterEach(() => {
     mocks.readerMode = "read";
+    mocks.shared = false;
     mocks.pointerMode = null;
     mocks.openId = null;
   });
@@ -892,9 +906,10 @@ describe("reader extension viewer", () => {
 
   const sendSelection = async (
     container: HTMLElement,
-    action: "reference" | "refine",
+    action: "reference" | "refine" | "compose",
     revision = "v1",
     context?: { label: string; instructions: string },
+    recipient: "agent" | "peers" = "agent",
   ) => {
     const frame = query(container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
     await act(async () => {
@@ -905,6 +920,14 @@ describe("reader extension viewer", () => {
             type: "peer-spec/selection",
             id: "select-1",
             action,
+            ...(action === "compose"
+              ? {
+                  draft: { recipient, message: "Check the units.", images: [] },
+                  ...(recipient === "agent"
+                    ? { context: { label: "Check", instructions: "Review the units." } }
+                    : {}),
+                }
+              : {}),
             path: "card.hello.json",
             revision,
             selection: { start_utf16: 0, end_utf16: 5 },
@@ -916,6 +939,170 @@ describe("reader extension viewer", () => {
     });
     await settle();
   };
+
+  it("reviews only literal HTTPS addresses from the current source before opening the browser", async () => {
+    const address = "https://example.org/lesson?q=math";
+    const source = [
+      address,
+      "http://example.org/",
+      "https://name:pass@example.org/",
+      "file:///home/local",
+    ].join(" ");
+    mocks.read.mockResolvedValue({ ...viewerSnapshot, source });
+    mocks.openExternalLink.mockResolvedValue(undefined);
+    const view = mount(element());
+    await settle();
+    const frame = query(view.container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
+    const request = async (literal: string, revision = "v1") => {
+      const start = source.indexOf(literal);
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: frame.contentWindow,
+            data: {
+              type: "peer-spec/selection",
+              id: "link",
+              action: "openLink",
+              revision,
+              path: "card.hello.json",
+              url: "https://other.example.org/",
+              selection: { start_utf16: start, end_utf16: start + literal.length },
+            },
+          }),
+        );
+        await Promise.resolve();
+      });
+      await settle();
+    };
+    await request(address, "old");
+    for (const bad of source.split(" ").slice(1)) await request(bad);
+    expect(view.container.querySelector(".viewer-link-dialog")).toBeNull();
+    await request(address);
+    const dialog = query(view.container, ".viewer-link-dialog");
+    expect(dialog.textContent).toContain(address);
+    expect(mocks.openExternalLink).not.toHaveBeenCalled();
+    act(() => {
+      query(dialog, ".dialog-actions button").click();
+    });
+    expect(mocks.openExternalLink).not.toHaveBeenCalled();
+    await request(address);
+    act(() => {
+      query(view.container, ".viewer-link-dialog .dialog-actions button:last-child").click();
+    });
+    expect(mocks.openExternalLink).toHaveBeenCalledExactlyOnceWith(address);
+    view.unmount();
+  });
+
+  it("revokes the frame and its pending draft on disable even when the source revision is unchanged", async () => {
+    mocks.read.mockResolvedValueOnce(viewerSnapshot).mockResolvedValue({ ...viewerSnapshot, viewer: null });
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "compose");
+    expect(view.container.querySelector(".viewer-draft-dialog")).not.toBeNull();
+    await act(async () => {
+      cache.apply([{ sequence: 2, kind: { SettingsChanged: { area: "Plugins" } } }]);
+      await Promise.resolve();
+    });
+    await settle();
+    expect(view.container.querySelector("iframe.plugin-viewer-frame")).toBeNull();
+    expect(view.container.querySelector(".viewer-draft-dialog")).toBeNull();
+    expect(mocks.viewerDraft).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it.each(["agent", "peers"] as const)(
+    "publishes a reviewed %s draft once with its audience and message",
+    async (recipient) => {
+      mocks.shared = true;
+      mocks.read.mockResolvedValue(viewerSnapshot);
+      const personal = recipient === "agent";
+      const prepared: Draft = {
+        ...repairDraft,
+        revision: 1,
+        visibility: personal ? "OnlyMe" : "Everyone",
+        body: personal ? "/ask Check the units." : "Check the units.",
+        composer_preferences: {
+          ...repairDraft.composer_preferences,
+          to: personal ? { kind: "own_agent" } : { kind: "chat" },
+        },
+      };
+      mocks.viewerDraft.mockResolvedValue(prepared);
+      const view = mount(element());
+      await settle();
+      await sendSelection(view.container, "compose", "v1", undefined, recipient);
+      expect(mocks.viewerDraft).not.toHaveBeenCalled();
+      const dialog = query(view.container, ".viewer-draft-dialog");
+      expect(dialog.textContent).toContain("Check the units.");
+      expect(dialog.textContent).toContain("Hello viewer");
+      expect(dialog.textContent).toContain("card.hello.json");
+      act(() => {
+        query(dialog, ".dialog-actions button:last-child").click();
+      });
+      await settle();
+      expect(mocks.viewerDraft).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          owner_only: personal,
+          reviewed_body: "Check the units.",
+          context: personal ? { label: "Check", instructions: "Review the units." } : null,
+        }),
+      );
+      expect(mocks.start).not.toHaveBeenCalled();
+      expect(mocks.visibility).not.toHaveBeenCalled();
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(mocks.begin).toHaveBeenCalledWith(prepared, null);
+      expect(mocks.openDraft).toHaveBeenCalledWith(prepared.id);
+      view.unmount();
+    },
+  );
+
+  it("keeps the current composer when a different window already has an unsent draft", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const reason = "Finish or discard your current draft first.";
+    mocks.viewerDraft.mockRejectedValueOnce(new Error(reason));
+    const view = mount(element());
+    await settle();
+    const frame = query(view.container, "iframe.plugin-viewer-frame") as HTMLIFrameElement;
+    if (!frame.contentWindow) throw new Error("The viewer has no window.");
+    const reply = vi.spyOn(frame.contentWindow, "postMessage");
+    await sendSelection(view.container, "compose");
+    act(() => {
+      query(view.container, ".viewer-draft-dialog .dialog-actions button:last-child").click();
+    });
+    await settle();
+    expect(reply).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "select-1", error: { message: reason } }),
+      "*",
+    );
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.begin).not.toHaveBeenCalled();
+    expect(mocks.openDraft).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("discards an unconfirmed suggestion on cancellation or leaving the reader", async () => {
+    mocks.read.mockResolvedValue(viewerSnapshot);
+    const view = mount(element());
+    await settle();
+    await sendSelection(view.container, "compose");
+    await act(async () => {
+      query(view.container, ".viewer-draft-dialog button").click();
+      await Promise.resolve();
+    });
+    expect(view.container.querySelector(".viewer-draft-dialog")).toBeNull();
+    await sendSelection(view.container, "compose");
+    mocks.readerMode = "source";
+    act(() => {
+      view.rerender(element());
+    });
+    await settle();
+    expect(view.container.querySelector(".viewer-draft-dialog")).toBeNull();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.viewerDraft).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    view.unmount();
+  });
 
   it("opens an unsent agent draft anchored to the selected source without renderer span resolution", async () => {
     mocks.read.mockResolvedValue(viewerSnapshot);
@@ -1069,6 +1256,7 @@ describe("reader extension viewer", () => {
     });
     expect(mocks.begin).not.toHaveBeenCalled();
     expect(mocks.openDraft).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith(repairDraft.id, repairDraft.revision);
     view.unmount();
   });
 

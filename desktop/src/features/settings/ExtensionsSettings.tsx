@@ -138,6 +138,10 @@ export function ExtensionsSettings(): ReactElement {
           dismissOnOutsidePress
         >
           <div className="dialog-form">
+            <p className="dialog-note">
+              Preferences will be removed. Any private document data will be kept separately on this device
+              and will not be restored automatically if you reinstall the extension.
+            </p>
             {uninstallFailure !== null && (
               <InlineNotice title="The extension was not uninstalled">{uninstallFailure}</InlineNotice>
             )}

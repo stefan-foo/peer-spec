@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type { Draft } from "../generated/bindings";
+import { binaryFrame } from "./binaryFrame";
 import { call } from "./host";
 
 /*
@@ -10,16 +11,6 @@ import { call } from "./host";
  * body is a frame: a 4-byte big-endian length N, a UTF-8 JSON header of N bytes, then the payload.
  * Tauri's Isolation pattern encrypts a binary body like any other and the host reads it unchanged.
  */
-
-const lengthBytes = 4;
-
-/** A frame of `header` followed by `payload`. */
-async function frame(header: unknown, payload: Blob): Promise<ArrayBuffer> {
-  const json = new TextEncoder().encode(JSON.stringify(header));
-  const length = new Uint8Array(lengthBytes);
-  new DataView(length.buffer).setUint32(0, json.byteLength);
-  return new Blob([length, json, payload]).arrayBuffer();
-}
 
 /**
  * `add_draft_attachment`: adds one file to the draft's attachments when `expectedRevision` is still
@@ -33,7 +24,7 @@ export async function addDraftAttachment(
   name: string,
   content: Blob,
 ): Promise<Draft> {
-  const body = await frame({ draft_id: draftId, expected_revision: expectedRevision, name }, content);
+  const body = await binaryFrame({ draft_id: draftId, expected_revision: expectedRevision, name }, content);
   return call("add_draft_attachment", body);
 }
 

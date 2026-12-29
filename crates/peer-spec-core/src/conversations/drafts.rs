@@ -199,14 +199,15 @@ pub(super) fn publish_transient(
     Ok(())
 }
 
-/// Publishes a viewer draft and its private context atomically. An anchored composer replaces
-/// prior inline and side-chat composers after the caller installs its verified source. A global
-/// draft prepared for immediate viewer submission leaves the person's composers alone.
+/// Save the approved text, source and any private context in one writer transaction.
+/// A reviewed draft must find the inline composer free. Manual refinement still replaces
+/// earlier inline work. Global viewer submissions leave the person's composers alone.
 pub(crate) fn publish_viewer_draft(
     state: &mut crate::WriterSection<'_>,
     transient: &TransientDraft,
     installed: Option<&str>,
-    context: &crate::plugins::ask_context::ViewerRequestContext,
+    context: Option<&crate::plugins::ask_context::ViewerRequestContext>,
+    reviewed_body: Option<&str>,
 ) -> Result<Draft, WorkbenchError> {
     let draft = &transient.draft;
     let specification_id = draft.specification_id.as_deref().ok_or_else(|| {
@@ -216,7 +217,14 @@ pub(crate) fn publish_viewer_draft(
         &state.store.connection,
         rusqlite::TransactionBehavior::Immediate,
     )?;
-    let replaced = if transient.inline.is_some() {
+    let replaced = if reviewed_body.is_some() {
+        deletion::require_free_inline_composer(
+            &transaction,
+            &state.transient_drafts,
+            specification_id,
+        )?;
+        Vec::new()
+    } else if transient.inline.is_some() {
         deletion::replace_specification_drafts(
             &transaction,
             &state.transient_drafts,
@@ -231,16 +239,18 @@ pub(crate) fn publish_viewer_draft(
         installed,
         draft.revision,
         &draft.title,
-        &draft.body,
+        reviewed_body.unwrap_or(&draft.body),
     )?;
-    crate::plugins::ask_context::append(
-        &transaction,
-        Holder::Draft {
-            draft_id: &draft.id,
-            revision: draft.revision,
-        },
-        std::slice::from_ref(context),
-    )?;
+    if let Some(context) = context {
+        crate::plugins::ask_context::append(
+            &transaction,
+            Holder::Draft {
+                draft_id: &draft.id,
+                revision: draft.revision,
+            },
+            std::slice::from_ref(context),
+        )?;
+    }
     let saved = required_draft(&transaction, &draft.id)?;
     transaction.commit()?;
     deletion::publish_draft_replacement(state, replaced)?;

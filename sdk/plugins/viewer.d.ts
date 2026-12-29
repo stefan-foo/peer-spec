@@ -22,6 +22,12 @@ export interface PeerSpecCapabilities {
   refine: boolean;
   /** `refine` accepts separate agent context; older hosts omit this capability. */
   refineContext?: boolean;
+  /** The host can review a suggested answer-only draft before opening the composer. */
+  compose?: boolean;
+  /** The user may open a literal HTTPS address in the displayed source after review. */
+  openLink?: boolean;
+  /** Available only for a shared discussion. Joined guests have text-only peer drafts. */
+  peerDraft?: "text" | "images";
   /** `ask`: a request can go to the person's own agent in the background. */
   ask: boolean;
   /** `ask` accepts separate agent context; older hosts omit this capability. */
@@ -35,6 +41,8 @@ export interface PeerSpecCapabilities {
   edit: boolean;
   /** Reveals a program-resolved raster artifact in the file manager; absent in older hosts. */
   revealArtifact?: boolean;
+  /** Private data for this document only. */
+  privateState?: boolean;
 }
 
 /** Agent pointing in the reader. */
@@ -103,6 +111,8 @@ export interface PeerSpecViewerLoad {
   document: PeerSpecViewerDocument;
   appearance: PeerSpecAppearance;
   capabilities: PeerSpecCapabilities;
+  /** Null in previews and on hosts that do not grant this capability. */
+  privateState: PeerSpecPrivateState | null;
   pointerMode: PeerSpecPointerMode;
   /**
    * What `saveViewState` last kept for this document during this app session; `null` when
@@ -132,6 +142,7 @@ export interface PeerSpecLoadMessage {
   document: PeerSpecViewerDocument;
   appearance: PeerSpecAppearance;
   capabilities?: PeerSpecCapabilities;
+  privateStateScope?: string;
   pointerMode?: PeerSpecPointerMode;
   viewState?: unknown;
   preferences?: PeerSpecViewerPreferences | null;
@@ -175,7 +186,7 @@ export interface PeerSpecRevealArtifactMessage {
 /**
  * Frame to host: a source action on a passage of the shown revision. `ask` also carries `text`
  * (at most 4000 characters, not blank) and `conversation`, and is answered with a
- * {@link PeerSpecAskReceipt}; `reference` and `refine` are answered with `null`.
+ * {@link PeerSpecAskReceipt}; `reference`, `refine` and `compose` are answered with `null`.
  */
 export type PeerSpecSelectionMessage = {
   type: "peer-spec/selection";
@@ -185,6 +196,9 @@ export type PeerSpecSelectionMessage = {
   selection: PeerSpecSelection;
 } & (
   | { action: "reference" }
+  | { action: "openLink" }
+  | { action: "compose"; draft: { recipient: "agent"; message: string; images: Blob[] }; context: PeerSpecAskContext }
+  | { action: "compose"; draft: { recipient: "peers"; message: string; images: Blob[] }; context?: never }
   | { action: "refine"; context?: PeerSpecAskContext }
   | { action: "ask"; text: string; conversation: PeerSpecConversation; context?: PeerSpecAskContext }
 );
@@ -249,7 +263,90 @@ export interface PeerSpecEditAnswer {
   summary?: string;
 }
 
+/** A serializable private record uses JSON values only. All numbers must be finite. */
+export type PeerSpecJson = null | boolean | number | string | PeerSpecJson[] | PeerSpecRecord;
+export interface PeerSpecRecord {
+  [key: string]: PeerSpecJson;
+}
+
+/** Only a handle from the current document and viewer can access this scope. */
+export type PeerSpecPrivateStateMessage = {
+  type: "peer-spec/private-state";
+  id: string;
+  scope: string;
+} & (
+  | { action: "read" }
+  | { action: "readFile"; digest: string }
+  | ({ action: "saveFile" } & PeerSpecResource)
+  | { action: "autosave"; value: PeerSpecRecord }
+  | { action: "save"; expected: string | null; value: PeerSpecRecord | null }
+);
+
+export interface PeerSpecImportMessage extends PeerSpecImport {
+  type: "peer-spec/import";
+  version: 1;
+  session: string;
+}
+
+export interface PeerSpecImportPreviewMessage {
+  type: "peer-spec/import-preview";
+  session: string;
+  result: PeerSpecImportPreview | null;
+}
+
+export interface PeerSpecImportCancelMessage {
+  type: "peer-spec/import-cancel";
+  session: string;
+}
+
+/** A cleared value can still have a version. Pass the returned version unchanged to save. */
+export interface PeerSpecPrivateSnapshot {
+  version: string | null;
+  value: PeerSpecRecord | null;
+  /** A failed autosave for this exact revision in this window. Reconcile before saving. */
+  unsaved?: PeerSpecRecord;
+}
+
+/** The handle expires on navigation or revision change. Save refuses conflicting writes. */
+export interface PeerSpecPrivateState {
+  readonly scope: string;
+  read(): Promise<PeerSpecPrivateSnapshot>;
+  /** Returns a retained, digest-verified local file or null. No path access. */
+  readFile(digest: string): Promise<Blob | null>;
+  /** Retains 1 byte to 32 MiB under the quoted SHA-256 present in this document. */
+  saveFile(digest: string, bytes: Blob): Promise<void>;
+  /** After read(), queue a complete replacement. Pending snapshots coalesce.
+   * Conflicts require another read. Never reuse a handle after navigation. */
+  autosave(value: PeerSpecRecord): Promise<{version:string}>;
+  save(expected: string | null, value: PeerSpecRecord | null): Promise<PeerSpecPrivateSnapshot>;
+}
+
+/** Import frames receive the chosen title and optional current document, never device paths. */
+export interface PeerSpecImport {
+  title: string;
+  source: string | null;
+  maxBytes: number;
+  appearance: PeerSpecAppearance;
+}
+
+export interface PeerSpecResource {
+  /** Lowercase SHA-256, quoted in the reviewed source document. */
+  digest: string;
+  bytes: Blob;
+}
+
+export interface PeerSpecImportPreview {
+  /** Optional verified local copies. Not included in shared documents or replica data. */
+  files?: readonly PeerSpecResource[];
+  source: string;
+  summary: string;
+}
+
 export interface PeerSpecViewerApi {
+  /** Runs only in the project import dialog, never in a document reader. */
+  onImport(callback: (input: PeerSpecImport) => void): void;
+  /** Propose a result or withdraw it. The person reviews and confirms in PeerSpec. */
+  prepareImport(result: PeerSpecImportPreview | null): void;
   /**
    * Registers a callback for every load message. A callback registered after a
    * load already arrived is called at once with the latest load.
@@ -284,8 +381,11 @@ export interface PeerSpecViewerApi {
    */
   undoEdit(change: number): Promise<null>;
 
-  /** Requests agent pointing or leaves it; the host confirms the mode through the next load. */
+  /** Requests agent pointing when refine or compose is available. The host confirms the mode in a load. */
   setPointerMode(mode: PeerSpecPointerMode): void;
+
+  /** Select an HTTPS URL in the current source. The host requires a separate confirmation. */
+  openLink(selection: PeerSpecSelection): Promise<null>;
 
   /** Inserts a source passage into the open chat composer (needs `capabilities.reference`). */
   reference(selection: PeerSpecSelection): Promise<null>;
@@ -296,6 +396,17 @@ export interface PeerSpecViewerApi {
    * unsupported hosts reject instead of discarding the context. No message or turn is sent.
    */
   refine(selection: PeerSpecSelection, options?: { context?: PeerSpecAskContext }): Promise<null>;
+
+  /**
+   * Reviews a suggested draft in the host. A private agent question uses /ask. A peer draft
+   * addresses the people in a shared specification. Neither action posts a message.
+   * The visible message is limited to 16 KiB UTF-8. Images are up to ten JPEG or PNG Blobs,
+   * at most 2 MiB each and 6 MiB combined. A cancellation or unavailable recipient rejects.
+   */
+  compose(selection: PeerSpecSelection, draft: {
+    message: string;
+    images?: readonly Blob[];
+  } & ({ recipient: "agent"; context: PeerSpecAskContext } | { recipient: "peers"; context?: never })): Promise<null>;
 
   /**
    * Sends `text` about the source passage to the person's own agent in the background; no

@@ -152,8 +152,11 @@ export async function run(app) {
   await window.setAppearance("Dark");
   await window.screenshot("02-card-dark");
   // A side chat follows its parent's physical edge while preserving the unsent card.
-  const movePanel = `${PANEL_THREAD} [data-region-move="panel"]`;
-  await window.click(movePanel);
+  const movePanel = async (key) => {
+    await window.evaluate(`document.querySelector('${PANEL_THREAD} [data-region-move="panel"]').focus()`);
+    await window.press(key);
+  };
+  await movePanel("ArrowLeft");
   await window.waitForSelector('#shell-panel[data-side="left"]');
   const movedCard = await shownCard(window);
   const movedPanel = await rectOf(window, PANEL);
@@ -161,7 +164,7 @@ export async function run(app) {
   near("The left panel's side chat bottom", movedCard.bottom, movedPanel.bottom);
   near("The moved side chat's width", movedCard.width, card.width);
   await window.screenshot("02b-card-beside-left-panel");
-  await window.click(movePanel);
+  await movePanel("ArrowRight");
   await window.waitForSelector('#shell-panel[data-side="right"]');
   await shownCard(window);
   await window.setAppearance("Light");
