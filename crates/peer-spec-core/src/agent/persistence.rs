@@ -882,6 +882,10 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
     // The rendered preview is a presentation of `provisional_text`, never stored.
     let stored = AgentRun {
         provisional_html: None,
+        provisional_step: run
+            .provisional_step
+            .clone()
+            .map(|step| super::ProvisionalStep { html: None, ..step }),
         capacity_retry: if run.status.is_active() {
             run.capacity_retry.clone()
         } else {

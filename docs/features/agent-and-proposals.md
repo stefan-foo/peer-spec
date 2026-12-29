@@ -1062,8 +1062,9 @@ collapsed; restoring a group never shares it with another person. Internal trace
 participants see presence and posted answers, never another person’s commands or reasoning.
 
 Each subagent the agent starts has a row with its name, what it does now and how long it has worked.
-While the turn runs the rows stay together below the newest work, as a small table; once it settles
-each is where the agent started it, with **Done** (or how else it ended) and its duration. A row opens
+It stays where the agent started it, so rows started together read as a small table, and ends with
+**Done** (or how else it ended) and its duration. A message likewise stays where it began when work
+follows it. A row opens
 into the subagent's own steps: its messages and final report, reasoning summaries, commands and files.
 This works with Codex, Claude Code and OpenCode 2.x. Subagents have the access of the turn that started
 them. With Claude Code they run in the foreground, so the turn ends after them.

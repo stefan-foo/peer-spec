@@ -110,6 +110,7 @@ impl ProposalFixture {
             effective_reasoning_effort: None,
             provisional_text: "Suggested change".into(),
             provisional_html: None,
+            provisional_step: None,
             failure_kind: None,
             capacity_retry: None,
             retry_attempt: 0,

@@ -2,6 +2,7 @@ import type {
   AgentRunStatus,
   LookedPicture,
   ProviderKind,
+  ProvisionalStep,
   RunCorrection,
   RunWorkStep,
   RunWorkStepKind,
@@ -107,6 +108,8 @@ export interface WorkLineModel {
    * transcript shows as it streams; `null` under the same conditions as `interim`.
    */
   interimHtml: string | null;
+  /** The interim message as a step, for placing it before a steering message sent after it began. */
+  interimStep: WorkStepModel | null;
 }
 
 /** The verb the step list shows for each kind of reported work (prototype `.wk-steps .v`). */
@@ -280,12 +283,40 @@ function stepModels(steps: readonly RunWorkStep[], active: boolean, scope = ""):
   });
 }
 
+function interimStepOf(text: string, place: ProvisionalStep): RunWorkStep {
+  const at = place.started_at ?? null;
+  return {
+    id: place.id,
+    kind: "Commentary",
+    label: text,
+    detail: null,
+    html: place.html ?? null,
+    started_at: at,
+    ended_at: at ?? "",
+    subagents: null,
+  };
+}
+
+/**
+ * The current message among the work that followed it, as the commentary step it becomes if a later
+ * message begins, so it never moves; `null` while no step followed it.
+ */
+function stepsAroundInterim(
+  steps: readonly RunWorkStep[],
+  text: string,
+  place: ProvisionalStep,
+): readonly RunWorkStep[] | null {
+  if (steps.some((step) => step.id === place.id)) return steps;
+  if (place.position >= steps.length) return null;
+  return [...steps.slice(0, place.position), interimStepOf(text, place), ...steps.slice(place.position)];
+}
+
 /**
  * Counts only provider-reported activity. Retention notices never count as work.
  *
- * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
- * the run is active it is shown after every reported step; a stopped run keeps what it streamed
- * (never the core's in-progress placeholder), any other settled run has none.
+ * `interimText` is the run's streamed provisional answer, shown after every reported step, or where
+ * it began once work followed it (`interimStep`, `AgentRun.provisional_step`). A stopped run keeps
+ * what it streamed (never the core's in-progress placeholder), any other settled run has none.
  *
  * `interimHtml` is the run's rendered preview (`AgentRun.provisional_html`), shown the same way.
  *
@@ -313,13 +344,18 @@ export function workLineModel(
   correction: RunCorrection | null = null,
   requestedProvider: ProviderKind | null = null,
   retry: { attempt: number; countingDown: boolean } | null = null,
+  interimStep: ProvisionalStep | null = null,
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const failure = status !== null && isDismissibleFailure(status) ? error : null;
   const stopped = status === "Stopped";
   // A stopped turn keeps the partial answer it streamed; the placeholder is not the agent's text.
-  const keepsInterim = (active || stopped) && !isProvisionalPlaceholder(interimText);
+  const hasInterim =
+    (active || stopped) && interimText.trim() !== "" && !isProvisionalPlaceholder(interimText);
   const reported = steps ?? [];
+  const around =
+    hasInterim && interimStep !== null ? stepsAroundInterim(reported, interimText, interimStep) : null;
+  const keepsInterim = hasInterim && around === null;
   const starts = reported.flatMap((step) => {
     const time = instant(step.started_at);
     return time === null || isNotice(step.kind) ? [] : [time];
@@ -394,8 +430,12 @@ export function workLineModel(
     visible: active || reported.length > 0 || failure !== null || stopped,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
-    interim: keepsInterim && interimText.trim() !== "" ? interimText : null,
+    interim: keepsInterim ? interimText : null,
     interimHtml: keepsInterim && interimHtml !== null && interimHtml.trim() !== "" ? interimHtml : null,
-    steps: stepModels(reported, active),
+    interimStep:
+      keepsInterim && interimStep !== null
+        ? (stepModels([interimStepOf(interimText, interimStep)], active)[0] ?? null)
+        : null,
+    steps: stepModels(around ?? reported, active),
   };
 }

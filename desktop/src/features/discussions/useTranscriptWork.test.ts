@@ -213,6 +213,24 @@ describe("transcript work and streamed activity", () => {
     view.unmount();
   });
 
+  it("keeps the previous message until the steps that hold it arrive", async () => {
+    const place = (id: string, position: number) => ({ id, position, html: null });
+    reads.run = { ...run, provisional_text: "First message", provisional_step: place("m1", 0) };
+    vi.mocked(conversationWorkSteps).mockResolvedValue([{ ...batch, steps: [] }]);
+    const view = mount(h(Probe));
+    await settle();
+    expect(view.container.textContent).toContain('"interim":"First message"');
+    reads.run = { ...run, provisional_text: "Second message", provisional_step: place("m2", 1) };
+    view.rerender(h(Probe));
+    expect(view.container.textContent).toContain('"interim":"First message"');
+    vi.mocked(conversationWorkSteps).mockResolvedValue([batch]);
+    act(() => {
+      cache.apply([{ sequence: 1, kind: { RunChanged: { run_id: "r1", version: 1 } } }]);
+    });
+    await settle();
+    expect(view.container.textContent).toContain('"interim":"Second message"');
+  });
+
   it("keeps admitted progress and reported steps when a batch refresh fails", async () => {
     const view = mount(h(Probe, { activeRunId: "r1" }));
     await settle();

@@ -6,8 +6,8 @@
 //! among the turn's other work steps.
 use super::{FINAL_LIMIT, preview::text as preview_text};
 use crate::WorkbenchError;
-use crate::agent::work_steps::{PositionedStep, RunWorkStepKind, StepUpdate};
-use crate::agent::{ProviderKind, unavailable};
+use crate::agent::work_steps::{PositionedStep, RunWorkStepKind, StepUpdate, observed_at};
+use crate::agent::{ProviderKind, ProvisionalStep, unavailable};
 use std::time::SystemTime;
 
 /// One turn's text messages. A message that is only whitespace is neither an answer nor
@@ -94,6 +94,21 @@ impl TextSegments {
             .map_or("", |index| self.parts[index].text.as_str())
     }
 
+    /// Where the answer so far stands among the work steps, and the step it becomes if a later
+    /// message follows.
+    pub(in crate::agent) fn answer_step(&self) -> Option<ProvisionalStep> {
+        self.last().map(|index| ProvisionalStep {
+            id: self.step_id(index),
+            position: self.parts[index].position,
+            started_at: observed_at(self.parts[index].started_at).ok(),
+            html: None,
+        })
+    }
+
+    fn step_id(&self, index: usize) -> String {
+        format!("{}-text-{}", self.provider.id(), self.parts[index].key)
+    }
+
     fn part(&mut self, key: &str, steps: usize) -> &mut Part {
         // Text nearly always continues the last message.
         let index = match self.parts.iter().rposition(|part| part.key == key) {
@@ -137,12 +152,12 @@ impl TextSegments {
         };
         let mut steps = Vec::new();
         for index in 0..last {
+            let id = self.step_id(index);
             let part = &mut self.parts[index];
             if !part.unrecorded {
                 continue;
             }
             part.unrecorded = false;
-            let id = format!("{}-text-{}", self.provider.id(), part.key);
             let Some(update) = commentary_step(id, &part.text) else {
                 continue;
             };
@@ -226,11 +241,24 @@ mod tests {
         let steps = text.append("3", "Done.", 4).unwrap();
         assert_eq!(details(&steps), ["Then the room."]);
         assert_eq!(steps[0].position, 2);
+        assert_eq!(text.answer_step().unwrap().position, 5);
         // An update of an inserted step keeps its place: [first, read, second, x, y].
         let steps = text.replace("1", "Reading the plan first.", 5).unwrap();
         assert_eq!(details(&steps), ["Reading the plan first."]);
         assert_eq!(steps[0].position, 0);
         assert_eq!(text.append("4", "More.", 5).unwrap()[0].position, 5);
+    }
+
+    /// The current message is already shown where its commentary step goes in later.
+    #[test]
+    fn the_answer_stands_where_it_would_settle() {
+        let mut text = text();
+        assert_eq!(text.answer_step(), None);
+        text.append("1", "Reading.", 1).unwrap();
+        let shown = text.answer_step().unwrap();
+        let settled = text.append("2", "Done.", 3).unwrap();
+        assert_eq!(shown.id, settled[0].update.id);
+        assert_eq!(shown.position, settled[0].position);
     }
 
     #[test]

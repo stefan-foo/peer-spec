@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { ConversationRunWorkSteps, Message } from "../../generated/bindings";
+import type { AgentRun, ConversationRunWorkSteps, Message } from "../../generated/bindings";
 import { conversationWorkSteps } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
@@ -139,7 +139,19 @@ export function useTranscriptWork(
       }),
     [conversationId, followedRunId, cache, refresh],
   );
-  const { run, failure } = useAgentRun(followedRunId);
+  const { run: latest, failure } = useAgentRun(followedRunId);
+  const [shownRun, setShownRun] = useState<AgentRun | null>(null);
+  const steps = followedRunId === null ? null : (current?.runs.get(followedRunId)?.steps ?? null);
+  // The run can be read before the steps that hold its previous message. That message stays until they
+  // arrive, unless they cannot be read.
+  const ahead =
+    latest?.provisional_step != null &&
+    steps !== null &&
+    latest.provisional_step.position > steps.length &&
+    current?.failure === null;
+  const run =
+    ahead && shownRun?.run_id === latest.run_id && shownRun.status === latest.status ? shownRun : latest;
+  if (run !== shownRun) setShownRun(run);
   return useMemo(() => {
     if (conversationId === null) return null;
     const ownRun = run?.run_id === followedRunId && run.conversation_id === conversationId ? run : null;
@@ -180,6 +192,7 @@ export function useTranscriptWork(
               ownRun?.retry_attempt
                 ? { attempt: ownRun.retry_attempt, countingDown: ownRun.capacity_retry != null }
                 : null,
+              ownRun?.provisional_step,
             ),
           }
         : null;

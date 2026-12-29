@@ -382,31 +382,33 @@ function staticWorkMarkup(
   );
 }
 
-/**
- * Steers are placed in message order, using the posted time and the retained order of work. While the
- * turn runs, its subagents stay together below the newest work; settled, each is where it was started.
- */
+/** Steers are placed in message order, using the posted time and the retained order of work. */
 function workSections(model: WorkLineModel, messages: readonly Message[], steeredIds: readonly string[]) {
-  const subagents = model.active ? model.steps.filter((step) => step.subagent !== null) : [];
-  const steps = subagents.length === 0 ? model.steps : model.steps.filter((step) => step.subagent === null);
+  const steers = messages.filter((message) => steeredIds.includes(message.id));
+  const steeredAt = Date.parse(steers.at(-1)?.recorded_at ?? "");
+  const { interimStep } = model;
+  const interimBefore = interimStep?.observedAt != null && interimStep.observedAt < steeredAt;
+  const steps = interimBefore ? [...model.steps, interimStep] : model.steps;
   let from = 0;
-  const before = messages
-    .filter((message) => steeredIds.includes(message.id))
-    .map((message) => {
-      const at = Date.parse(message.recorded_at);
-      // Keep the observed prefix together, including commentary inserted before a previously logged
-      // step. A start wins over a completion so an in-flight command stays where it began.
-      let end = steps.length;
-      while (end > from) {
-        const observedAt = steps[end - 1]?.observedAt;
-        if (observedAt != null && observedAt < at) break;
-        end -= 1;
-      }
-      const section = { steer: message.id, steps: steps.slice(from, end) };
-      from = end;
-      return section;
-    });
-  return { before, tail: [...steps.slice(from), ...subagents] };
+  const before = steers.map((message) => {
+    const at = Date.parse(message.recorded_at);
+    // Keep the observed prefix together, including commentary inserted before a previously logged
+    // step. A start wins over a completion so an in-flight command stays where it began.
+    let end = steps.length;
+    while (end > from) {
+      const observedAt = steps[end - 1]?.observedAt;
+      if (observedAt != null && observedAt < at) break;
+      end -= 1;
+    }
+    const section = { steer: message.id, steps: steps.slice(from, end) };
+    from = end;
+    return section;
+  });
+  const remaining: WorkLineModel = { ...model, steps: steps.slice(from) };
+  return {
+    before,
+    remaining: interimBefore ? { ...remaining, interim: null, interimHtml: null } : remaining,
+  };
 }
 
 /** The latest active work bodies, updated without replacing messages or their inline change cards. */
@@ -416,13 +418,17 @@ export function transcriptWorkUpdates(
   messages: readonly Message[] = [],
   steeredMessages?: TranscriptMarkers["steeredMessages"],
 ): readonly { runId: string; markup: string }[] {
-  const update = (runId: string, model: WorkLineModel, steers: readonly string[] = []) => ({
-    runId,
-    markup: workMarkup(runId, { ...model, steps: workSections(model, messages, steers).tail }),
-  });
-  const updates = [...(work ?? [])].flatMap(([runId, model]) => (model.active ? [update(runId, model)] : []));
-  if (working?.work.active === true)
-    updates.push(update(working.runId, working.work, steeredMessages?.get(working.runId)));
+  const updates = [...(work ?? [])].flatMap(([runId, model]) =>
+    model.active ? [{ runId, markup: workMarkup(runId, model) }] : [],
+  );
+  if (working?.work.active === true) {
+    const { runId } = working;
+    const { before, remaining } = workSections(working.work, messages, steeredMessages?.get(runId) ?? []);
+    for (const { steer, steps } of before)
+      if (steps.length > 0)
+        updates.push({ runId: `${runId}:${steer}`, markup: priorStepsMarkup(runId, steer, steps, true) });
+    updates.push({ runId, markup: workMarkup(runId, remaining) });
+  }
   return updates;
 }
 
@@ -883,8 +889,20 @@ function priorWorkMarkup(
   return (
     `<article class="discussion-message is-agent is-own"><div class="discussion-bubble">` +
     `<header><strong>${escapeText(agentLabel)}</strong></header>` +
-    `<div class="discussion-message-body"><div class="discussion-work" id="work-${escapeText(runId)}:${escapeText(steer)}">` +
-    `<ol class="discussion-work-steps">${workStepsMarkup(steps, active)}</ol></div></div></div></article>`
+    `<div class="discussion-message-body">${priorStepsMarkup(runId, steer, active ? [] : steps, active)}</div></div></article>`
+  );
+}
+
+/** The steps before a steering message; while the turn runs they are sent like its other work. */
+function priorStepsMarkup(
+  runId: string,
+  steer: string,
+  steps: WorkLineModel["steps"],
+  active: boolean,
+): string {
+  return (
+    `<div class="discussion-work${active ? " is-running is-prior" : ""}" id="work-${escapeText(runId)}:${escapeText(steer)}">` +
+    `<ol class="discussion-work-steps">${workStepsMarkup(steps, active)}</ol></div>`
   );
 }
 
@@ -931,7 +949,7 @@ export function transcriptMarkup(
     const live = markers.working?.runId === runId ? markers.working : null;
     const model = live?.work ?? work.get(runId);
     if (model?.visible !== true) continue;
-    const { before, tail } = workSections(model, messages, steeredMessages);
+    const { before, remaining } = workSections(model, messages, steeredMessages);
     if (before.length === 0) continue;
     for (const { steer, steps } of before) {
       const articles = workBefore.get(steer) ?? [];
@@ -940,9 +958,8 @@ export function transcriptMarkup(
     }
     if (live !== null) liveAfterSteer = before.at(-1)?.steer;
     remainingWork.set(runId, {
-      ...model,
-      steps: tail,
-      visible: live !== null || tail.length > 0,
+      ...remaining,
+      visible: live !== null || remaining.steps.length > 0,
     });
   }
   const lastCopied = messages.findIndex((message) => message.id === markers.forkedFrom?.last_message_id);

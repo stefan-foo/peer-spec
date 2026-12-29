@@ -406,6 +406,12 @@ fn a_running_turn_reads_with_its_preview_rendered_as_markdown_and_never_stores_i
     assert_eq!(run.provisional_html, None, "a settled run has no preview");
     run.status = AgentRunStatus::Running;
     run.provisional_text = "## Findings\n\n- one\n- two".into();
+    run.provisional_step = Some(ProvisionalStep {
+        id: "text-1".into(),
+        position: 2,
+        started_at: None,
+        html: None,
+    });
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
 
     let read = app.agent_run(&fixture.run_id).unwrap();
@@ -419,6 +425,9 @@ fn a_running_turn_reads_with_its_preview_rendered_as_markdown_and_never_stores_i
             .provisional_html,
         read.provisional_html
     );
+    let step = read.provisional_step.as_ref().unwrap();
+    assert_eq!(step.position, 2);
+    assert!(step.html.as_deref().unwrap().contains("<li>two</li>"));
 
     // Saving what was read keeps the preview out of the stored snapshot.
     persistence::save(&app.writer().unwrap().store.connection, &read).unwrap();
@@ -428,7 +437,9 @@ fn a_running_turn_reads_with_its_preview_rendered_as_markdown_and_never_stores_i
         .store
         .connection
         .query_row(
-            "SELECT json_extract(snapshot,'$.provisional_html') FROM agent_runs WHERE id=?1",
+            "SELECT coalesce(json_extract(snapshot,'$.provisional_html'),
+                    json_extract(snapshot,'$.provisional_step.html'))
+             FROM agent_runs WHERE id=?1",
             [&fixture.run_id],
             |row| row.get::<_, Option<String>>(0),
         )

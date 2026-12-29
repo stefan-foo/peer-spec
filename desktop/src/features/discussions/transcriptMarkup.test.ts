@@ -153,7 +153,13 @@ describe("transcriptMarkup", () => {
       }),
     ).toBe(active);
     expect(active).not.toContain("third-command");
-    const [update] = transcriptWorkUpdates(new Map(), working, messages, steeredMessages);
+    // The work before a steer is updated in place too, so it does not render the transcript again.
+    const updates = transcriptWorkUpdates(new Map(), working, messages, steeredMessages);
+    expect(updates.map(({ runId }) => runId)).toEqual(["run:steer", "run:steer-2", "run"]);
+    expect(active).toContain('id="work-run:steer"');
+    expect(updates[0]?.markup).toContain("first-command");
+    expect(updates[1]?.markup).toContain("second-command");
+    const update = updates[2];
     expect(update?.markup).toContain("Progress after second steer");
     expect(update?.markup).toContain("third-command");
     expect(update?.markup).not.toContain("first-command");
@@ -175,7 +181,7 @@ describe("transcriptMarkup", () => {
       "second-command",
       'id="message-steer-2"',
     ];
-    order(active, ...prior, 'id="work-run"', "The agent is cooking");
+    order(active, ...prior.filter((item) => item.startsWith("id=")), 'id="work-run"', "The agent is cooking");
     const completedMessages = [
       ...messages,
       message({
@@ -205,6 +211,31 @@ describe("transcriptMarkup", () => {
     const answer = completed.slice(completed.indexOf('<article id="message-run"'));
     expect(answer).toContain('<span class="discussion-message-meta">fixture · Worked for 15s</span>');
     expect(answer).not.toContain("discussion-work-status");
+  });
+
+  it("keeps the current message above a steer sent after it began", () => {
+    const messages = [message({ id: "steer", recorded_at: "2026-10-05T10:00:06.000Z" })];
+    const steered = new Map([["run", ["steer"]]]);
+    const sections = (started_at: string) => {
+      const place = { id: "text-1", position: 0, started_at, html: "<p>Reading the plan</p>" };
+      const work = workLineModel(
+        "Running",
+        [],
+        0,
+        "Reading",
+        null,
+        "<p>Reading the plan</p>",
+        null,
+        null,
+        null,
+        place,
+      );
+      return transcriptWorkUpdates(new Map(), { runId: "run", work }, messages, steered)
+        .filter(({ markup }) => markup.includes("Reading the plan"))
+        .map(({ runId }) => runId);
+    };
+    expect(sections("2026-10-05T10:00:05.000Z")).toEqual(["run:steer"]);
+    expect(sections("2026-10-05T10:00:07.000Z")).toEqual(["run"]);
   });
 
   it.each(["Failed", "Stopped"] as const)("shows the %s state after steering", (status) => {
@@ -503,7 +534,7 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain("visible-truncation");
   });
 
-  it("shows a settled subagent where it was started, outside the groups, and a running one below the newest work", () => {
+  it("shows a subagent where it was started, outside the groups, while the turn runs and once it settled", () => {
     const step = (kind: "Command" | "Subagent", id: string) => ({
       id,
       kind,
@@ -530,7 +561,63 @@ describe("transcriptMarkup", () => {
       runId: "run",
       work: workLineModel("Running", steps, 0),
     })[0];
-    expect(order(live?.markup ?? "").at(-1)).toBe("review");
+    expect(order(live?.markup ?? "")).toEqual(["before", "review", "after"]);
+  });
+
+  it("never moves the agent's message above work that was already shown below or before it", () => {
+    const at = "2026-10-05T10:00:00Z";
+    const step = (kind: "Command" | "Subagent" | "Commentary", id: string) => ({
+      id,
+      kind,
+      label: id,
+      detail: kind === "Commentary" ? id : null,
+      started_at: at,
+      ended_at: at,
+      subagents: kind === "Subagent" ? [{ thread_id: id, status: "Running" as const }] : null,
+    });
+    const place = (id: string, position: number) => ({ id, position, html: `<p>${id}</p>` });
+    const shown = (steps: ReturnType<typeof step>[], message: ReturnType<typeof place>) => {
+      const work = workLineModel(
+        "Running",
+        steps,
+        0,
+        message.id,
+        null,
+        message.html,
+        null,
+        null,
+        null,
+        message,
+      );
+      const markup = transcriptWorkUpdates(new Map(), { runId: "run", work })[0]?.markup ?? "";
+      const visible = markup.replace(/<[^>]*>/g, " ");
+      return ["reviewer", "first text", "tests", "second text"]
+        .filter((text) => visible.includes(text))
+        .map((text) => {
+          expect(visible.split(text)).toHaveLength(2);
+          return { text, index: visible.indexOf(text) };
+        })
+        .sort((one, other) => one.index - other.index)
+        .map(({ text }) => text);
+    };
+    const reviewer = step("Subagent", "reviewer");
+    const tests = step("Command", "tests");
+    const first = step("Commentary", "first text");
+    // It begins below the subagent, stays there while a command follows, and when it settles.
+    expect(shown([reviewer], place("first text", 1))).toEqual(["reviewer", "first text"]);
+    expect(shown([reviewer, tests], place("first text", 1))).toEqual(["reviewer", "first text", "tests"]);
+    expect(shown([reviewer, first, tests], place("second text", 3))).toEqual([
+      "reviewer",
+      "first text",
+      "tests",
+      "second text",
+    ]);
+    // The steps can arrive before the run that follows them: the message is not shown twice.
+    expect(shown([reviewer, first, tests], place("first text", 1))).toEqual([
+      "reviewer",
+      "first text",
+      "tests",
+    ]);
   });
 
   it("adds the reasoning level after the model of your own agent's answers only (REQ-113.3)", () => {

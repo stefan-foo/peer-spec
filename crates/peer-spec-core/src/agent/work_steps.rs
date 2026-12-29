@@ -16,7 +16,7 @@ pub(super) const SUBAGENT_ID_LIMIT: usize = 256;
 /// The longest commentary detail kept: the agent's own words are larger than a reasoning summary
 /// and are read in full, but stay bounded so a run's evidence does not grow with its text
 /// (SPEC-034 D5). The posted answer keeps its own, larger bound.
-const COMMENTARY_LIMIT: usize = 16 * 1024;
+pub(super) const COMMENTARY_LIMIT: usize = 16 * 1024;
 const LABEL_LIMIT: usize = 256;
 /// The work a run keeps of all its subagents together. Their oldest steps make room for new ones,
 /// so what a subagent does now stays known however long it works.
@@ -256,7 +256,7 @@ pub(super) struct PositionedStep {
     pub update: StepUpdate,
 }
 
-fn observed_at(time: SystemTime) -> Result<String, WorkbenchError> {
+pub(super) fn observed_at(time: SystemTime) -> Result<String, WorkbenchError> {
     let observed = time
         .duration_since(UNIX_EPOCH)
         .map_err(|_| unavailable("System clock precedes Unix epoch."))?;

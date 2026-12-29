@@ -365,6 +365,11 @@ export type AgentRun = {
 	 *  the snapshot, and `None` while there is no text to show.
 	 */
 	provisional_html?: string | null,
+	/**
+	 *  Where `provisional_text` stands among the run's work steps, for a provider that settles a
+	 *  message only once a later one begins. `None` places it after every step.
+	 */
+	provisional_step?: ProvisionalStep | null,
 	error: string | null,
 	/**
 	 *  Why the run failed, set with `error` when a failure is recorded; `None` for every other
@@ -5261,6 +5266,18 @@ export type ProviderStatus = {
 	 *  when its program's list cannot be read, and says why.
 	 */
 	model_source: ModelSource,
+};
+
+/**  The place of a running turn's current message among its work steps. */
+export type ProvisionalStep = {
+	/**  The commentary step the message becomes if a later message follows. */
+	id: string,
+	/**  The number of steps before it. */
+	position: number,
+	/**  UTC time the message began, which places it before or after a steering message. */
+	started_at?: string | null,
+	/**  The message rendered like that step, set only when a run is read for presentation. */
+	html?: string | null,
 };
 
 /**  The jobs that hold a paused ordered queue, and why. */

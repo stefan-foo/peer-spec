@@ -1491,9 +1491,10 @@ other-files`.
     inside their own details. Steering shortcuts live in the empty field’s placeholder and
     disappear when typing starts. Internal traces remain owner-only in shared discussions. Stable core step identities preserve disclosures, focus and selected text
     when earlier commentary is inserted. Each subagent has a row (2026-12-29):
-    name, what it does now, time, opening into its own steps. While the turn runs the rows form one small table
-    below the newest work, because that is where the person looks; settled, each stays where it was started.
-    Rejected: a row only at the start point (scrolls away from the live end), a bar above the composer
+    name, what it does now, time, opening into its own steps. Each row stays where the agent started it,
+    live and settled, and rows started together read as one small table. Nothing already shown moves: a message
+    also stays where it began when work follows it. Rejected: rows kept below the newest work (every
+    finished message jumped above them), a bar above the composer
     (takes space from writing), columns and a time axis (too narrow for commands), everything
     expanded (buries the answer) and a separate side chat (hides the work behind a click). Its state is an
     explicit observation, with no implied completion from the parent. This follows the compact inline

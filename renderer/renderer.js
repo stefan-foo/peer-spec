@@ -1556,7 +1556,7 @@
     const next = stage.firstElementChild;
     const interim = next?.nextElementSibling;
     if (!next?.matches("div.discussion-work.is-running") || next.id !== work.id
-      || !next.querySelector(":scope > .discussion-work-summary > .discussion-work-status")
+      || !(next.matches(".is-prior") || next.querySelector(":scope > .discussion-work-summary > .discussion-work-status"))
       || stage.children.length > (interim ? 2 : 1)
       || (interim && !interim.matches("div.discussion-work-interim"))) return false;
     const steps = next.querySelector(":scope > ol.discussion-work-steps");

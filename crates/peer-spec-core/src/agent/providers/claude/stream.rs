@@ -280,6 +280,11 @@ impl Stream {
         &self.preview
     }
 
+    /// Where the preview stands among the turn's work steps.
+    pub(super) fn preview_step(&self) -> Option<crate::agent::ProvisionalStep> {
+        self.text.answer_step()
+    }
+
     /// The turn's context usage: the last main-conversation request against the window the
     /// `result` line reported for `model`, with the session cost it reported; `None` when no
     /// request reported readable usage.

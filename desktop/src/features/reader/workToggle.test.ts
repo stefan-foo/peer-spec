@@ -10,7 +10,7 @@ import viewportSource from "../../../../renderer/diagram-viewport.js?raw";
 import bridgeSource from "../../../../renderer/host-bridge.js?raw";
 import rendererSource from "../../../../renderer/renderer.js?raw";
 import rendererProtocol from "../../../../renderer/protocol.json";
-import type { RunWorkStep } from "../../generated/bindings";
+import type { Message, RunWorkStep } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
 import { transcriptMarkup, transcriptWorkUpdates } from "../discussions/transcriptMarkup";
 
@@ -370,7 +370,7 @@ describe("an agent's inline work", () => {
     expect(status?.textContent).toBe("Last reported: completed");
   });
 
-  it("keeps subagents together below the newest work with a running clock and an open row in place", async () => {
+  it("keeps a subagent where it was started with a running clock and an open row in place", async () => {
     const at = "2026-10-05T10:00:00Z";
     const own = (id: string, kind: "Command" | "Commentary", ended_at: string | null = at) => ({
       id,
@@ -402,7 +402,7 @@ describe("an agent's inline work", () => {
     };
     await rendererWindow.peerSpecRender(transcript(running("")), "agents", {});
     show([own("ls", "Command", null)], null);
-    const row = work()?.querySelector(":scope > .discussion-work-steps > li:last-child");
+    const row = work()?.querySelector(":scope > .discussion-work-steps > li:first-child");
     expect(row?.className).toContain("work-agent is-running");
     expect(row?.querySelector(".work-agent-now")?.textContent).toBe("Running ls");
     expect(row?.querySelector("time")?.textContent).toMatch(/^\d+:\d\d$/);
@@ -413,12 +413,74 @@ describe("an agent's inline work", () => {
     expect(command).not.toBeNull();
 
     show([own("ls", "Command"), own("found it", "Commentary")], "2026-10-05T10:00:41Z");
-    expect(work()?.querySelector(":scope > .discussion-work-steps > li:last-child")).toBe(row);
+    expect(work()?.querySelector(":scope > .discussion-work-steps > li:first-child")).toBe(row);
     expect(details.open).toBe(true);
     expect(row?.querySelector(".work-step-child\\%2Fls")).toBe(command);
     expect(row?.querySelector("summary")?.textContent).toBe("schema reviewDone41s");
     expect(row?.textContent).toContain("found it");
     expect(row?.querySelector("time")).toBeNull();
+  });
+
+  it("updates a subagent above a steering message in place", async () => {
+    const steer: Message = {
+      id: "steer",
+      conversation_id: "c1",
+      ordinal: 1,
+      version: 1,
+      body: "Check rollback",
+      html: "<p>Check rollback</p>",
+      actor: "local-human",
+      author: "LocalHuman",
+      person: { id: "self", label: "", is_self: true, pin: null },
+      sync: "Committed",
+      addressed: null,
+      agent_request: null,
+      replies_to: null,
+      suggested_replies: [],
+      attachments: [],
+      design_pictures: [],
+      excerpt_replies: [],
+      viewer_contexts: [],
+      side_chats: [],
+      recorded_at: "2026-10-05T10:00:05Z",
+    };
+    const messages = [steer];
+    const steeredMessages = new Map([["r1", ["steer"]]]);
+    const working = (status: "Running" | "Completed") => ({
+      runId: "r1",
+      work: workLineModel(
+        "Running",
+        [
+          {
+            id: "child",
+            kind: "Subagent",
+            label: "review",
+            detail: null,
+            started_at: "2026-10-05T10:00:00Z",
+            ended_at: status === "Running" ? null : "2026-10-05T10:00:41Z",
+            subagents: [{ thread_id: "child", status }],
+          },
+        ],
+        0,
+      ),
+    });
+    const markup = transcriptMarkup(messages, new Map(), new Map(), false, {
+      working: working("Running"),
+      steeredMessages,
+    });
+    // The transcript itself does not change with the subagent, so it is not rendered again.
+    expect(
+      transcriptMarkup(messages, new Map(), new Map(), false, {
+        working: working("Completed"),
+        steeredMessages,
+      }),
+    ).toBe(markup);
+    await rendererWindow.peerSpecRender(`\n${markup}`, "steered", {});
+    for (const status of ["Running", "Completed"] as const)
+      for (const update of transcriptWorkUpdates(new Map(), working(status), messages, steeredMessages))
+        expect(rendererWindow.peerSpecSetDiscussionWork(update.runId, update.markup, "steered")).toBe(true);
+    const row = document.querySelector('[id="work-r1:steer"] .work-agent-now');
+    expect(row?.textContent).toBe("Done");
   });
 
   it("retains an open command and focus when late commentary precedes it and child activity follows it", async () => {

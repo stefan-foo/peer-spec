@@ -759,6 +759,21 @@ impl AgentCaptureState {
         }
     }
 }
+/// The place of a running turn's current message among its work steps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProvisionalStep {
+    /// The commentary step the message becomes if a later message follows.
+    pub id: String,
+    /// The number of steps before it.
+    pub position: usize,
+    /// UTC time the message began, which places it before or after a steering message.
+    #[serde(default)]
+    pub started_at: Option<String>,
+    /// The message rendered like that step, set only when a run is read for presentation.
+    #[serde(default)]
+    pub html: Option<String>,
+}
 /// Native snapshot retains its originating identities through navigation and provider loss.
 ///
 /// Exactly one of `specification_id` and `project_id` names the run's owner, the owner of its
@@ -785,6 +800,10 @@ pub struct AgentRun {
     /// the snapshot, and `None` while there is no text to show.
     #[serde(default)]
     pub provisional_html: Option<String>,
+    /// Where `provisional_text` stands among the run's work steps, for a provider that settles a
+    /// message only once a later one begins. `None` places it after every step.
+    #[serde(default)]
+    pub provisional_step: Option<ProvisionalStep>,
     pub error: Option<String>,
     /// Why the run failed, set with `error` when a failure is recorded; `None` for every other
     /// outcome and in snapshots written before failure kinds.

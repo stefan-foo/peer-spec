@@ -261,7 +261,7 @@ body {
 .discussion-transcript .discussion-message-body .discussion-work-steps { margin: 4px 0 6px; padding: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li { margin: 0; }
 .discussion-transcript .discussion-message-body .discussion-work-steps li p { margin: 0; }
-.discussion-work.is-running .discussion-work-steps > li:not(.work-commentary, .work-agent):last-child { color: CanvasText; }
+.discussion-work.is-running:not(.is-prior) .discussion-work-steps > li:not(.work-commentary, .work-agent):last-child { color: CanvasText; }
 .discussion-work-steps li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; list-style: none; }
 .discussion-work-steps li p { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; white-space: pre-wrap; }
 /* Commentary addresses the person, so it keeps the answer's typography and alignment. Only

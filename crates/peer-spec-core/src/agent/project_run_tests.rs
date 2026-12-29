@@ -550,6 +550,7 @@ fn startup_recovery_interrupts_an_unowned_project_run() {
         effective_reasoning_effort: None,
         provisional_text: String::new(),
         provisional_html: None,
+        provisional_step: None,
         failure_kind: None,
         capacity_retry: None,
         retry_attempt: 0,

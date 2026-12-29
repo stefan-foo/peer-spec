@@ -360,9 +360,9 @@ pub(in crate::agent) fn turn(
         answered: None,
     };
     let result = turn.drive(state, run, configuration, capture, stop, commands);
-    if result.is_err() && run.provisional_text != turn.stream.preview() {
+    if result.is_err() {
         // The terminal snapshot keeps the latest provisional text.
-        turn.stream.preview().clone_into(&mut run.provisional_text);
+        turn.preview_into(run);
     }
     // The process serves the context's next turn only when this one ended on its `result`, its
     // message was acknowledged (otherwise the fence stays set and the session is not resumed)
@@ -987,6 +987,8 @@ impl Live<'_> {
                         ));
                     }
                     self.answer_delivered(state, run, &steps)?;
+                    // The message before a step is shown before it.
+                    self.save_preview(state, run)?;
                     self.work_steps.record(state, &run.run_id, steps)?;
                 }
                 // Limits come only from the user's own runs (REQ-068.4, SPEC-012 D6).
@@ -1428,6 +1430,7 @@ impl Live<'_> {
     /// Copies the current preview into `run` before a snapshot is saved outside [`Self::flush`].
     fn preview_into(&mut self, run: &mut AgentRun) {
         self.stream.preview().clone_into(&mut run.provisional_text);
+        run.provisional_step = self.stream.preview_step();
         self.dirty = false;
     }
 
@@ -1526,12 +1529,23 @@ impl Live<'_> {
 
     /// Persists the preview when it changed and the interval passed.
     fn flush(&mut self, state: &Arc<CoreState>, run: &mut AgentRun) -> Result<(), WorkbenchError> {
-        if !self.dirty || self.last_persisted.elapsed() < SNAPSHOT_INTERVAL {
+        if self.last_persisted.elapsed() < SNAPSHOT_INTERVAL {
             return Ok(());
         }
-        self.stream.preview().clone_into(&mut run.provisional_text);
+        self.save_preview(state, run)
+    }
+
+    /// Persists the preview when it changed.
+    fn save_preview(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &mut AgentRun,
+    ) -> Result<(), WorkbenchError> {
+        if !self.dirty {
+            return Ok(());
+        }
+        self.preview_into(run);
         persist(state, run)?;
-        self.dirty = false;
         self.last_persisted = Instant::now();
         Ok(())
     }

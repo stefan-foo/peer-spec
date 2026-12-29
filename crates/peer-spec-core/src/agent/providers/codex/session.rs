@@ -18,13 +18,14 @@ use super::output_items::OutputStream;
 use super::skill_steering;
 use super::transport::{self, Frame, LATE_FRAME_BOUND, Transport};
 use crate::agent::runner::{Command, persist};
+use crate::agent::work_steps::{PositionedStep, observed_at};
 use crate::agent::{capture::Capture, stop::StopCheckpoint, unavailable, *};
 use crate::{CoreState, WorkbenchError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Live run snapshots are persisted at most this often while only the preview changes; status
 /// and question transitions are persisted at once.
@@ -86,6 +87,7 @@ pub(in crate::agent) fn drive_turn(
     if result.is_err() {
         // Completed commentary is in the work steps; the partial answer is the rest (SPEC-034 D5).
         run.provisional_text = session.output.partial();
+        run.provisional_step = session.provisional_step();
     }
     session.work_steps.flush(state, &run.run_id)?;
     session.context_usage.flush(state, &run.run_id);
@@ -169,6 +171,8 @@ struct TurnSession {
     /// Codex reported a lost connection it was restoring, and completed no item since.
     reconnecting: bool,
     output: OutputStream,
+    /// Where each message began among the work steps, and when.
+    message_starts: HashMap<String, (usize, SystemTime)>,
     work_steps: crate::agent::work_steps::TurnWorkSteps,
     /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
     context_usage: crate::agent::usage::TurnContextUsage,
@@ -240,6 +244,7 @@ impl TurnSession {
             failure_terminal_deadline: None,
             reconnecting: false,
             output: OutputStream::default(),
+            message_starts: HashMap::new(),
             work_steps,
             context_usage: crate::agent::usage::TurnContextUsage::new(),
             live: LiveRun {
@@ -361,10 +366,23 @@ impl TurnSession {
         }
         self.live.preview_stale = false;
         let preview = self.output.provisional();
-        if run.provisional_text != preview {
+        let step = self.provisional_step();
+        if run.provisional_text != preview || run.provisional_step != step {
             run.provisional_text = preview;
+            run.provisional_step = step;
             self.live.dirty = true;
         }
+    }
+
+    fn provisional_step(&self) -> Option<ProvisionalStep> {
+        let id = self.output.provisional_id()?;
+        let (position, started_at) = self.message_starts.get(id)?;
+        Some(ProvisionalStep {
+            id: id.to_owned(),
+            position: *position,
+            started_at: observed_at(*started_at).ok(),
+            html: None,
+        })
     }
 
     /// Records that a transition persisted the current snapshot.
@@ -1137,11 +1155,22 @@ impl TurnSession {
         method: &str,
         params: &Value,
     ) -> Result<(), WorkbenchError> {
-        self.work_steps.record(
-            state,
-            &run.run_id,
-            super::work_steps::notification(method, params),
-        )?;
+        let steps = super::work_steps::notification(method, params);
+        let began = (method == "item/completed")
+            .then(|| self.message_starts.get(params["item"]["id"].as_str()?))
+            .flatten();
+        match began {
+            Some(&(position, started_at)) => {
+                let message = steps.into_iter().map(|update| PositionedStep {
+                    position,
+                    started_at,
+                    update,
+                });
+                self.work_steps
+                    .insert(state, &run.run_id, message.collect())?;
+            }
+            None => self.work_steps.record(state, &run.run_id, steps)?,
+        }
         match method {
             "item/started" => {
                 if params["item"]["type"] == "agentMessage" {
@@ -1156,6 +1185,11 @@ impl TurnSession {
                         self.async_items.insert(id.to_owned());
                     } else {
                         self.output.started(&params["item"])?;
+                        if let Some(id) = params["item"]["id"].as_str() {
+                            self.message_starts
+                                .entry(id.to_owned())
+                                .or_insert_with(|| (self.work_steps.len(), SystemTime::now()));
+                        }
                         self.refresh_preview(run);
                     }
                 }
@@ -1426,6 +1460,50 @@ mod tests {
             steps[0].subagents.as_ref().unwrap()[0].status,
             Some(RunSubagentStatus::Running)
         );
+    }
+
+    /// Work reported while a message is written follows it, then and once the message is a step.
+    #[test]
+    fn a_message_keeps_its_place_before_work_that_starts_while_it_is_written() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "message-provider",
+            &json!({"rules":[{"method":"initialize","steps":[{"respond":{}}]}],"default":[]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        let mut item = |method: &str, item: Value| {
+            let frame =
+                json!({"method":method,"params":{"threadId":"thread","turnId":"turn","item":item}});
+            session
+                .handle_provider_frame(&app.core, &mut run, serde_json::from_value(frame).unwrap())
+                .unwrap();
+            session.decode_preview(&mut run);
+            session.work_steps.flush(&app.core, &run.run_id).unwrap();
+            run.provisional_step.clone()
+        };
+        let command = |id: &str| json!({"id":id,"type":"commandExecution","command":id,"status":"completed","exitCode":0});
+        let message =
+            |text: &str| json!({"id":"m","type":"agentMessage","phase":"commentary","text":text});
+        item("item/completed", command("before"));
+        item("item/started", message("Reading"));
+        let place = item("item/completed", command("after")).unwrap();
+        assert_eq!((place.id.as_str(), place.position), ("m", 1));
+        assert_eq!(item("item/completed", message("Reading it.")), None);
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        let ids: Vec<_> = steps
+            .iter()
+            .map(|step| step.id.as_deref().unwrap())
+            .collect();
+        assert_eq!(ids, ["before", "m", "after"]);
+        assert_eq!(steps[1].started_at, place.started_at);
     }
 
     /// The order Codex 0.180 reports a subagent in, on the parent's connection.

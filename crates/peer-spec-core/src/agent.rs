@@ -1585,6 +1585,7 @@ impl Workbench {
             effective_reasoning_effort: None,
             provisional_text: String::new(),
             provisional_html: None,
+            provisional_step: None,
             failure_kind: None,
             capacity_retry: None,
             retry_attempt: 0,
@@ -1834,7 +1835,7 @@ impl Workbench {
 
     /// Fills `provisional_html` of an active run that streams an answer, and of a stopped run,
     /// whose transcript line keeps the partial answer: the ordinary preview text,
-    /// rendered as the posted message is (D13). Another settled run, whose answer the transcript
+    /// rendered as the posted message is (D13), and as the work step it may become. Another settled run, whose answer the transcript
     /// shows as a message, and a run without text keep `None`.
     /// The HTML is rendered again only when the preview text changed since the run's last read.
     fn with_preview(&self, mut run: AgentRun) -> Result<AgentRun, WorkbenchError> {
@@ -1843,6 +1844,10 @@ impl Workbench {
         if !shown || text.trim().is_empty() {
             recover_lock(&self.agents.previews).remove(&run.run_id);
             return Ok(run);
+        }
+        if let Some(step) = &mut run.provisional_step {
+            let text = work_steps::bounded(text, work_steps::COMMENTARY_LIMIT);
+            step.html = Some(crate::reader::render_work_text(&text));
         }
         if let Some((rendered, html)) = recover_lock(&self.agents.previews).get(&run.run_id)
             && rendered == text

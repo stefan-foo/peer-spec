@@ -129,6 +129,22 @@ impl OutputStream {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
+    /// The message [`Self::provisional`] shows: the final answer, else the first unfinished
+    /// commentary.
+    pub fn provisional_id(&self) -> Option<&str> {
+        let shown = |phase: &str, unfinished: bool| {
+            self.order.iter().find(|id| {
+                self.items.get(*id).is_some_and(|item| {
+                    item.phase.as_deref() == Some(phase)
+                        && !(unfinished && item.completed)
+                        && !preview::text(&item.text).is_empty()
+                })
+            })
+        };
+        shown("final_answer", false)
+            .or_else(|| shown("commentary", true))
+            .map(String::as_str)
+    }
     /// What a turn that ended without an answer keeps as its partial answer: the final answer
     /// it began, else its last unfinished commentary, with trailing whitespace trimmed. Completed commentary is
     /// in the turn's work steps (SPEC-034 D5), so it is not repeated here; empty when nothing is
@@ -176,14 +192,17 @@ mod tests {
             .unwrap();
         assert_eq!(stream.partial(), "");
         assert_eq!(stream.provisional(), "");
+        assert_eq!(stream.provisional_id(), None);
         stream.started(&item("c2", "commentary", "")).unwrap();
         stream.delta("c2", "Now the room").unwrap();
         assert_eq!(stream.partial(), "Now the room");
         assert_eq!(stream.provisional(), "Now the room");
+        assert_eq!(stream.provisional_id(), Some("c2"));
         stream.started(&item("f", "final_answer", "")).unwrap();
         stream.delta("f", "Done\n<!-- peer").unwrap();
         // The answer is plain Markdown; an opening HTML comment is part of the streamed text.
         assert_eq!(stream.partial(), "Done\n<!-- peer");
         assert_eq!(stream.provisional(), "Done\n<!-- peer");
+        assert_eq!(stream.provisional_id(), Some("f"));
     }
 }

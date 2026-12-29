@@ -390,6 +390,7 @@ pub(in crate::agent) fn turn(
     // A turn that ends without an answer keeps its last message as the partial answer; the
     // earlier ones are its commentary steps (SPEC-034 D5).
     run.provisional_text = preview_text(live.text.answer()).to_owned();
+    run.provisional_step = live.text.answer_step();
     // Whatever the outcome, the stream has ended, and so has its last reasoning part.
     live.end_thought(state, run)?;
     live.steps.flush(state, &run.run_id)?;
@@ -644,6 +645,7 @@ impl Live {
             self.usage.flush_due(state, &run.run_id);
             if self.last_persisted.elapsed() >= Duration::from_millis(250) {
                 run.provisional_text = preview_text(self.text.answer()).to_owned();
+                run.provisional_step = self.text.answer_step();
                 persist(state, run)?;
                 self.last_persisted = Instant::now();
             }
