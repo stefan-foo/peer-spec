@@ -2163,6 +2163,67 @@ fn remove_takes_back_the_saved_recipient() {
     assert_eq!(saved(), ComposerRecipient::OwnAgent);
 }
 
+/// While Settings allow none, a discussion is one with one agent, whatever the two were doing; once
+/// allowed again, its second agent goes on in the same session.
+#[test]
+fn settings_that_allow_no_second_agent_end_its_part_until_they_do() {
+    for held in [Purpose::Reading, Purpose::Exchange, Purpose::Reply] {
+        let (main, second) = match held {
+            Purpose::Exchange => (
+                vec![say("Yes."), hold(say("never")), say("Later."), say("Now.")],
+                vec![say("No."), Line::Silence],
+            ),
+            _ => (
+                vec![say("Yes."), say("Later."), say("Now.")],
+                vec![hold(say("never")), Line::Silence],
+            ),
+        };
+        let mut fixture = Fixture::new(main, second);
+        if held == Purpose::Reply {
+            fixture.ask_second("Are you there?");
+        } else {
+            fixture.ask("Right?");
+        }
+        fixture.running(held, 1);
+        let before = fixture.who();
+        fixture.app().set_second_agent_allowed(false).unwrap();
+        fixture.quiet();
+        assert_eq!(fixture.runs(held)[0].status, AgentRunStatus::Stopped);
+        assert_eq!(fixture.who(), before);
+
+        fixture.reopen();
+        let app = fixture.app();
+        assert!(!app.second_agent_allowed().unwrap(), "kept over a restart");
+        let state = fixture.state();
+        assert_eq!(
+            (state.companion, state.may_add, state.can_continue),
+            (None, false, false)
+        );
+        assert_eq!(state.failed_run, None);
+        assert!(app.set_companion(&fixture.discussion, choice()).is_err());
+        assert!(app.continue_exchange(&fixture.discussion).is_err());
+        assert!(matches!(
+            fixture.submit("And you?", ComposerRecipient::SecondAgent, true),
+            Err(WorkbenchError::Conflict(_))
+        ));
+        let readings = fixture.runs(Purpose::Reading).len();
+        fixture.ask("Later?");
+        fixture.quiet();
+        assert_eq!(fixture.runs(Purpose::Reading).len(), readings);
+        let main = fixture.main_session().0;
+        assert!(!is_with_main_agent(&fixture.database(), &main).unwrap());
+
+        let session = fixture.second_session();
+        app.set_second_agent_allowed(true).unwrap();
+        assert_eq!(fixture.state().companion, Some(choice()));
+        assert!(is_with_main_agent(&fixture.database(), &main).unwrap());
+        fixture.ask("Now?");
+        fixture.quiet();
+        assert_eq!(fixture.runs(Purpose::Reading).len(), readings + 1);
+        assert_eq!(fixture.second_session().0, session.0);
+    }
+}
+
 /// Ask on a held follow-up goes before an automatic answer, like every request of the person.
 #[test]
 fn a_held_follow_up_is_asked_before_an_automatic_answer() {

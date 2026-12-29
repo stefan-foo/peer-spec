@@ -260,6 +260,8 @@ macro_rules! application_commands {
             agent_settings::save_provider_mode,
             agent_settings::provider_web_access,
             agent_settings::save_provider_web_access,
+            agent_settings::second_agent_allowed,
+            agent_settings::set_second_agent_allowed,
             agent_settings::agent_talk_settings,
             agent_settings::set_agent_talk_policy,
             agent_settings::set_agent_talk_override,

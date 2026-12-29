@@ -251,6 +251,8 @@
     "allow-save-provider-mode",
     "allow-provider-web-access",
     "allow-save-provider-web-access",
+    "allow-second-agent-allowed",
+    "allow-set-second-agent-allowed",
     "allow-agent-talk-settings",
     "allow-set-agent-talk-policy",
     "allow-set-agent-talk-override",

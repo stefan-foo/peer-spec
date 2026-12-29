@@ -1363,7 +1363,7 @@ export type CompanionFailure = {
 
 /**  The second agent of a discussion as an interface shows it. */
 export type CompanionState = {
-	/**  The model and level chosen for it; `None` without one. */
+	/**  The model and level chosen for it; `None` without one, or while Settings allow none. */
 	companion: InlineChatDefaults | null,
 	/**  Whether this discussion can have one, so whether to offer the control at all. */
 	may_add: boolean,
@@ -6194,6 +6194,8 @@ export type SettingsArea =
 "Collaboration" | 
 /**  "Let others talk to my agent" and its per-person overrides (SPEC-018 REQ-115.4). */
 "AgentTalk" | 
+/**  Whether discussions may have a second agent. */
+"SecondAgent" | 
 /**  The installed extensions and whether each is on (`plugins.json`, SPEC-022). */
 "Plugins" | 
 /**  Whether the desktop app checks for updates by itself (`update-checks.json`, SPEC-013). */

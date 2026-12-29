@@ -71,12 +71,13 @@ pub(in crate::agent) fn is_with_main_agent(
     connection: &Connection,
     context_id: &str,
 ) -> Result<bool, WorkbenchError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM discussion_companions d JOIN agent_contexts c
+    Ok(allowed(connection)?
+        && connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM discussion_companions d JOIN agent_contexts c
              ON c.conversation_id=d.conversation_id WHERE c.context_id=?1)",
-        [context_id],
-        |row| row.get(0),
-    )?)
+            [context_id],
+            |row| row.get(0),
+        )?)
 }
 
 /// The provider thread that the context of the second agent's run `run` is bound to: `Some(None)`
@@ -179,30 +180,41 @@ pub(super) fn chosen(
         .transpose()
 }
 
+/// Whether Settings allow a second agent in discussions.
+fn allowed(connection: &Connection) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT enabled FROM second_agent_settings WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether the discussion can have a second agent: a project discussion, or one of a specification
 /// that edits in Parallel sessions and was never shared. A side chat has none: a session of its own
-/// would not know the parent.
+/// would not know the parent. None can while Settings do not allow it.
 fn can_have_one(connection: &Connection, conversation_id: &str) -> Result<bool, WorkbenchError> {
-    Ok(
-        !crate::conversations::forks::reaches_others(connection, conversation_id)?
-            && connection.query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM side_chats WHERE conversation_id=c.id)
-                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)
-                 AND (c.specification_id IS NULL OR EXISTS(SELECT 1 FROM editing_specs e
-                     WHERE e.specification_id=c.specification_id
-                       AND e.selected_mode='ParallelSessions' AND e.effective_mode='ParallelSessions'))
-             FROM conversations c WHERE c.id=?1",
-                [conversation_id],
-                |row| row.get(0),
-            )?,
-    )
+    if !allowed(connection)?
+        || crate::conversations::forks::reaches_others(connection, conversation_id)?
+    {
+        return Ok(false);
+    }
+    Ok(connection.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM side_chats WHERE conversation_id=c.id)
+             AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)
+             AND (c.specification_id IS NULL OR EXISTS(SELECT 1 FROM editing_specs e
+                 WHERE e.specification_id=c.specification_id
+                   AND e.selected_mode='ParallelSessions' AND e.effective_mode='ParallelSessions'))
+         FROM conversations c WHERE c.id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// The second agent of a discussion as an interface shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CompanionState {
-    /// The model and level chosen for it; `None` without one.
+    /// The model and level chosen for it; `None` without one, or while Settings allow none.
     pub companion: Option<InlineChatDefaults>,
     /// Whether this discussion can have one, so whether to offer the control at all.
     pub may_add: bool,
@@ -239,7 +251,12 @@ pub(crate) fn state(
         .copied()
         .filter(|provider| takes_the_part(*provider))
         .collect();
-    let Some(companion) = chosen(connection, conversation_id)? else {
+    let companion = if allowed(connection)? {
+        chosen(connection, conversation_id)?
+    } else {
+        None
+    };
+    let Some(companion) = companion else {
         return Ok(CompanionState {
             companion: None,
             may_add,
@@ -370,20 +387,47 @@ impl Workbench {
     pub fn remove_companion(&self, conversation_id: &str) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(conversation_id)?;
         self.decide_companion(conversation_id, |transaction| {
-            stop_working(transaction, conversation_id)?;
-            preferences::forget_second_agent(transaction, conversation_id)?;
-            transaction.execute(
-                &format!(
-                    "INSERT INTO agent_run_dismissals(run_id)
-                     SELECT r.id FROM agent_runs r JOIN exchange_turns x ON x.run_id=r.id
-                     WHERE r.conversation_id=?1
-                         AND json_extract(r.snapshot,'$.status') IN {ENDED_WITHOUT_RESULT}
-                     ON CONFLICT(run_id) DO NOTHING"
-                ),
-                [conversation_id],
-            )?;
+            withdraw(transaction, conversation_id)?;
             forget(transaction, conversation_id)
         })
+    }
+
+    /// Whether discussions may have a second agent.
+    pub fn second_agent_allowed(&self) -> Result<bool, WorkbenchError> {
+        allowed(&*self.core.reads()?)
+    }
+
+    /// Allows a second agent in discussions, or none. Where one takes part it stops at once and does
+    /// nothing until it is allowed again; its discussion keeps it, with its model and session.
+    /// Publishes `SettingsChanged { SecondAgent }`.
+    pub fn set_second_agent_allowed(&self, enabled: bool) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let changed = transaction.execute(
+            "UPDATE second_agent_settings SET enabled=?1 WHERE id=1 AND enabled<>?1",
+            [enabled],
+        )?;
+        if changed == 0 {
+            return Ok(());
+        }
+        let discussions: Vec<String> = transaction
+            .prepare("SELECT conversation_id FROM discussion_companions")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for conversation_id in &discussions {
+            if !enabled {
+                withdraw(&transaction, conversation_id)?;
+            }
+            crate::agent::run_summaries::turn_changed(&transaction, conversation_id)?;
+        }
+        transaction.commit()?;
+        for conversation_id in &discussions {
+            crate::conversations::publish_changed(&state, conversation_id)?;
+        }
+        state.publish_settings_changed(crate::SettingsArea::SecondAgent)
     }
 
     /// Whether a message to the second agent of `conversation_id` would reach none.
@@ -420,6 +464,22 @@ impl Workbench {
         }
         Ok(())
     }
+}
+
+/// Ends the second agent's part in the discussion: whatever the two do stops, no failure of
+/// an automatic answer matters, also of one still ending, and the next message goes to the person's
+/// own agent if it was to go to the second one.
+fn withdraw(connection: &Connection, conversation_id: &str) -> Result<(), WorkbenchError> {
+    stop_working(connection, conversation_id)?;
+    preferences::forget_second_agent(connection, conversation_id)?;
+    connection.execute(
+        "INSERT INTO agent_run_dismissals(run_id)
+         SELECT r.id FROM agent_runs r JOIN exchange_turns x ON x.run_id=r.id
+         WHERE r.conversation_id=?1 AND json_extract(r.snapshot,'$.status')<>'Completed'
+         ON CONFLICT(run_id) DO NOTHING",
+        [conversation_id],
+    )?;
+    Ok(())
 }
 
 /// Requests the stop of whatever the second agent does, and of what follows from it.

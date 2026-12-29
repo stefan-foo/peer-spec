@@ -66,6 +66,28 @@ pub async fn save_session_switch(
     .await
 }
 
+/// Whether discussions may have a second agent.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn second_agent_allowed(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<bool, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.second_agent_allowed()).await
+}
+
+/// Allows a second agent in discussions, or stops every one and allows none.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn set_second_agent_allowed(
+    launched: State<'_, LaunchedWorkbench>,
+    enabled: bool,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.set_second_agent_allowed(enabled)
+    })
+    .await
+}
+
 /// "Let others talk to my agent" and the per-person overrides (SPEC-018 REQ-115.3).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn agent_talk_settings(

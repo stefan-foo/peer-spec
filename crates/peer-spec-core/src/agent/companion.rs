@@ -101,6 +101,17 @@ pub(crate) fn upgrade_to_56(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 56 → 57: whether discussions may have a second agent, which they may at first.
+pub(crate) fn upgrade_to_57(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE second_agent_settings (
+             id INTEGER PRIMARY KEY CHECK(id=1),
+             enabled INTEGER NOT NULL CHECK(enabled IN (0,1)));
+         INSERT INTO second_agent_settings(id,enabled) VALUES(1,1);",
+    )?;
+    Ok(())
+}
+
 /// SQL condition, for an `agent_runs` row aliased `r`, that the run is the companion's.
 pub(crate) const COMPANION_RUN: &str = "EXISTS(SELECT 1 FROM companion_runs q WHERE q.run_id=r.id)";
 

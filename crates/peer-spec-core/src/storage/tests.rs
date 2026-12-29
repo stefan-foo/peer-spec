@@ -3170,6 +3170,36 @@ fn schema_56_upgrade_adds_the_second_agent_and_keeps_every_row() {
     assert_eq!(inspect_for(&scratch.0, 55).unwrap(), StoreGeneration::Newer);
 }
 
+/// Schema 57 adds the setting that allows a second agent: allowed at first, every second agent is
+/// kept, and a schema 56 build refuses the upgraded store.
+#[test]
+fn schema_57_upgrade_allows_a_second_agent_and_keeps_every_one() {
+    let scratch = Scratch::new("second-agent-setting-upgrade");
+    populated_schema_31(&scratch);
+    let db = upgraded_through(&scratch, 31, 56);
+    db.execute(
+        "INSERT INTO discussion_companions(id,conversation_id,model,reasoning_effort,context_id,exchange)
+         VALUES('guest','d1','{}','high','context','token')",
+        [],
+    )
+    .unwrap();
+    let before = owned_rows(&db);
+    drop(db);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), before);
+    let kept: (String, i64) = db
+        .query_row(
+            "SELECT d.id,s.enabled FROM discussion_companions d, second_agent_settings s",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("guest".into(), 1));
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 56).unwrap(), StoreGeneration::Newer);
+}
+
 #[test]
 fn a_failed_schema_32_upgrade_leaves_the_schema_31_store_unmodified() {
     let scratch = Scratch::new("auto-start-failure-rollback");

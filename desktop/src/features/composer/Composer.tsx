@@ -196,6 +196,7 @@ export function Composer({
           ]),
       // A discussion without its own mode or specification changes follows the defaults in Settings.
       cache.subscribe(entityKeys.settings("Agent"), refresh),
+      cache.subscribe(entityKeys.settings("SecondAgent"), refresh),
       ...(specificationId === null || audience !== "Shared"
         ? []
         : [cache.subscribe(entityKeys.presence(specificationId), refresh)]),
